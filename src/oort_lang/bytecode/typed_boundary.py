@@ -1,24 +1,20 @@
 #! /usr/bin/env python
 
-"""Semantic boundary between object modules and typed core modules (B1).
+"""Object -> core calls via the Rust extension or the Python reference VM.
 
-The dynamic side imports a checked ``oort-core`` module.  The module is lowered
-to typed HIR/bytecode and executed by :class:`TypedCodeVM`; each exported
-function is then exposed as a native Oort callable.  Boundary stubs copy
-container values and guard arguments, so the two sides never share mutable
-container objects.
-
-This is the B1 semantic prototype from design 17: ADTs are copied and guarded
-by nominal identity; callbacks, classes/interfaces and a performance boundary
-are still out of scope.  Unsupported core features fail explicitly when the
-imported module is lowered.
+Both backends share B1 guards. Python copies containers here, while the Rust
+adapter copies them during conversion and returns fresh boxed Oort values.
 """
 
 from __future__ import annotations
 
+import os
+import re
+from collections.abc import Callable
+from importlib import import_module
 from typing import TYPE_CHECKING
 
-from ..diagnostics.runtime_errors import OortTypeError
+from ..diagnostics.runtime_errors import OortRuntimeError, OortTypeError
 from ..hir.typed import (
     AdtType,
     ContainerType,
@@ -41,7 +37,9 @@ from ..runtime.objects import (
     OortString,
     OortTuple,
 )
+from ..runtime.type_system import OortType
 from ..source.source_position import SourcePosition
+from .typed_artifact import encode_linked_bundle
 from .typed_vm import TypedCodeVM
 
 if TYPE_CHECKING:
@@ -157,31 +155,98 @@ def _copy_value(value: OortObject) -> OortObject:
     )
 
 
+_RustFunction = Callable[[tuple[OortObject, ...]], OortObject]
+
+
+def _core_error(program: TypedProgram, error: RuntimeError) -> OortRuntimeError:
+    """Map the VM's logical module and 1-based location to the original source."""
+    diagnostic = str(error)
+    match = re.match(r"^(.+?):(\d+):(\d+): error: ", diagnostic)
+    if match and program.interface is not None:
+        module, line, column = match.groups()
+        owners = (*program.interface.owners, program.interface.module_id)
+        for owner, proto in zip(owners, (*program.functions, program.main), strict=True):
+            if owner != module:
+                continue
+            for pos in proto.positions:
+                if pos.start_line == int(line) and pos.start_column == int(column) - 1:
+                    return OortRuntimeError(diagnostic[match.end() :], pos)
+    return OortRuntimeError(diagnostic, _BOUNDARY_POSITION)
+
+
+def _rust_exports(program: TypedProgram) -> dict[str, _RustFunction] | None:
+    backend = os.environ.get("OORT_CORE_VM", "auto")
+    if backend == "python":
+        return None
+    if backend not in {"auto", "rust"}:
+        raise OortRuntimeError("OORT_CORE_VM must be auto, python or rust.", _BOUNDARY_POSITION)
+    try:
+        extension = import_module("_oort_boundary")
+    except ImportError as exc:
+        if (
+            backend == "auto"
+            and isinstance(exc, ModuleNotFoundError)
+            and exc.name == "_oort_boundary"
+        ):
+            return None
+        raise OortRuntimeError(
+            f"Cannot load Rust core VM ({exc}). Build scripts/build_rust_boundary.py "
+            "and add rust/target/python to PYTHONPATH.",
+            _BOUNDARY_POSITION,
+        ) from exc
+
+    # Use the same nominal identity as B1, including module origin and type arguments.
+    types: dict[AdtType, tuple[int, int, OortType]] = {}
+    for i, proto in enumerate((*program.functions, program.main)):
+        for slot, ty in enumerate(proto.types):
+            if isinstance(ty, AdtType) and ty not in types:
+                types[ty] = (i, slot, OortType(adt_runtime_name(ty)))
+    try:
+        return extension.load(encode_linked_bundle(program), list(types.values()))
+    except RuntimeError as exc:
+        raise _core_error(program, exc) from exc
+
+
 class TypedBoundaryFunction(OortNativeFunction):
     """A core function exposed as a dynamic native callable."""
 
-    def __init__(self, vm: TypedCodeVM, proto: TypedProto):
-        self.vm = vm
+    def __init__(
+        self,
+        program: TypedProgram,
+        proto: TypedProto,
+        callee: TypedCodeVM | _RustFunction,
+    ):
+        self.program = program
         self.proto = proto
+        self.callee = callee
+        self.expected = tuple(proto.types[i] for i in proto.param_types)
         super().__init__(self._invoke, name=proto.name, mode=NativeMode.CONTEXT)
 
     def _invoke(self, context: NativeContext, *arguments: OortObject) -> OortObject:
         position = _position(context.position)
-        expected = [self.proto.types[type_id] for type_id in self.proto.param_types]
-        if len(arguments) != len(expected):
+        if len(arguments) != len(self.expected):
             raise OortTypeError(
-                f"Core function '{self.proto.name}' expects {len(expected)} "
+                f"Core function '{self.proto.name}' expects {len(self.expected)} "
                 f"arguments, got {len(arguments)}.",
                 position,
             )
-        copied: list[OortObject] = []
-        for index, (expected_type, argument) in enumerate(zip(expected, arguments, strict=True)):
-            _guard(expected_type, argument, f"'{self.proto.name}' argument {index}", position)
-            copied.append(_copy_value(argument))
-        result = self.vm.invoke(self.proto, copied, position)
+        for index, (ty, arg) in enumerate(zip(self.expected, arguments, strict=True)):
+            _guard(ty, arg, f"'{self.proto.name}' argument {index}", position)
+
+        if isinstance(self.callee, TypedCodeVM):
+            copied = [_copy_value(arg) for arg in arguments]
+            result = self.callee.invoke(self.proto, copied, position)
+        else:
+            try:
+                result = self.callee(arguments)
+            except RuntimeError as exc:
+                raise _core_error(self.program, exc) from exc
+            except TypeError as exc:
+                raise OortTypeError(f"Core function '{self.proto.name}': {exc}", position) from exc
+
         return_type = self.proto.types[self.proto.ret_type]
         _guard(return_type, result, f"'{self.proto.name}' return value", position)
-        return _copy_value(result)
+        return _copy_value(result) if isinstance(self.callee, TypedCodeVM) else result
 
 
 def execute_core_module(
@@ -190,19 +255,26 @@ def execute_core_module(
     program: TypedProgram,
     exports: tuple[str, ...],
 ) -> None:
-    """Run a linked core program and bind the module's exports in ``env``."""
-
-    vm = TypedCodeVM(interpreter)
-    vm.run(program)
-    protos = {proto.name: proto for proto in program.functions}
-    for name in exports:
-        proto = protos.get(name)
-        if proto is None:
-            raise OortTypeError(
-                f"Core module export '{name}' is missing from the linked program.",
-                _BOUNDARY_POSITION,
-            )
-        env.define(name, TypedBoundaryFunction(vm, proto))
+    """Initialize once, then publish only root functions after successful binding."""
+    with interpreter.runtime.activate():
+        native = _rust_exports(program)
+        vm = None
+        if native is None:
+            vm = TypedCodeVM(interpreter)
+            vm.run(program)
+        protos = {proto.name: proto for proto in program.functions}
+        bindings = {}
+        for name in exports:
+            proto = protos.get(name)
+            callee = vm if native is None else native.get(name)
+            if proto is None or callee is None:
+                raise OortTypeError(
+                    f"Core function export '{name}' is missing from the linked program.",
+                    _BOUNDARY_POSITION,
+                )
+            bindings[name] = TypedBoundaryFunction(program, proto, callee)
+        for name, binding in bindings.items():
+            env.define(name, binding)
 
 
 __all__ = ["TypedBoundaryFunction", "execute_core_module"]

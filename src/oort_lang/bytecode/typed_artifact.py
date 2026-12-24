@@ -899,6 +899,11 @@ def _check_interface(interface: BundleInterface, functions: tuple[TypedProto, ..
 def write_linked_bundle(program: TypedProgram, path: str | Path) -> None:
     """Serialize a linked typed program as a path-free kind=2 bundle."""
 
+    Path(path).write_bytes(encode_linked_bundle(program))
+
+
+def encode_linked_bundle(program: TypedProgram) -> bytes:
+    """Encode the same bundle for in-process consumers without file I/O."""
     refs = _flat_constructor_refs(program)
     w = _Writer()
     w._buf += MAGIC
@@ -938,7 +943,7 @@ def write_linked_bundle(program: TypedProgram, path: str | Path) -> None:
         w.string(export.name)
         w.u32(export.symbol)
         w.i64(export.abi_hash)
-    Path(path).write_bytes(w.bytes())
+    return w.bytes()
 
 
 def read_linked_bundle(path: str | Path) -> TypedProgram:
@@ -1008,6 +1013,7 @@ __all__ = [
     "build_typed_artifacts",
     "build_typed_program",
     "build_typed_program_exports",
+    "encode_linked_bundle",
     "link_typed_artifacts",
     "read_linked_bundle",
     "read_typed_artifact",

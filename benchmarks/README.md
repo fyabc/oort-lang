@@ -110,6 +110,20 @@ uv run --frozen python benchmarks/boundary_run.py --embed --repeat 5 --json
 `echo_empty`、`echo_12` 和 `echo_1024` 对比不同长度浮点列表的往返开销，
 包含调度、类型检查和双向复制。与上面的端到端数据分开解读。
 
+### Python 与 Rust 的 object → core 调用
+
+按 [design 17 §8.3](../docs/design/17-boundary-ffi.md) 构建扩展并设置 `PYTHONPATH`，然后运行
+
+```bash
+uv run --frozen python benchmarks/boundary_run.py --b3 --repeat 5 --check
+```
+
+两端使用同一份预编译规则和预构造的对象侧参数。计时包括已绑定的动态桩、参数与
+返回值检查、复制、执行和结果封装，不含编译、模块初始化及外部驱动循环的字节码解释。
+报告各轮单次平均耗时的中位数，单位 µs。`--check` 是手动相对性能门禁，
+整数加法和 12 个月窗口计算两项的 Rust 耗时都须小于 Python typed VM。
+分类和 1024 项浮点列表原样返回另列供诊断。默认四路径模式仍固定用 Python 测 B1。
+
 ### 编译缓存冷/热（诊断）
 
 `benchmarks/cache_run.py` 对若干 typed 示例和一个自动生成的多模块程序

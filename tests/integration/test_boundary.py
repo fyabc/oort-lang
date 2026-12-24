@@ -2,6 +2,7 @@
 
 """Object -> core boundary prototype (design 17 B1)."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -193,3 +194,87 @@ def test_boundary_rejects_typed_classes(tmp_path, caplog):
     with pytest.raises((CompilerError, SystemExit)):
         compiler.run_file(main)
     assert "Classes and interfaces cannot cross" in caplog.text
+
+
+@pytest.mark.parametrize("target", ["vm", "eval"])
+def test_boundary_nested_copies_and_exact_values(tmp_path, run_file, target):
+    _write(
+        tmp_path,
+        "lib.ort",
+        """#lang oort-core
+def echo(xs: List[List[Int]]) -> List[List[Int]] { xs }
+def twice(n: Int) -> Int { n * 2 }
+def echo_sets(s: Set[Int]) -> Set[Int] { s }
+def echo_dict(d: Dict[String, List[Int]]) -> Dict[String, List[Int]] { d }
+def flags(x: Bool, n: Float) -> Tuple[Bool, Float] { (x, n) }
+""",
+    )
+    main = _write(
+        tmp_path,
+        "main.ort",
+        """#lang oort-object
+import "./lib"
+val xs = [[10]]
+val ys = lib.echo(xs)
+ys[0][0] = 99
+print(xs[0][0], ys[0][0])
+val d = {: "星": [10] :}
+val e = lib.echo_dict(d)
+d["星"][0] = 20
+print(e["星"][0], len(lib.echo_sets({. 1, 2 .})))
+print(lib.twice(1267650600228229401496703205376))
+print(lib.flags(true, 0.25))
+""",
+    )
+    assert run_file(main, target=target).stdout == (
+        "10 99\n10 2\n2535301200456458802993406410752\n(true, 0.25)\n"
+    )
+
+
+def test_boundary_runtime_failure_keeps_core_position(tmp_path, caplog):
+    _write(
+        tmp_path,
+        "lib.ort",
+        "#lang oort-core\ndef divide(n: Int) -> Int { 1 // n }\n",
+    )
+    main = _write(
+        tmp_path,
+        "main.ort",
+        '#lang oort-object\nimport "./lib"\nprint(lib.divide(0))\n',
+    )
+    with pytest.raises(CompilerError):
+        get_compiler(["NOT_EXIST", "-t", "vm"]).run_file(main)
+    assert "lib.ort:2:" in caplog.text
+    assert "zero" in caplog.text.lower()
+
+
+def test_boundary_rejects_foreign_adt(tmp_path, caplog):
+    for module in ("a", "b"):
+        _write(
+            tmp_path,
+            f"{module}.ort",
+            """#lang oort-core
+enum Shape { Circle(radius: Int) }
+def make(n: Int) -> Shape { Circle(n) }
+def radius(s: Shape) -> Int { match s { Circle(r) => r } }
+""",
+        )
+    main = _write(
+        tmp_path,
+        "main.ort",
+        '#lang oort-object\nimport "./a"\nimport "./b"\nprint(b.radius(a.make(5)))\n',
+    )
+    with pytest.raises(CompilerError):
+        get_compiler(["NOT_EXIST", "-t", "vm"]).run_file(main)
+    assert "Boundary guard failed for 'radius' argument 0" in caplog.text
+    assert "main.ort:4:" in caplog.text
+
+
+def test_rust_boundary_never_silently_falls_back(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("OORT_CORE_VM", "rust")
+    monkeypatch.setitem(sys.modules, "_oort_boundary", None)
+    _write(tmp_path, "lib.ort", "#lang oort-core\ndef f() -> Int { 1 }\n")
+    main = _write(tmp_path, "main.ort", '#lang oort-object\nimport "./lib"\nprint(lib.f())\n')
+    with pytest.raises(CompilerError):
+        get_compiler(["NOT_EXIST", "-t", "vm"]).run_file(main)
+    assert "Cannot load Rust core VM" in caplog.text

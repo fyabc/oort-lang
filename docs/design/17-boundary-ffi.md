@@ -1,8 +1,7 @@
 # 跨方言边界与 FFI（Boundary / FFI）
 
-> **状态**：设计草案 + B1 语义原型（2026-11-23）。`oort-object → oort-core`
-> 导入已实现 Python 侧边界原型；反向调用、类/ADT 边界、C FFI 与性能边界仍未
-> 实现。本文其余部分继续作为架构与语义设计记录。
+> **状态**。`oort-object → oort-core` 导入支持 Python 参考实现与可选 Rust typed VM。
+> B3 的本地构建和验收见 §8.3。ADT 可以持有和回传，反向调用、类和 C FFI 尚未开放。
 >
 > 关联：[OP 0028](../proposals/0028-object-core-boundary.md)、
 > [design 02](02-bytecode-vm-design.md) 的边界调用指令、
@@ -201,7 +200,7 @@ C FFI **不在本设计的第一阶段实现**；先做内部边界，验证模�
 | **B0 设计** | 本文；方向策略、值映射、边界模型 | 评审通过 |
 | **B1 语义原型** | object→core 导入/调用（D/B），boxed | **已完成（2026-11-23）**；示例库/测试可运行；类型错误/blame 可读；无性能门禁 |
 | **B2 库覆盖** | S2/S3、类/ADT、集合/库 API 约定 | 至少一个 core 库端到端可用 |
-| **B3 性能实现** | 根据 Rust VM v2 选 B/C/A | 调用开销与库吞吐达到预算 |
+| **B3 性能实现** | 已接通方案 B（可选 PyO3 扩展） | 同机对比调用开销与库吞吐，单列容器复制成本 |
 | **B4 C FFI** | C profile | 受信任原生模块、错误/所有权/回调测试通过 |
 
 ### 8.1 B1 语义原型（2026-11-23，已实现）
@@ -221,7 +220,7 @@ B1 只做 Python 侧语义验证，不做性能门禁：
   迭代器显式拒绝；
 - **错误**：守卫失败归责动态调用方，错误包含 core 函数名、参数位置与期望/实际
   类型；core 内部错误沿用 core 源码位置；
-- **限制**：只导出顶层函数；core 模块自身的 typed 导入、类/接口、回调、C FFI
+- **限制**：只导出顶层函数；支持 core 库继续导入 core 依赖。类/接口、回调、C FFI
   均未开放；每个 core 模块一个 `TypedCodeVM` 实例，模块只执行一次；不同 core
   模块的同名 ADT 通过模块 origin 区分；
 - **入口**：默认 `-t vm` 与回退 `-t eval` 的 object 入口都可用；验收示例
@@ -233,13 +232,13 @@ B1 只做 Python 侧语义验证，不做性能门禁：
 的 object→core 分支，以及 `driver/compiler.py` 的回调接线。诊断基准
 `benchmarks/boundary_run.py` 对比动态库、core Python typed VM、core Rust
 typed VM 与 B1 边界；该基准只用于研究诊断，不设门禁。B1 仍不承诺 ABI；
-Rust 侧边界与性能实现属于 B3。
+Rust 侧边界与性能对比见 §8.3。
 
 ### 8.2 Rust 宿主调用
 
 `rust/oort-vm` 同时构建 `oort_vm` 库和 `oort-vm` 命令行工具。宿主可以直接链接
 这个本地 crate，加载预编译的 oort-core 模块。调用时无需启动 Python 或创建子进程。
-B1 的 object→core 路径仍由 Python 执行，替换该路径及其性能验收留给 B3。
+此处的宿主直接使用 Rust 值。动态方言入口仍在 Python 侧，使用下节的独立适配器。
 
 在仓库根目录运行以下命令。样例从 Rust 传入 81 组阈值输入，并逐一验证十二个月的
 4096 种开关组合，包括跨年、全开与全关。
@@ -280,6 +279,42 @@ fn classify(bytes: &[u8]) -> Result<(), oort_vm::Error> {
   已执行的全局写入不会回滚。
 - **适用范围**。仅加载可信编译产物。嵌入模式不提供 `print`，请让模块通过返回值交付结果。
   当前没有完整的字节码安全验证、执行预算或内存限额，Rust API 仍处于实验阶段。
+
+### 8.3 B3 进程内 Rust 边界
+
+对象侧 `-t vm` 和 `-t eval` 共用同一个导入入口。Python 编译器把链接后的程序编码成
+内存中的 v8 bundle，可选扩展 `_oort_boundary` 用 `Module::load` 校验导出表，
+每个导入模块创建一个独立的 Rust typed VM。初始化成功后才把根模块导出绑定到动态环境。
+每次调用都复用同一实例和已解析的函数，经过与 Rust 宿主相同的 VM 调用入口。
+
+在仓库根目录用当前 Python 构建扩展。以下为 PowerShell 示例。
+
+```powershell
+uv run --frozen python scripts/build_rust_boundary.py
+$env:PYTHONPATH = (Resolve-Path rust/target/python).Path
+$env:OORT_CORE_VM = "rust"
+uv run --frozen python -m pytest tests/integration/test_boundary.py -q
+uv run --frozen python benchmarks/boundary_run.py --b3 --check --repeat 5
+```
+
+构建结果留在 `rust/target/python`。更换 Python 版本或更新 Rust 代码后需重新构建。
+常规 Python 安装无需 Rust。`OORT_CORE_VM` 只影响 object 导入的 core 模块。
+
+| 设置 | 行为 |
+|---|---|
+| `auto`（默认） | 找到扩展即使用 Rust。仅在没有安装扩展时选择 Python |
+| `rust` | 强制使用扩展，缺失或加载失败时报告错误 |
+| `python` | 强制使用 Python typed VM 作对照 |
+
+- **守卫与复制**。Python 桩检查参数和返回值。适配器在转换时递归复制 List、Tuple、
+  Set、Dict 和 ADT，任意精度 Int 保持精度。ADT 类型通过 proto 类型槽与前端的
+  `adt_runtime_name` 对应，保留模块来源和泛型实参。对象侧只能持有并回传 ADT。
+- **错误与输出**。参数错误指向动态调用点，core 执行错误按模块 id 和行列映射回源码。
+  动态方言的 `print` 走 Python 输出流。纯 Rust 宿主仍禁用内置 `print`。
+  初始化或执行失败不会切换到另一个 VM 重试，避免重复副作用。
+- **验收范围**。`--b3 --check` 要求热调用下整数加法和窗口计算都快于同机 B1。
+  列表往返单列，观察只复制数据时的成本。该本地检查不代表全量业务性能，
+  也没有覆盖 Python 扩展的跨平台分发。
 
 ## 9. 开放问题
 

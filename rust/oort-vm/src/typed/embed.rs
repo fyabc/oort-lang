@@ -328,5 +328,8 @@ fn copy_out(v: &TypedValue, t: &Type) -> Result<Value, String> {
     })
 }
 
+#[cfg(feature = "python")]
+mod python;
+
 #[cfg(test)]
 mod tests;

@@ -29,12 +29,15 @@ import contextlib
 import dataclasses
 import io
 import json
+import os
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
+import timeit
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -399,18 +402,89 @@ def _embedding(repeat: int) -> dict[str, float]:
     return {k: statistics.median(v) for k, v in samples.items()}
 
 
+def _boundary_comparison(repeat: int) -> dict[str, dict[str, float]]:
+    """Time identical object-side calls after both backends are initialized."""
+    from oort_lang.bytecode import read_linked_bundle
+    from oort_lang.bytecode.typed_boundary import execute_core_module
+    from oort_lang.diagnostics.error_handler import CompilerErrorHandler
+    from oort_lang.runtime.environment import Environment
+    from oort_lang.runtime.interpreter import ASTInterpreter
+    from oort_lang.runtime.objects import wrap_value
+    from scripts.compile_obc import compile_file
+
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "rules.ort"
+        source.write_text(
+            (ROOT / "rust/oort-vm/examples/rules.ort").read_text(encoding="utf-8")
+            + "\ndef add(a: Int, b: Int) -> Int { a + b }\n",
+            encoding="utf-8",
+        )
+        bundle = source.with_suffix(".obc")
+        compile_file(source, bundle, bundle=True)
+        program = read_linked_bundle(bundle)
+    flags = [bool(0xABC & (1 << i)) for i in range(12)]
+    days = [31.0, 28.0, 31.0, 30.0, 31.0, 30.0, 31.0, 31.0, 30.0, 31.0, 30.0, 31.0]
+    data = [float(i) for i in range(1024)]
+    cases = {
+        "add": ([40, 2], 42, 3000),
+        "classify": ([15.0, 0.7], 10, 1000),
+        "windows": ([flags, days], (215 / 365, 215.0, 4), 100),
+        "echo": ([data], data, 30),
+    }
+    rows: dict[str, dict[str, float]] = {name: {} for name in cases}
+    for backend in ("python", "rust"):
+        interpreter = ASTInterpreter(CompilerErrorHandler())
+        env = Environment()
+        with interpreter.runtime.activate(), patch.dict(os.environ, OORT_CORE_VM=backend):
+            execute_core_module(env, interpreter, program, tuple(cases))
+            for name, (args, expected, n) in cases.items():
+                fn = env.values[name].value
+                inputs = [wrap_value(arg) for arg in args]
+                if fn(interpreter, inputs).host_value != expected:
+                    raise RuntimeError(f"incorrect {backend} result for {name}")
+                timer = timeit.Timer(
+                    "fn(interpreter, inputs)",
+                    globals={"fn": fn, "interpreter": interpreter, "inputs": inputs},
+                )
+                samples = timer.repeat(repeat, n)
+                rows[name][backend] = statistics.median(samples) * 1e6 / n
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--rust-bin", type=Path, default=DEFAULT_RUST_BIN)
     parser.add_argument("--json", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--b3", action="store_true", help="compare warm Python/Rust object -> core calls"
+    )
     parser.add_argument(
+        "--check", action="store_true", help="require B3 to beat B1 on add and windows"
+    )
+    modes.add_argument(
         "--embed", action="store_true", help="measure only the Rust library, in ns/op"
     )
     args = parser.parse_args()
 
     if args.repeat < 1:
         parser.error("--repeat must be positive")
+    if args.check and not args.b3:
+        parser.error("--check requires --b3")
+    if args.b3:
+        rows = _boundary_comparison(args.repeat)
+        passed = all(rows[k]["rust"] < rows[k]["python"] for k in ("add", "windows"))
+        if args.json:
+            print(
+                json.dumps({"repeat": args.repeat, "boundary_us": rows, "passed": passed}, indent=2)
+            )
+        else:
+            print("warm object -> core (us/call)    Python       Rust    speedup")
+            for name, row in rows.items():
+                py, rust = row["python"], row["rust"]
+                print(f"{name:29s} {py:9.2f} {rust:10.2f} {py / rust:9.2f}x")
+        return int(args.check and not passed)
     if args.embed:
         metrics = _embedding(args.repeat)
         if args.json:
@@ -468,12 +542,13 @@ def main() -> int:
                 args.repeat,
                 expected=workload.expected,
             )
-            measurements["b1"] = _python_measure(
-                b1_program,
-                "vm",
-                args.repeat,
-                expected=workload.expected,
-            )
+            with patch.dict(os.environ, OORT_CORE_VM="python"):
+                measurements["b1"] = _python_measure(
+                    b1_program,
+                    "vm",
+                    args.repeat,
+                    expected=workload.expected,
+                )
             if rust_bin is not None:
                 obc = source_dir / "core.obc"
                 _compile_rust(core_source, obc)

@@ -87,6 +87,7 @@ enum GlobalSlot {
 /// Interior mutability keeps `execute`'s `&GlobalTable` while `STORE_G`
 /// writes; the version hook invalidates cached `LOAD_G` targets.
 struct GlobalTable {
+    print: fn(&str) -> TResult<()>,
     version: Cell<u64>,
     bindings: RefCell<HashMap<String, GlobalSlot>>,
 }
@@ -118,6 +119,10 @@ impl GlobalTable {
             bindings.insert(name.to_string(), GlobalSlot::Native(native));
         }
         GlobalTable {
+            print: |line| {
+                println!("{line}");
+                Ok(())
+            },
             version: Cell::new(0),
             bindings: RefCell::new(bindings),
         }
@@ -210,6 +215,17 @@ impl TypedVm {
 
     pub(super) fn embedded(module: &TypedModule) -> TResult<Self> {
         let mut vm = Self::create(module, true);
+        vm.execute_main()?;
+        Ok(vm)
+    }
+
+    #[cfg(feature = "python")]
+    pub(super) fn with_print(
+        module: &TypedModule,
+        print: fn(&str) -> TResult<()>,
+    ) -> TResult<Self> {
+        let mut vm = Self::create(module, false);
+        vm.globals.print = print;
         vm.execute_main()?;
         Ok(vm)
     }
@@ -911,7 +927,7 @@ fn call<const TRACE: bool>(
         }
         TypedValue::Native(TypedNative::Print) => {
             let parts: Vec<String> = arguments.iter().map(display_typed).collect();
-            println!("{}", parts.join(" "));
+            (globals.print)(&parts.join(" "))?;
             Ok(TypedValue::Unit)
         }
         TypedValue::Native(TypedNative::Len) => {
@@ -1005,6 +1021,7 @@ mod tests {
             ],
         };
         let globals = GlobalTable {
+            print: |_| Ok(()),
             version: Cell::new(0),
             bindings: RefCell::new(HashMap::from([
                 ("f".to_string(), GlobalSlot::Function(0)),
@@ -1045,6 +1062,7 @@ mod tests {
             globals: vec![RefCell::new(None)],
         };
         let globals = GlobalTable {
+            print: |_| Ok(()),
             version: Cell::new(0),
             bindings: RefCell::new(HashMap::from([("f".to_string(), GlobalSlot::Function(0))])),
         };
@@ -1115,6 +1133,7 @@ mod tests {
             globals: vec![],
         };
         let globals = GlobalTable {
+            print: |_| Ok(()),
             version: Cell::new(0),
             bindings: RefCell::new(HashMap::new()),
         };

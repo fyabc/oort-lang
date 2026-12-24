@@ -1,6 +1,6 @@
 # OP 0028: object → core 跨方言边界
 
-- **状态**：Proposed（B1 原型已实现，边界规范待定稿）
+- **状态**：Proposed（B1 与可选 Rust 边界已实现，边界规范待定稿）
 - **作者**：Oort 设计讨论
 - **创建日期**：2026-11-23
 - **相关**：[OP 0001](0001-feature-layers-and-dialects.md)、[OP 0006](0006-modules-and-imports.md)、[OP 0017](0017-oort-core-thin-probe.md)、[design 17](../design/17-boundary-ffi.md)
@@ -84,7 +84,7 @@ print(mathlib.add(3, 4))
 - **对象模型**：类/接口暂不进入边界，避免对象图/生命周期问题。
 - **函数**：动态函数不能进入 core，避免回调生命周期。
 - **模块**：复用 OP 0006 的路径/缓存/初始化规则；仅方向不同。
-- **性能**：B1 不设门禁；B3 再评估 Rust typed 边界和复制成本。
+- **性能**：B1 不设门禁；B3 单独测量 Rust typed 边界和复制成本。
 
 ## 替代方案
 
@@ -105,7 +105,7 @@ print(mathlib.add(3, 4))
 
 1. **B1（已完成原型）**：Python typed VM、守卫、容器/ADT 复制、模块缓存。
 2. **B2**：库覆盖（集合/ADT/类边界、导出 API 约定）。
-3. **B3**：Rust typed 边界、调用开销/复制预算。
+3. **B3**。可选 Rust typed 边界、调用与复制成本对照见 [design 17 §8.3](../design/17-boundary-ffi.md)。
 4. **B4**：C FFI profile（独立规范）。
 
 ## 未解决问题
