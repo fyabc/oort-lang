@@ -97,6 +97,19 @@ uv run python benchmarks/boundary_run.py --repeat 3
 uv run python benchmarks/boundary_run.py --repeat 3 --json
 ```
 
+### Rust 宿主调用（诊断）
+
+```bash
+uv run --frozen python benchmarks/boundary_run.py --embed --repeat 5 --json
+```
+
+单独编译 `rust/oort-vm/examples/rules.ort`，由 release 模式下的 Rust 宿主校验结果并计时。
+每轮记录每次操作的平均纳秒数，报告各轮中位数。排除编译、读盘、启动、输入构造和结果释放。
+`load`、`initialize`、`bind` 分开计时，`first` 在新实例绑定后测首次分类，
+`hot` 复用同一实例和句柄，`windows_12` 测十二个月的窗口计算。
+`echo_empty`、`echo_12` 和 `echo_1024` 对比不同长度浮点列表的往返开销，
+包含调度、类型检查和双向复制。与上面的端到端数据分开解读。
+
 ### 编译缓存冷/热（诊断）
 
 `benchmarks/cache_run.py` 对若干 typed 示例和一个自动生成的多模块程序

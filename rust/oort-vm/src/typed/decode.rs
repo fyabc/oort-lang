@@ -209,6 +209,15 @@ pub fn read_typed_module(data: &[u8]) -> TResult<TypedModule> {
 /// Read a linked typed bundle (kind=2): one merged program with a flat
 /// constructor table whose order matches the declaration table.
 pub fn read_linked_bundle(data: &[u8]) -> TResult<TypedModule> {
+    Ok(decode_bundle(data)?.0)
+}
+
+pub(super) struct Interface {
+    pub module_id: String,
+    pub exports: Vec<(usize, i64)>,
+}
+
+pub(super) fn decode_bundle(data: &[u8]) -> TResult<(TypedModule, Interface)> {
     if data.len() < 5 || &data[0..3] != b"OBC" {
         return Err("not an Oort bytecode file (bad magic)".into());
     }
@@ -219,7 +228,7 @@ pub fn read_linked_bundle(data: &[u8]) -> TResult<TypedModule> {
         ));
     }
     let version = data[4];
-    if version != 7 {
+    if version != 8 {
         return Err(format!("unsupported linked bundle version {version}"));
     }
     let mut r = Reader::new(&data[5..]);
@@ -275,11 +284,88 @@ pub fn read_linked_bundle(data: &[u8]) -> TResult<TypedModule> {
         functions.push(Rc::new(read_proto(&mut r, &adt_decls)?));
     }
     let main = Rc::new(read_proto(&mut r, &adt_decls)?);
-    Ok(TypedModule {
+    let module = TypedModule {
         functions,
         main,
         adt_decls,
-    })
+    };
+    let module_id = r.string()?;
+    let invalid_id = |id: &str| {
+        id.is_empty() || id.starts_with(['/', '\\']) || id.as_bytes().get(1) == Some(&b':')
+    };
+    if invalid_id(&module_id)
+        || module.main.filename != module_id
+        || !module.main.is_main
+        || module
+            .functions
+            .iter()
+            .any(|proto| invalid_id(&proto.filename))
+    {
+        return Err("invalid linked root module".into());
+    }
+    let mut exports = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..r.u32()? {
+        let name = r.string()?;
+        let index = r.u32()? as usize;
+        let abi = r.i64()?;
+        let proto = module
+            .functions
+            .get(index)
+            .ok_or_else(|| format!("invalid linked function index for '{name}'"))?;
+        if name.is_empty()
+            || name.starts_with('<')
+            || proto.name != name
+            || proto.is_main
+            || proto.filename != module_id
+            || !seen.insert(proto.name.as_str())
+            || function_abi(proto, &module.adt_decls) != abi
+        {
+            return Err(format!(
+                "invalid linked function export '{name}' in '{module_id}'"
+            ));
+        }
+        exports.push((index, abi));
+    }
+    let interface = Interface { module_id, exports };
+    if !r.is_eof() {
+        return Err("trailing bytes in linked bundle".into());
+    }
+    Ok((module, interface))
+}
+
+// Must match typed_artifact._type_key and _function_abi, including nominal
+// origins, independently of the indices assigned by the linker.
+fn function_abi(proto: &TypedProto, decls: &[TypedAdtDecl]) -> i64 {
+    fn key(t: &TypedType, decls: &[TypedAdtDecl]) -> String {
+        use TypedType::*;
+        match t {
+            Function => "<function>".into(),
+            Object => "<object>".into(),
+            Iterator => "<iterator>".into(),
+            List(child) => format!("List[{}]", key(child, decls)),
+            Set(child) => format!("Set[{}]", key(child, decls)),
+            Dict(k, v) => format!("Dict[{},{}]", key(k, decls), key(v, decls)),
+            Tuple(args) => format!("Tuple[{}]", keys(args, decls)),
+            Adt(index, args) => {
+                let d = &decls[*index as usize];
+                format!("{}::{}[{}]", d.origin, d.name, keys(args, decls))
+            }
+            Int | Float | Bool | Unit | String => format!("{t:?}"),
+        }
+    }
+    fn keys(types: &[TypedType], decls: &[TypedAdtDecl]) -> String {
+        types
+            .iter()
+            .map(|t| key(t, decls))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+    super::link::fnv1a(&format!(
+        "fn({})->{}",
+        keys(&proto.param_types, decls),
+        key(&proto.ret_type, decls)
+    ))
 }
 
 /// Read a kind=1 module artifact (v15). Standalone proto files have a distinct version.

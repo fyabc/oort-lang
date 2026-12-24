@@ -36,7 +36,13 @@ from ..semantics.core.prelude import CORE_PRELUDE_ORIGIN
 from ..semantics.core.types import ClassType, describe_type
 from ..source.source_position import SourcePosition
 from .serialize import MAGIC, ObcError, _Reader, _Writer
-from .typed_compile import TypedProgram, TypedProto, compile_typed_module
+from .typed_compile import (
+    BundleInterface,
+    LinkedFunction,
+    TypedProgram,
+    TypedProto,
+    compile_typed_module,
+)
 from .typed_opcodes import (
     TypedOp,
     decode_a,
@@ -58,8 +64,7 @@ if TYPE_CHECKING:
 ARTIFACT_VERSION = 15
 ABI_VERSION = 1
 LINKED_KIND = 2
-LINKED_VERSION = 7
-_LINKED_FILENAME = "<linked>"
+LINKED_VERSION = 8
 
 _EXPORT_CODES = {"function": 1, "adt": 2, "constructor": 3}
 _IMPORT_CODES = {"module": 1, "function": 2, "adt": 3, "constructor": 4}
@@ -583,6 +588,7 @@ def link_typed_artifacts(
     constructor_maps = _constructor_maps(order, merged_decls)
 
     functions: list[TypedProto] = []
+    function_owners: list[str] = []
     function_maps: dict[str, dict[int, int]] = {}
     owners: dict[str, str] = {}
     # Root functions first, matching the in-memory linker.
@@ -602,6 +608,7 @@ def link_typed_artifacts(
                     )
                 owners[proto.name] = artifact.module_id
             functions.append(_rewrite_proto(proto, mapping, function_map))
+            function_owners.append(artifact.module_id)
         function_maps[artifact.module_id] = function_map
 
     root_artifact = order[-1]
@@ -610,7 +617,18 @@ def link_typed_artifacts(
         constructor_maps[root_artifact.module_id],
         function_maps[root_artifact.module_id],
     )
-    return TypedProgram(main=main, functions=tuple(functions), adt_decls=merged_decls)
+    # Only ordinary root functions are callable from hosts. Lifted members,
+    # generic instances and class factories use private runtime symbols.
+    root_map = function_maps[root.module_id]
+    exports = tuple(
+        LinkedFunction(exp.name, root_map[exp.symbol], exp.abi_hash)
+        for exp in root.exports
+        if exp.kind == "function" and not root.program.functions[exp.symbol].name.startswith("<")
+    )
+    interface = BundleInterface(root.module_id, tuple(function_owners), exports)
+    return TypedProgram(
+        main=main, functions=tuple(functions), adt_decls=merged_decls, interface=interface
+    )
 
 
 def _pin_imports(
@@ -855,6 +873,29 @@ def _flat_constructor_refs(program: TypedProgram) -> tuple[ConstructorRef, ...]:
     )
 
 
+def _check_interface(interface: BundleInterface, functions: tuple[TypedProto, ...]) -> None:
+    owners = interface.owners
+    if len(owners) != len(functions) or any(
+        not name or _is_absolute_module_id(name) for name in (interface.module_id, *owners)
+    ):
+        raise ObcError("invalid linked module identifiers")
+    seen: set[str] = set()
+    for export in interface.exports:
+        index = export.symbol
+        if (
+            not export.name
+            or export.name.startswith("<")
+            or export.name in seen
+            or not 0 <= index < len(functions)
+            or owners[index] != interface.module_id
+            or functions[index].name != export.name
+            or functions[index].is_main
+            or _function_abi(functions[index]) != export.abi_hash
+        ):
+            raise ObcError(f"invalid linked function export {export.name!r}")
+        seen.add(export.name)
+
+
 def write_linked_bundle(program: TypedProgram, path: str | Path) -> None:
     """Serialize a linked typed program as a path-free kind=2 bundle."""
 
@@ -862,6 +903,10 @@ def write_linked_bundle(program: TypedProgram, path: str | Path) -> None:
     w = _Writer()
     w._buf += MAGIC
     w.u8(LINKED_KIND)
+    interface = program.interface
+    if interface is None:
+        raise ObcError("linked bundle requires the root module interface")
+    _check_interface(interface, program.functions)
     w.u8(LINKED_VERSION)
     w.u16(ABI_VERSION)
 
@@ -884,9 +929,15 @@ def write_linked_bundle(program: TypedProgram, path: str | Path) -> None:
 
     adt_index = {(decl.origin, decl.name): index for index, decl in enumerate(decls)}
     w.u32(len(program.functions))
-    for proto in program.functions:
-        _write_proto(w, proto, adt_index, filename=_LINKED_FILENAME)
-    _write_proto(w, program.main, adt_index, filename=_LINKED_FILENAME)
+    for proto, owner in zip(program.functions, interface.owners, strict=True):
+        _write_proto(w, proto, adt_index, filename=owner)
+    _write_proto(w, program.main, adt_index, filename=interface.module_id)
+    w.string(interface.module_id)
+    w.u32(len(interface.exports))
+    for export in interface.exports:
+        w.string(export.name)
+        w.u32(export.symbol)
+        w.i64(export.abi_hash)
     Path(path).write_bytes(w.bytes())
 
 
@@ -933,9 +984,16 @@ def read_linked_bundle(path: str | Path) -> TypedProgram:
 
     functions = tuple(_read_proto(r, decls) for _ in range(r.u32()))
     main = _read_proto(r, decls)
+    module_id = r.string()
+    owners = tuple(proto.positions[0].filename if proto.positions else "" for proto in functions)
+    exports = tuple(LinkedFunction(r.string(), r.u32(), r.i64()) for _ in range(r.u32()))
+    interface = BundleInterface(module_id, owners, exports)
+    if not main.is_main or not main.positions or main.positions[0].filename != module_id:
+        raise ObcError("invalid linked root module")
+    _check_interface(interface, functions)
     if r._pos != len(r._data):
         raise ObcError("trailing bytes in linked bundle")
-    return TypedProgram(main=main, functions=functions, adt_decls=decls)
+    return TypedProgram(main=main, functions=functions, adt_decls=decls, interface=interface)
 
 
 __all__ = [

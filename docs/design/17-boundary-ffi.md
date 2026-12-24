@@ -235,6 +235,52 @@ B1 只做 Python 侧语义验证，不做性能门禁：
 typed VM 与 B1 边界；该基准只用于研究诊断，不设门禁。B1 仍不承诺 ABI；
 Rust 侧边界与性能实现属于 B3。
 
+### 8.2 Rust 宿主调用
+
+`rust/oort-vm` 同时构建 `oort_vm` 库和 `oort-vm` 命令行工具。宿主可以直接链接
+这个本地 crate，加载预编译的 oort-core 模块。调用时无需启动 Python 或创建子进程。
+B1 的 object→core 路径仍由 Python 执行，替换该路径及其性能验收留给 B3。
+
+在仓库根目录运行以下命令。样例从 Rust 传入 81 组阈值输入，并逐一验证十二个月的
+4096 种开关组合，包括跨年、全开与全关。
+
+```bash
+cargo build --manifest-path rust/Cargo.toml --release
+uv run --frozen python scripts/compile_obc.py --bundle rust/oort-vm/examples/rules.ort -o rust/target/rules.obc
+cargo run --manifest-path rust/Cargo.toml --release --example embed -- rust/target/rules.obc
+```
+
+宿主可以先用 `module.exports()` 查看名称、签名和 ABI hash。下面的函数接受完整的
+[v8 bundle](19-typed-module-abi.md) 字节，按名称和预期签名绑定一次。
+
+```rust
+use oort_vm::{Module, Signature, Type, Value};
+
+fn classify(bytes: &[u8]) -> Result<(), oort_vm::Error> {
+    let module = Module::load(bytes)?;
+    let mut instance = module.instantiate()?;
+    let classify = instance.bind("classify", &Signature {
+        params: vec![Type::Float, Type::Float],
+        result: Type::Int,
+    })?;
+    for t in [15.0, 18.0] {
+        let result = instance.call(&classify, &[Value::Float(t), Value::Float(0.7)])?;
+        println!("{result:?}");
+    }
+    Ok(())
+}
+```
+
+- **生命周期**。同一线程内共享只读代码。每个实例独立执行一次顶层初始化，失败时
+  不返回实例。函数句柄只对绑定它的实例有效，释放实例后失效。资源随 Rust 值离开作用域释放。
+- **值**。支持 Unit、Bool、任意精度 Int（`BigInt`）、Float、String，以及递归组合的
+  List 和 Tuple。参数和结果按值复制。签名含其他类型时，绑定返回 `UnsupportedType`。
+- **错误**。`ErrorKind` 区分加载、初始化、绑定、参数、执行和结果错误。嵌套参数
+  错误带有 `arg[0][2]` 这类路径，能定位到函数时附源码位置。调用失败后可以继续调用，
+  已执行的全局写入不会回滚。
+- **适用范围**。仅加载可信编译产物。嵌入模式不提供 `print`，请让模块通过返回值交付结果。
+  当前没有完整的字节码安全验证、执行预算或内存限额，Rust API 仍处于实验阶段。
+
 ## 9. 开放问题
 
 1. 反向调用（core→object）何时解禁？是否等 `Dynamic`/契约设计？

@@ -8,8 +8,8 @@
 
 ## 简介
 
-Oort 是一门用于**编译原理与编程语言设计学习**的玩具语言。Python 实现目前作为原型，
-未来可能迁移到 Rust。
+Oort 是一门用于**编译原理与编程语言设计学习**的玩具语言。编译前端使用 Python。
+实验性的 [Rust VM 库](docs/design/17-boundary-ffi.md#82-rust-宿主调用) 支持从宿主重复调用预编译的 Oort 函数。
 
 Oort 的命名来自天文学中的“[奥尔特云](https://en.wikipedia.org/wiki/Oort_cloud)”，
 相关工具链的命名也会使用天文学词汇。

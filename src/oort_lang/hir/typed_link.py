@@ -220,7 +220,6 @@ def load_typed_units(
         for stmt in ast.body.statements:
             if isinstance(stmt, nodes.ClassDef):
                 class_modules[stmt.metadata["class_type"].origin] = module_id
-                symbols[stmt.name] = f"<class:{module_id}:{stmt.name}>"
         module = lower_typed_module(
             ast,
             module_functions,

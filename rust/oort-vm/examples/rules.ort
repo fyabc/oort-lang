@@ -1,0 +1,30 @@
+#lang oort-core
+
+# Synthetic thresholds. The host supplies finite values and a full period
+# of equally many flags and strictly positive durations.
+def classify(temp: Float, ratio: Float) -> Int {
+    val t = if temp < -3.0 { 0 } else if temp < 10.0 { 1 } else if temp < 18.0 { 2 } else { 3 }
+    val r = if ratio < 0.2 { 0 } else if ratio < 0.5 { 1 } else if ratio < 1.0 { 2 } else { 3 }
+    t * 4 + r
+}
+
+def windows(active: List[Bool], days: List[Float]) -> Tuple[Float, Float, Int] {
+    var total = 0.0
+    var duration = 0.0
+    var count = 0
+    var previous = active[len(active) - 1]
+    var i = 0
+    while i < len(active) {
+        total = total + days[i]
+        if active[i] {
+            duration = duration + days[i]
+            if not previous { count = count + 1 }
+        }
+        previous = active[i]
+        i = i + 1
+    }
+    if count == 0 and previous { count = 1 }
+    (duration / total, duration, count)
+}
+
+def echo(xs: List[Float]) -> List[Float] { xs }

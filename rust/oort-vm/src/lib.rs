@@ -1,0 +1,96 @@
+//! Oort VM library. Use [Module] to embed trusted typed bundles, or
+//! [Program] to run or disassemble a complete CLI program.
+//!
+//! Compile `examples/rules.ort` with `scripts/compile_obc.py --bundle`.
+//! Load the resulting bytes once and reuse a bound function for each input.
+//!
+//! ```
+//! use oort_vm::{Module, Signature, Type, Value};
+//!
+//! fn classify(bytes: &[u8], inputs: &[(f64, f64)]) -> Result<Vec<Value>, oort_vm::Error> {
+//!     let module = Module::load(bytes)?;
+//!     let mut instance = module.instantiate()?;
+//!     let f = instance.bind("classify", &Signature {
+//!         params: vec![Type::Float, Type::Float],
+//!         result: Type::Int,
+//!     })?;
+//!     inputs.iter().map(|&(t, r)| {
+//!         instance.call(&f, &[Value::Float(t), Value::Float(r)])
+//!     }).collect()
+//! }
+//! ```
+mod disasm;
+#[allow(dead_code)] // The dynamic VM currently executes a subset of spec 13.
+mod obc;
+mod opcodes;
+mod typed;
+mod vm;
+
+pub use num_bigint::BigInt;
+pub use typed::embed::{
+    Error, ErrorKind, Export, Function, Instance, Module, Signature, Type, Value,
+};
+
+enum Code {
+    Dynamic(obc::Module),
+    Typed(typed::TypedModule),
+}
+
+/// A decoded program for the command-line runner.
+pub struct Program(Code);
+
+impl Program {
+    pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
+        match data.get(3).copied().unwrap_or(255) {
+            0 => obc::read_module(data)
+                .map(Code::Dynamic)
+                .map_err(|e| format!("error: bytecode: {e}")),
+            1 => typed::read_typed_module(data)
+                .map(Code::Typed)
+                .map_err(|e| format!("error: typed bytecode: {e}")),
+            2 => typed::read_linked_bundle(data)
+                .map(Code::Typed)
+                .map_err(|e| format!("error: linked bundle: {e}")),
+            kind => Err(format!("error: unsupported bytecode kind: {kind}")),
+        }
+        .map(Self)
+    }
+
+    pub fn link(root: &[u8], dependencies: &[Vec<u8>]) -> Result<Self, String> {
+        let decode = |data: &[u8]| {
+            typed::read_typed_artifact(data).map_err(|e| format!("error: typed artifact: {e}"))
+        };
+        let root = decode(root)?;
+        let deps = dependencies
+            .iter()
+            .map(|bytes| decode(bytes))
+            .collect::<Result<_, _>>()?;
+        typed::link_artifacts(root, deps)
+            .map(|module| Self(Code::Typed(module)))
+            .map_err(|e| format!("error: typed link: {e}"))
+    }
+
+    pub fn disassemble(&self) -> String {
+        match &self.0 {
+            Code::Dynamic(m) => disasm::disassemble_dynamic(m),
+            Code::Typed(m) => disasm::disassemble_typed(m),
+        }
+    }
+
+    /// Run with CLI stdout/trace semantics and format the final value.
+    pub fn run(self, trace: bool) -> Result<String, String> {
+        let result = match self.0 {
+            Code::Dynamic(m) => {
+                let mut vm = vm::Vm::new(m);
+                vm.set_trace(trace);
+                vm.run_main()
+            }
+            Code::Typed(m) => {
+                let mut vm = typed::TypedVm::new(m);
+                vm.set_trace(trace);
+                vm.run_main()
+            }
+        };
+        result.map(|value| vm::display(&value))
+    }
+}

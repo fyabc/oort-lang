@@ -123,10 +123,25 @@ class TypedProto:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class LinkedFunction:
+    name: str
+    symbol: int
+    abi_hash: int
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class BundleInterface:
+    module_id: str
+    owners: tuple[str, ...]
+    exports: tuple[LinkedFunction, ...]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class TypedProgram:
     main: TypedProto
     functions: tuple[TypedProto, ...]
     adt_decls: tuple[AdtDecl, ...] = ()
+    interface: BundleInterface | None = None
 
 
 class _ConstantPool:

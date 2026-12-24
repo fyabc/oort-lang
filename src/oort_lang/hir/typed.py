@@ -863,7 +863,7 @@ class _TypedHirLowerer(HirLowerer):
                 self.members[index] = owner, self._symbol(owner, "slot", slot.decl_targets[0].name)
         pos = node.position
         index = self._reserve_function_index()
-        factory = self.symbols.get(node.name, node.name)
+        factory = self.symbols[node.name]
         self._emit(DefineFunction(pos, factory, index))
         self._global_mutability[node.name] = False
         init = dict(owner.methods).get("__init__")
@@ -1531,7 +1531,12 @@ def lower_typed_module(
         constructors[name] = ConstructorSite(table.index(ref), -1, -1, ref.payload, ref.arity)
     lowerer = _TypedHirLowerer(adt_decls, constructors, module_functions)
     lowerer.class_modules = class_modules or {}
-    lowerer.symbols = symbols or {}
+    lowerer.symbols = dict(symbols or {})
+    # A class factory always has a private runtime symbol, even when a
+    # standalone lowering is later wrapped in a linked bundle.
+    for stmt in module.body.statements:
+        if isinstance(stmt, nodes.ClassDef):
+            lowerer.symbols[stmt.name] = f"<class:{instantiation_salt}:{stmt.name}>"
     hir = lowerer.lower(module)
 
     typed_functions: list[TypedFunction] = []

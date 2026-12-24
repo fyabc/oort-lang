@@ -60,6 +60,7 @@ pub enum NativeFn {
 
 pub struct Closure {
     pub proto_index: usize,
+    #[allow(dead_code)] // Retained for dynamic super dispatch.
     pub defining_type: Option<Rc<TypeObj>>,
 }
 

@@ -328,6 +328,61 @@ print(Red)
     assert capsys.readouterr().out == "Red\n"
 
 
+def test_bundle_exports_only_named_root_functions(tmp_path):
+    from scripts.compile_obc import compile_file
+
+    (tmp_path / "lib.ort").write_text(
+        "#lang oort-core\ndef helper(n: Int) -> Int { n + 1 }\n", encoding="utf-8"
+    )
+    main = tmp_path / "host.ort"
+    main.write_text(
+        """#lang oort-core
+from "./lib" import helper
+class Box { val n: Int = 0 }
+def public(n: Int) -> Int {
+    val f = do(x: Int) { helper(x) }
+    f(n)
+}
+""",
+        encoding="utf-8",
+    )
+    path = tmp_path / "host.obc"
+    compile_file(main, path, bundle=True)
+    linked = read_linked_bundle(path)
+    assert path.read_bytes()[:5] == b"OBC\x02\x08"
+    interface = linked.interface
+    assert interface is not None
+    assert interface.module_id == "host"
+    assert set(interface.owners) == {"host", "lib"}
+    (export,) = interface.exports
+    assert linked.functions[export.symbol].name == export.name == "public"
+    assert export.abi_hash
+    index = next(i for i, p in enumerate(linked.functions) if p.name == "helper")
+    for invalid in (
+        dataclasses.replace(export, symbol=index, name="helper"),
+        dataclasses.replace(export, abi_hash=export.abi_hash + 1),
+        dataclasses.replace(export, symbol=len(linked.functions)),
+    ):
+        bad = dataclasses.replace(interface, exports=(invalid,))
+        with pytest.raises(ObcError, match="invalid linked function export"):
+            write_linked_bundle(dataclasses.replace(linked, interface=bad), path)
+    raw = path.read_bytes()
+    path.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+    with pytest.raises(ObcError, match="invalid linked function export"):
+        read_linked_bundle(path)
+
+
+def test_bundle_requires_current_version_and_explicit_exports(tmp_path):
+    unit = _unit("#lang oort-core\ndef f() -> Int { 1 }\n", "root")
+    program = build_typed_program((unit,))
+    path = tmp_path / "root.obc"
+    with pytest.raises(ObcError, match="root module interface"):
+        write_linked_bundle(dataclasses.replace(program, interface=None), path)
+    path.write_bytes(b"OBC\x02\x07")
+    with pytest.raises(ObcError, match="unsupported linked bundle version 7"):
+        read_linked_bundle(path)
+
+
 def _path_unit(tmp_path, source: str, module_id: str, imports=()) -> TypedUnit:
     path = tmp_path / f"{module_id}.ort"
     path.write_text(source, encoding="utf-8")

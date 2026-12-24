@@ -8,7 +8,7 @@ use super::{
     TResult, TypedAdtDecl, TypedArtifact, TypedExport, TypedModule, TypedProto, TypedType,
 };
 
-fn fnv1a(text: &str) -> i64 {
+pub(super) fn fnv1a(text: &str) -> i64 {
     let mut value: u64 = 0xCBF29CE484222325;
     for byte in text.as_bytes() {
         value ^= *byte as u64;

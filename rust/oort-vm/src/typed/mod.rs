@@ -3,18 +3,19 @@
 //! Scalar registers use `TypedValue` instead of boxed `vm::Value`: Int is an
 //! arbitrary-precision BigInt, Float is f64, Bool is bool, Unit carries no
 //! payload. Heap values (strings, containers, closures, cells) stay behind
-//! `Rc`/`RefCell`. Conversions happen only at the native `print` boundary and
-//! when reporting the main result. Semantics mirror the Python typed VM.
+//! `Rc`/`RefCell`. The CLI converts values for `print` and the main result.
+//! Embedded calls copy host values at the function boundary.
 //!
 //! Accepted file versions are exact, never inferred: kind=1 typed proto v14
 //! (objects and extended slices), kind=1 module artifact v15, kind=2 linked
-//! bundle v7. Malformed bytecode
+//! bundle v8 (root function exports). Malformed bytecode
 //! (unknown opcode/tag/version, out-of-range index) is rejected explicitly;
 //! numeric semantics follow docs/design/16-numeric-semantics.md.
 //!
 //! Layout:
 //! - `mod.rs`: shared types and public re-exports;
 //! - `decode.rs`: proto / bundle / artifact decoding;
+//! - `embed.rs`: instance management, function binding and host value conversion;
 //! - `link.rs`: module artifact linker (import checks, ADT merge, id relocation);
 //! - `value.rs`: runtime values and opcode helpers;
 //! - `opcodes.rs`: typed opcode numbers;
@@ -23,6 +24,7 @@
 pub(crate) type TResult<T> = Result<T, String>;
 
 mod decode;
+pub(crate) mod embed;
 mod link;
 pub(crate) mod opcodes;
 mod value;
@@ -81,14 +83,6 @@ pub struct TypedAdtDecl {
     pub constructors: Vec<(String, u8)>,
 }
 
-impl TypedAdtDecl {
-    fn constructor(&self, index: u16) -> TResult<&(String, u8)> {
-        self.constructors
-            .get(index as usize)
-            .ok_or_else(|| "ADT constructor index out of range".to_string())
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct TypedModule {
     pub functions: Vec<Rc<TypedProto>>,
@@ -97,6 +91,7 @@ pub struct TypedModule {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // Includes artifact fields reserved for native symbol validation.
 pub struct TypedExport {
     pub kind: u8,
     pub name: String,
@@ -128,6 +123,7 @@ pub struct TypedConstructorRef {
 #[derive(Debug, Clone)]
 pub struct TypedArtifact {
     pub module_id: String,
+    #[allow(dead_code)] // Checked at decode time.
     pub abi_version: u16,
     pub exports: Vec<TypedExport>,
     pub imports: Vec<TypedImport>,

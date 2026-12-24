@@ -51,7 +51,9 @@ impl FramePool {
         frame
     }
 
-    fn release(&mut self, frame: Vec<TypedValue>) {
+    fn release(&mut self, mut frame: Vec<TypedValue>) {
+        // Keep the allocation but release the last host arguments.
+        frame.clear();
         self.frames.push(frame);
     }
 }
@@ -203,7 +205,25 @@ fn resolve_global(
 
 impl TypedVm {
     pub fn new(module: TypedModule) -> Self {
-        let globals = GlobalTable::from_module(&module);
+        Self::create(&module, false)
+    }
+
+    pub(super) fn embedded(module: &TypedModule) -> TResult<Self> {
+        let mut vm = Self::create(module, true);
+        vm.execute_main()?;
+        Ok(vm)
+    }
+
+    fn create(module: &TypedModule, embedded: bool) -> Self {
+        let mut globals = GlobalTable::from_module(module);
+        if embedded
+            && matches!(
+                globals.lookup("print"),
+                Some(TypedGlobal::Native(TypedNative::Print))
+            )
+        {
+            globals.bindings.get_mut().remove("print");
+        }
         let adt_decls = module.adt_decls.clone();
         let functions = module
             .functions
@@ -232,12 +252,22 @@ impl TypedVm {
         self.trace = trace;
     }
 
-    /// Bump the globals version; cached `LOAD_G` targets refresh lazily.
-    pub fn invalidate_globals(&mut self) {
-        self.globals.invalidate();
+    pub(super) fn invoke(&mut self, index: usize, args: &[TypedValue]) -> TResult<TypedValue> {
+        call::<false>(
+            &self.functions,
+            &self.globals,
+            &self.adt_decls,
+            &mut self.pool,
+            TypedValue::Function(index),
+            args,
+        )
     }
 
     pub fn run_main(&mut self) -> TResult<Value> {
+        self.execute_main().and_then(to_value)
+    }
+
+    fn execute_main(&mut self) -> TResult<TypedValue> {
         let functions = &self.functions;
         let main = &self.main;
         let globals = &self.globals;
@@ -251,7 +281,7 @@ impl TypedVm {
             execute::<false>(main, functions, globals, adt_decls, pool, &mut frame, None)
         };
         pool.release(frame);
-        result.and_then(to_value)
+        result
     }
 }
 

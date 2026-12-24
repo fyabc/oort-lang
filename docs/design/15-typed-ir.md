@@ -730,7 +730,7 @@ Python 与 Rust 的对象均按身份比较，包括容器内比较和作为键�
 排序先复制列表并计算各键，比较器不再调用用户代码。回调复用同一 VM 的函数、
 闭包和绑定方法调用路径。object→core 边界仍不接收对象或回调。
 
-[spec 14](../spec/14-typed-bytecode.md) 规定单模块 v14、artifact v15、bundle v7。
+[spec 14](../spec/14-typed-bytecode.md) 规定单模块 v14、artifact v15。此阶段的 bundle v7 已由带根模块导出表的 v8 接替。
 原有 kind=1 的 v12 与 v13 已分配给历史 artifact，不能复用作单模块版本。
 差分覆盖 `08_core` 的编号示例，唯独 `08_02` 依赖尚未支持的依赖模块顶层值。
 

@@ -370,12 +370,55 @@ def _cell(name: str, value: float) -> str:
     return f"{value:11.2f}"
 
 
+def _embedding(repeat: int) -> dict[str, float]:
+    """Measure the in-process Rust API separately from the CLI wall times."""
+    from scripts.compile_obc import compile_file
+
+    samples: dict[str, list[float]] = {}
+    with tempfile.TemporaryDirectory() as temp:
+        bundle = Path(temp) / "rules.obc"
+        compile_file(ROOT / "rust/oort-vm/examples/rules.ort", bundle, bundle=True)
+        command = [
+            "cargo",
+            "run",
+            "--quiet",
+            "--release",
+            "--manifest-path",
+            str(ROOT / "rust/Cargo.toml"),
+            "--example",
+            "embed",
+            "--",
+            str(bundle),
+            "--bench",
+        ]
+        for _ in range(repeat):
+            result = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True)
+            for line in result.stdout.splitlines():
+                name, value = line.split()
+                samples.setdefault(name, []).append(float(value))
+    return {k: statistics.median(v) for k, v in samples.items()}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--rust-bin", type=Path, default=DEFAULT_RUST_BIN)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--embed", action="store_true", help="measure only the Rust library, in ns/op"
+    )
     args = parser.parse_args()
+
+    if args.repeat < 1:
+        parser.error("--repeat must be positive")
+    if args.embed:
+        metrics = _embedding(args.repeat)
+        if args.json:
+            print(json.dumps({"repeat": args.repeat, "embedding_ns": metrics}, indent=2))
+        else:
+            for name, ns in metrics.items():
+                print(f"{name:18s} {ns:10.1f} ns/op")
+        return 0
 
     rust_bin = args.rust_bin if args.rust_bin.exists() else None
     if rust_bin is None:

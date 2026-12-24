@@ -103,7 +103,7 @@ proto(main)
 链接后的单程序写成新的 `kind=2`：
 
 ```text
-OBC | kind=2 | version=7
+OBC | kind=2 | version=8
 u16 abi_version
 u32 adt_decl_count        # 合并后的声明表
 adt_decl[...]
@@ -112,13 +112,23 @@ constructor[...]          # origin/adt_name/name/arity
 u32 function_count
 proto[...]
 proto(main)
+string root_module_id
+u32 function_export_count
+function_export[...]      # string name, u32 global_function_index, i64 abi_hash
 ```
 
-- 位置表 filename 固定为 `<linked>`，不含宿主路径；
+- 每个 proto 的位置表 filename 保存所属模块的逻辑 id，main 使用根模块 id，不写宿主路径；
+- 只保留根模块导出的具名函数。链接器将局部符号重定位为全局下标，
+  不公开依赖模块的函数、构造器、方法、lambda 或内部特化；
+- 读取时校验名称唯一性、下标、所属模块和函数名，从目标 proto 的参数和返回类型
+  恢复签名并复算 ABI hash。该 hash 用于检查接口一致性，不能证明来源可信；
 - 构造器表按声明表扁平顺序排列，`NEW_ADT` 直接使用全局 id；
 - kind=1 仍是模块/单模块格式，kind=2 只表示已完成重定位的链接结果；
 - Rust typed VM 直接消费 kind=2；Python `read_linked_bundle` 会校验构造器表
   与声明表一致。
+
+开发期只支持当前格式。旧版 v7 没有导出表，请从源码重新编译。
+没有链接器提供的根模块接口时，写入器拒绝生成 bundle。
 
 ## 4. 符号模型
 
@@ -201,7 +211,7 @@ Rust（已实现）：
 - artifact `abi_version` 与 kind/version 分离；
 - 读取方要求精确的 kind/version/ABI 版本，不做兼容猜测：
   - kind=1 只接受 v14（单模块）或 v15（module artifact）；
-  - kind=2 只接受 v7 linked bundle；
+  - kind=2 只接受 v8 linked bundle；
 - v14 与 v15 不静默互读；v13 及更早版本是历史格式；
 - 缓存 key 含 artifact/ABI/compiler 版本，升级后自然 miss；
 - 暂不承诺跨版本模块混用；需要迁移时重新编译源码。
