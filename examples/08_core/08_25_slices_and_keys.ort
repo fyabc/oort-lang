@@ -1,0 +1,25 @@
+#lang oort-core
+
+# Ordinary slices can grow or shrink. Extended writes preserve the length.
+val xs = [1, 2, 3, 4]
+xs[1:2] = [5, 6]
+xs[::2] = [7, 8, 9]
+print(xs, xs[::-2], ("a", 2, true)[::-1])
+xs[::-1] = xs
+print(xs, "abcde"[3:0:-2])
+
+# The key runs once per element. Equal scores keep their input order.
+class Entry {
+    val name: String
+    val score: Int
+    def __init__(name: String, score: Int) {
+        this.name = name
+        this.score = score
+    }
+}
+
+val entries = [Entry("A", 2), Entry("B", 1), Entry("C", 2)]
+for entry in sorted(entries, key=do(e: Entry) { e.score }, reverse=true) {
+    print(entry.name)
+}
+print(sorted(xs, reverse=true))

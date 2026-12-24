@@ -37,10 +37,10 @@ module artifacts → import/export validation → relocation → linked program
 - 后续 package manager 使用 `package::module`；
 - source path 与 module_id 的映射由 loader/清单提供。
 
-## 3. Artifact 布局（v13，已实现）
+## 3. Artifact 布局（v15，已实现）
 
 ```text
-OBC | kind=1 | version=10
+OBC | kind=1 | version=15
 string module_id
 u16    abi_version            # 当前 1
 
@@ -88,6 +88,10 @@ proto(main)
   定义模块的 `module_id`（prelude 除外），因此生成的文件不含宿主路径；
 - proto 位置表的 filename 写 `module_id`；
 - loader 接受 `abi_version=1`；
+- 类构造器以类名导出，调用时解析到带模块 ID 的 `<class:模块:类>`。
+  方法与槽初始化器按所属模块、类和成员名限定，只供生成的代码使用。
+  派生类构造器会引用基类成员，因此类的 ABI 哈希包含继承链、实现的接口名、
+  槽名、类型、可写性、初始化器有无及方法签名。只改方法体无需重编译调用方。
 - `abi_hash` 覆盖导出签名：函数为参数/返回的 canonical 类型键，ADT 为
   构造器与 payload，构造器为 `adt.ctor(payload)#arity`；ADT 类型键包含
   `module_id`，因此同名 ADT 不会误配；
@@ -99,7 +103,7 @@ proto(main)
 链接后的单程序写成新的 `kind=2`：
 
 ```text
-OBC | kind=2 | version=5
+OBC | kind=2 | version=7
 u16 abi_version
 u32 adt_decl_count        # 合并后的声明表
 adt_decl[...]
@@ -146,7 +150,7 @@ proto(main)
 Python loader/linker（`load_typed_units` + `build_typed_program`）：
 
 1. 从 root checked AST 出发解析 import spec → path，得到 unit 图（依赖在前）；
-2. 每个 unit lowering 后编译为 v13 artifact（内存或磁盘）；
+2. 每个 unit lowering 后编译为 v15 artifact（内存或磁盘）；
 3. 校验 module_id、kind/version、ABI 版本、import/export 边；
 4. 检测循环，得到拓扑序；
 5. 合并 ADT 声明（prelude 去重），按 `module_id` 重写 origin；
@@ -163,7 +167,7 @@ Python loader/linker（`load_typed_units` + `build_typed_program`）：
 ### 5.1 编译缓存（P1c-3，契约见 [OP 0030](../proposals/0030-compilation-cache.md)）
 
 - `--cache-dir DIR` 或 `OORT_CACHE_DIR` 开启缓存（`--no-cache` 关闭）；布局为
-  `DIR/v13/abi<N>/<ab>/<cd>/<sha256>.obc`，版本化且内容寻址；
+  `DIR/v15/abi<N>/<ab>/<cd>/<sha256>.obc`，版本化且内容寻址；
 - key 包含源码字节、`module_id`、编译器版本、artifact/ABI 版本、代码生成
   选项以及直接依赖的接口哈希；依赖实现变化不会使依赖者 miss，接口变化会
   直接 miss；
@@ -179,7 +183,7 @@ B1 边界使用同一 loader：`build_typed_program_exports` 返回链接后的�
 Rust（已实现）：
 
 - 读取 kind=2 linked bundle，直接交给 typed VM；
-- 读取 v13 module artifact，原生校验 import/export 与 ABI hash、合并声明、
+- 读取 v15 module artifact，原生校验 import/export 与 ABI hash、合并声明、
   重定位 `NEW_ADT`/`DEF_FUN`、重映射类型表里的 ADT 声明 id；
 - CLI：`oort-vm --link <root.obc> <dependency.obc>...`；
 - 缓存仍由 Python 编译器负责；Rust 只读取已经产出的 artifact。
@@ -196,9 +200,9 @@ Rust（已实现）：
 
 - artifact `abi_version` 与 kind/version 分离；
 - 读取方要求精确的 kind/version/ABI 版本，不做兼容猜测：
-  - kind=1 只接受 v11（单模块）或 v13（module artifact）；
-  - kind=2 只接受 v6 linked bundle；
-- v11 与 v13 不静默互读；v6–v12 是历史格式；
+  - kind=1 只接受 v14（单模块）或 v15（module artifact）；
+  - kind=2 只接受 v7 linked bundle；
+- v14 与 v15 不静默互读；v13 及更早版本是历史格式；
 - 缓存 key 含 artifact/ABI/compiler 版本，升级后自然 miss；
 - 暂不承诺跨版本模块混用；需要迁移时重新编译源码。
 

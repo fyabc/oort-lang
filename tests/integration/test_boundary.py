@@ -182,3 +182,14 @@ def test_core_to_object_import_remains_rejected(tmp_path, caplog):
     with pytest.raises(SystemExit):
         get_compiler(["NOT_EXIST", "-t", "vm"]).run_file(main)
     assert "Cannot import a 'oort-object' module from an 'oort-core' module" in caplog.text
+
+
+def test_boundary_rejects_typed_classes(tmp_path, caplog):
+    _write(tmp_path, "lib.ort", "#lang oort-core\nclass Box { val value: Int = 1 }\n")
+    main = _write(
+        tmp_path, "main.ort", '#lang oort-object\nfrom "./lib" import Box\nprint(Box().value)\n'
+    )
+    compiler = get_compiler(["NOT_EXIST", "-t", "vm"])
+    with pytest.raises((CompilerError, SystemExit)):
+        compiler.run_file(main)
+    assert "Classes and interfaces cannot cross" in caplog.text

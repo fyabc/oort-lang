@@ -161,12 +161,14 @@ print(match c { Red => "red", Green => "green" })
 | `not x` | `Bool -> Bool` |
 | `a + b`、`-`、`*`、`//`、`%` | 两个数值 -> `Int`，任一为 Float 则 `Float` |
 | `a / b` | 两个数值 -> `Float` |
-| `a < b`、`<=`、`>`、`>=` | 两个数值或两个 String -> Bool |
+| `a < b`、`<=`、`>`、`>=` | 数值、String、同类型可排序 List 或同类型 Set -> Bool |
 | `a == b`、`!=` | 两个数值、两个 Bool、两个 String、同类型集合、同类型 ADT（结构相等）或兼容类/接口实例（身份相等） -> Bool；`1 == 1.0` 允许 |
 | `[1, 2]`、`(1, true)`、`{: ... :}`、`{. ... .}` | 集合字面量；同质 List/Set/Dict 推断，Tuple 可异构 |
 | `xs[i]` | List/Tuple/String 用 Int，Dict 用键类型；Tuple 字面量下标检查越界；负索引从尾部计 |
 | `xs[i] = v` | List 用 Int 下标、Dict 用键；原地替换/插入；越界错误不扩容；Tuple/String/Set 拒绝 |
-| `xs[a:b]` | List/Tuple/String 切片读；省略端点、负索引、Python 夹取；步长显式拒绝 |
+| `xs[a:b:s]` | List/Tuple/String 切片读，端点、步长均可省略，允许负步长 |
+| `xs[a:b:s] = ys` | 两侧均为同一 `List[T]`，原地替换 |
+| `sorted(xs, key=f, reverse=true)` | 稳定排序，返回新 List，两个选项均可省略 |
 | `x in c`、`x !in c` | List/Tuple 查值、Set/Dict 查键、String 子串 -> Bool |
 | Set 运算符 | 同一 `Set[T]` 的并/交/差/对称差 -> 新 Set |
 | `len(x)` | String 或集合 -> Int |
@@ -218,10 +220,19 @@ while total > 0 {
 - `while` 条件必须是 Bool；`break`/`continue` 只能在循环内。
   `break value` 与把循环结果当值使用（循环类型为 Unit）均不支持。
 - 集合相等要求同类型（`List[Int]` 对 `List[Int]`）；跨 List/Tuple 或
-  元素类型不同显式拒绝。集合大小比较（`<` 等）在 core 中尚未支持。
-- core 集合现在支持成员测试、List/Dict 下标写入、List/Tuple/String 切片读
-  与 Set 代数（OP 0031）。切片赋值、步长切片、Set 子集比较仍未实现；
-  Tuple 切片只接受整数字面量端点，以便静态确定结果 Tuple 类型。
+  元素类型不同显式拒绝。Set 比较采用子集/超集关系。List 支持同类型拼接，
+  元素为 Int、Float 或 String 时可按字典序比较。
+- 切片采用 Python 的半开区间。端点和步长须为 Int，越界端点夹取到有效范围。
+  步长默认 1。负步长从后往前读，`xs[::-1]` 反转整个序列，`xs[:-1:-1]` 为空。
+  String 按 Unicode 码点切分。Tuple 的端点和步长须为带可选正负号的整数字面量，
+  以便静态确定各位置的类型。字面量零步长在检查期报错，动态零在执行时报错。
+- List 切片赋值先取右侧快照。步长为 1 时允许扩缩，空区间可插入。
+  其余步长要求右侧长度等于命中位置数，否则在写入前报错。Tuple 和 String 只读。
+- `sorted` 的首个位置参数必须是 List。后两项按 `key`、`reverse` 顺序接受
+  位置参数，也可按名传递。只降序写 `sorted(xs, reverse=true)`。`reverse` 须为
+  Bool，默认 false。未提供键时元素必须为 Int、Float 或 String。提供键时，
+  一元函数须能接受列表元素，结果为上述三种类型之一。依源码顺序求值实参，
+  再按输入快照从左到右为每个元素调用一次键函数。升降序都保留同键元素原顺序。
 - `for` 迭代使用快照；循环内写入容器不影响本次迭代（OP 0013）。
 - Dict 写入插入顺序不是语言保证（spec 09）。
 
@@ -531,13 +542,14 @@ enum Result[out T, out E] {
 | 异构容器 | `[1, true]`、`{: 1: true :}` | `... have incompatible types` |
 | 非法键类型 | `{. [1] .}`、`{: f: 1 :}` | `Set elements/Dict keys must be ... key types` |
 | Tuple 动态异构下标 | `pair[i]`，`pair = (1, "a")` | `... require all elements to have the same type` |
-| 集合跨类型相等/排序 | `[1] == (1,)`、`[1] < [2]` | 同类型相等；排序尚未支持 |
+| 集合跨类型相等/排序 | `[1] == (1,)`、`[true] < [false]` | 同类型相等，Bool 不可排序 |
 | 循环误用 | `for x in 1`、多变量、异构 Tuple、`break value` | 对应诊断 |
 | 多目标/增强赋值 | `val a, b = ...`、`x += 1` | 对应诊断 |
 | 默认值/关键字/变长 | `def f(x: Int = 1)`、`f(x = 1)`、`*args` | 对应诊断 |
 | `**` | `2 ** -1` | 结果类型依赖指数，显式拒绝 |
 | 位运算/`is` | `1 & 2`、`x is y` | 运算符不支持 |
-| 切片步长/切片赋值 | `xs[0:2:1]`、`xs[1:2] = ys` | 对应显式诊断 |
+| 非法切片 | `xs[::0]`、`pair[:] = xs` | `Slice step cannot be zero.` / `Slice assignment requires a List.` |
+| 非法排序 | `sorted(xs, true)`、`sorted(xs, reverse=1)` | 键须为一元函数，降序标志须为 Bool |
 | Tuple 动态切片端点 | `pair[a:]` | `Tuple slice bounds must be integer literals...` |
 | 跨方言 import | core 导入 object 模块 | `Cannot import a 'oort-object' module...` |
 | native import | `import "math"` | `Native modules are not supported...` |
@@ -583,6 +595,9 @@ core 并调用其导出函数（OP 0028），但 core 不能导入 object。
 
 ## 执行与调试
 
+- `-t thir` 查看各模块的 typed HIR，`-t tbc` 反汇编链接结果，`-t tvm` 执行
+  同一程序。支持范围和模块限制见 [spec 14](14-typed-bytecode.md)。
+
 - `-t vm`（默认）：检查后降低到 HIR/字节码，交寄存器 VM 执行（类型已擦除，见
   [spec 12](12-hir-bytecode-vm.md)）。
 - `-t eval`：回退，检查后交树遍历解释器执行。
@@ -591,5 +606,5 @@ core 并调用其导出函数（OP 0028），但 core 不能导入 object。
 
 ## 尚未实现
 
-null、多继承、属性访问器、元类、泛型类/接口/函数/lambda、匿名 $n lambda、
+null、多继承、属性访问器、元类、泛型类/接口/方法/lambda、匿名 $n lambda、
 跨方言 FFI、REPL 方言切换。

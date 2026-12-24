@@ -41,6 +41,7 @@ from .nodes import (
     Return,
     SetAttr,
     SetItem,
+    Slice,
     StoreGlobal,
     StoreLocal,
     StoreOuter,
@@ -144,6 +145,13 @@ def format_instruction(instruction: Instruction) -> str:
             f"BUILD_SLICE R{instruction.dst} "
             f"({instruction.start}, {instruction.stop}, {instruction.step})"
         )
+    if isinstance(instruction, Slice):
+        bounds = ":".join(
+            "" if r is None else f"R{r}"
+            for r in (instruction.start, instruction.stop, instruction.step)
+        )
+        rhs = "" if instruction.replacement is None else f" = R{instruction.replacement}"
+        return f"SLICE R{instruction.dst} R{instruction.container}[{bounds}]{rhs}"
     if isinstance(instruction, GetAttr):
         return f"GET_ATTR R{instruction.dst} R{instruction.value}.{instruction.name}"
     if isinstance(instruction, SuperProxy):

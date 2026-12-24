@@ -53,7 +53,7 @@
 | [0029](0029-numeric-semantics.md) | Int / Float 数值语义 | Accepted（D1–D6 已定） |
 | [0030](0030-compilation-cache.md) | 编译缓存（键、依赖失效、存储与清理） | Proposed（S1 已实现） |
 | [0031](0031-core-collection-surface.md) | `oort-core` 集合表面（成员、下标写入、切片、集合代数、子集比较） | Implemented |
-| [0032](0032-core-ordering-and-sorting.md) | `oort-core` 可排序契约、List 拼接/字典序与 `sorted` | Implemented（C5a–C5c） |
+| [0032](0032-core-ordering-and-sorting.md) | `oort-core` 可排序契约、List 拼接/字典序与 `sorted` | Implemented（C5a–C5d） |
 
 ## 流程
 
@@ -109,6 +109,7 @@
 | 2026-11-28 | OP 0033 泛型函数：类型参数声明/实参推断（复用构造器 `ForallType`/`unify`）；动态路径擦除、typed 路径单态化（`<generic:...>` 实例）；上界/变型/默认值仍拒绝 | [OP 0033](0033-generic-functions.md)（Implemented） |
 | 2026-11-24 | P1 收尾：移除 HIR 合并 linker，`-t thir` 改逐模块输出；enum 类型名仍不能 `from` 导入，显式 `import type` 留待后续 | [OP 0027](0027-typed-modules.md)（Implemented） |
 | 2026-11-23 | Dict 插入顺序仅作为实现特性，不是语言保证；Set 顺序未定义 | [spec 09](../spec/09-iterators.md) |
+| 2026-12-25 | B7/B8 静态类与接口接入 typed 后端，增加步长切片、List 切片赋值和稳定键排序。单模块 v14 / artifact v15 / bundle v7 | [design 15](../design/15-typed-ir.md) |
 
 ## 设计原则（所有提案必须满足）
 

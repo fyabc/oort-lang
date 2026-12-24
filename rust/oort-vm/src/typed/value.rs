@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use num_bigint::BigInt;
@@ -36,6 +37,8 @@ pub(crate) enum TypedValue {
     Adt(Rc<TypedAdt>),
     Iterator(Rc<RefCell<TypedIterator>>),
     Function(usize),
+    Object(Rc<TypedObject>),
+    Bound(Rc<TypedObject>, usize),
     Closure(Rc<TypedClosure>),
     Cell(Rc<RefCell<TypedValue>>),
     Native(TypedNative),
@@ -52,6 +55,12 @@ pub(crate) struct TypedClosure {
     pub(crate) index: usize,
     pub(crate) snapshot: Vec<TypedValue>,
     pub(crate) parent: Option<Rc<TypedClosure>>,
+}
+
+pub(crate) struct TypedObject {
+    pub(crate) name: Rc<str>,
+    pub(crate) methods: HashMap<Rc<str>, usize>,
+    pub(crate) slots: RefCell<HashMap<Rc<str>, TypedValue>>,
 }
 
 pub(crate) struct TypedAdt {
@@ -82,6 +91,10 @@ pub(crate) enum TypedNative {
     Print,
     Len,
     Sorted,
+    New,
+    Get,
+    Set,
+    Bind,
 }
 
 pub(crate) fn display_typed(value: &TypedValue) -> String {
@@ -134,7 +147,9 @@ pub(crate) fn display_typed(value: &TypedValue) -> String {
             }
         }
         TypedValue::Iterator(_) => "<iterator>".into(),
-        TypedValue::Function(_)
+        TypedValue::Object(obj) => format!("<{} object>", obj.name),
+        TypedValue::Bound(..)
+        | TypedValue::Function(_)
         | TypedValue::Closure(_)
         | TypedValue::Cell(_)
         | TypedValue::Native(_) => "<function>".into(),
@@ -147,6 +162,9 @@ pub(crate) fn to_value(value: TypedValue) -> TResult<Value> {
 
 fn typed_to_value(value: &TypedValue) -> TResult<Value> {
     Ok(match value {
+        // This projection is only for the CLI's final "value:" display.
+        // Static instances and bound methods never cross into the dynamic VM.
+        TypedValue::Object(_) | TypedValue::Bound(..) => Value::Str(Rc::from(display_typed(value))),
         TypedValue::Unit => Value::Null,
         TypedValue::Bool(b) => Value::Bool(*b),
         TypedValue::Int(i) => match i.to_i64() {
@@ -196,6 +214,7 @@ fn typed_to_value(value: &TypedValue) -> TResult<Value> {
 
 pub(crate) fn typed_equal(lhs: &TypedValue, rhs: &TypedValue) -> TResult<bool> {
     Ok(match (lhs, rhs) {
+        (TypedValue::Object(a), TypedValue::Object(b)) => Rc::ptr_eq(a, b),
         (TypedValue::Unit, TypedValue::Unit) => true,
         (TypedValue::Cell(a), TypedValue::Cell(b)) => typed_equal(&a.borrow(), &b.borrow())?,
         (TypedValue::Function(_), _) | (TypedValue::Closure(_), _) => {
@@ -315,48 +334,117 @@ pub(crate) fn typed_contains(container: &TypedValue, value: &TypedValue) -> TRes
     }
 }
 
-fn slice_bounds(
+// Like slice.indices: an omitted negative stop is *before* index 0,
+// whereas an explicit -1 names the last element. Clamp BigInts before
+// stepping so enormous bounds and increments do not overflow.
+struct SliceRange {
+    start: i128,
+    stop: i128,
+    step: i128,
+}
+
+impl SliceRange {
+    fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(Some(self.start), |i| Some(i + self.step))
+            .take_while(|i| {
+                if self.step > 0 {
+                    *i < self.stop
+                } else {
+                    *i > self.stop
+                }
+            })
+            .map(|i| i as usize)
+    }
+}
+
+fn slice_range(
     len: usize,
     start: Option<&TypedValue>,
     stop: Option<&TypedValue>,
-) -> TResult<(usize, usize)> {
-    let n = len as i64;
-    let normalize = |value: i64| {
-        let value = if value < 0 { value + n } else { value };
-        value.clamp(0, n) as usize
+    step: Option<&TypedValue>,
+) -> TResult<SliceRange> {
+    let n = len as i128;
+    let number = |v: &TypedValue| -> TResult<i128> {
+        let i = as_int(v)?;
+        Ok(i.to_i64().unwrap_or_else(|| {
+            if i.sign() == num_bigint::Sign::Minus {
+                i64::MIN
+            } else {
+                i64::MAX
+            }
+        }) as i128)
     };
-    let begin = match start {
-        Some(value) => normalize(as_index(value)?),
-        None => 0,
-    };
-    let end = match stop {
-        Some(value) => normalize(as_index(value)?),
-        None => len,
-    };
-    Ok((begin, end.max(begin)))
+    let step = step.map(number).transpose()?.unwrap_or(1);
+    if step == 0 {
+        return Err("slice step cannot be zero".into());
+    }
+    let (low, high) = if step > 0 { (0, n) } else { (-1, n - 1) };
+    let normalize = |i: i128| (if i < 0 { i + n } else { i }).clamp(low, high);
+    Ok(SliceRange {
+        start: start
+            .map(number)
+            .transpose()?
+            .map(normalize)
+            .unwrap_or(if step > 0 { low } else { high }),
+        stop: stop
+            .map(number)
+            .transpose()?
+            .map(normalize)
+            .unwrap_or(if step > 0 { high } else { low }),
+        step,
+    })
 }
 
 pub(crate) fn typed_slice(
     container: &TypedValue,
     start: Option<&TypedValue>,
     stop: Option<&TypedValue>,
+    step: Option<&TypedValue>,
+    replacement: Option<&TypedValue>,
 ) -> TResult<TypedValue> {
+    let range = |len| slice_range(len, start, stop, step);
+    if let Some(value) = replacement {
+        let (TypedValue::List(items), TypedValue::List(source)) = (container, value) else {
+            return Err("slice assignment requires two Lists".into());
+        };
+        let values = source.borrow().clone(); // may alias the destination
+        let mut items = items.borrow_mut();
+        let r = range(items.len())?;
+        if r.step == 1 {
+            items.splice(r.start as usize..r.stop.max(r.start) as usize, values);
+        } else {
+            let count = r.indices().count();
+            if count != values.len() {
+                return Err(format!(
+                    "attempt to assign sequence of size {} to extended slice of size {count}",
+                    values.len()
+                ));
+            }
+            for (i, value) in r.indices().zip(values) {
+                items[i] = value;
+            }
+        }
+        return Ok(TypedValue::Unit);
+    }
     match container {
         TypedValue::List(items) => {
             let items = items.borrow();
-            let (begin, end) = slice_bounds(items.len(), start, stop)?;
-            Ok(TypedValue::List(Rc::new(RefCell::new(
-                items[begin..end].to_vec(),
-            ))))
+            let values = range(items.len())?
+                .indices()
+                .map(|i| items[i].clone())
+                .collect();
+            Ok(TypedValue::List(Rc::new(RefCell::new(values))))
         }
         TypedValue::Tuple(items) => {
-            let (begin, end) = slice_bounds(items.len(), start, stop)?;
-            Ok(TypedValue::Tuple(items[begin..end].into()))
+            let values = range(items.len())?
+                .indices()
+                .map(|i| items[i].clone())
+                .collect();
+            Ok(TypedValue::Tuple(values))
         }
         TypedValue::Str(text) => {
             let chars: Vec<char> = text.chars().collect();
-            let (begin, end) = slice_bounds(chars.len(), start, stop)?;
-            let slice: String = chars[begin..end].iter().collect();
+            let slice: String = range(chars.len())?.indices().map(|i| chars[i]).collect();
             Ok(TypedValue::Str(Rc::from(slice.as_str())))
         }
         _ => Err("typed slice expects List, Tuple or String".into()),
@@ -532,7 +620,7 @@ pub(crate) fn typed_list_concat(left: &TypedValue, right: &TypedValue) -> TResul
 /// Stabilize scalar sorting like Python: NaN compares equal to everything, so
 /// it keeps its position relative to neighbors. Element types are validated
 /// before sorting, which keeps the comparator infallible.
-fn sort_order(left: &TypedValue, right: &TypedValue) -> Ordering {
+pub(crate) fn sort_order(left: &TypedValue, right: &TypedValue) -> Ordering {
     match (left, right) {
         (TypedValue::Int(a), TypedValue::Int(b)) => a.cmp(b),
         (TypedValue::Float(a), TypedValue::Float(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
@@ -565,11 +653,11 @@ pub(crate) fn sort_typed_values(values: &mut [TypedValue]) -> TResult<()> {
 /// `depth` is 1-based from the executing closure: depth 1 is its own snapshot,
 /// depth 2 the creator's, and so on (so we hop `depth - 1` parents). Slot
 /// numbers index that snapshot's registers.
-pub(crate) fn closure_slot<'a>(
-    closure: Option<&'a Rc<TypedClosure>>,
+pub(crate) fn closure_slot(
+    closure: Option<&Rc<TypedClosure>>,
     depth: usize,
     slot: usize,
-) -> TResult<&'a TypedValue> {
+) -> TResult<&TypedValue> {
     if depth < 1 {
         return Err("invalid closure depth in typed bytecode".into());
     }
@@ -649,10 +737,14 @@ pub(crate) fn guard(expected: &TypedType, value: &TypedValue) -> TResult<()> {
             | (TypedType::Set(_), TypedValue::Set(_))
             | (TypedType::Dict(_, _), TypedValue::Dict(_))
             | (TypedType::Adt(_, _), TypedValue::Adt(_))
+            | (TypedType::Object, TypedValue::Object(_))
             | (TypedType::Iterator, TypedValue::Iterator(_))
             | (
                 TypedType::Function,
-                TypedValue::Function(_) | TypedValue::Native(_)
+                TypedValue::Function(_)
+                    | TypedValue::Closure(_)
+                    | TypedValue::Bound(..)
+                    | TypedValue::Native(_)
             )
     );
     if ok {

@@ -22,10 +22,13 @@ from ..semantics.core.types import (
     AdtType as CoreAdtType,
 )
 from ..semantics.core.types import (
+    ClassType,
     DictType,
     ForallType,
     FunctionType,
+    InterfaceType,
     ListType,
+    ModuleType,
     NeverType,
     PrimitiveType,
     SetType,
@@ -36,7 +39,7 @@ from ..semantics.core.types import (
     substitute,
 )
 from .dump import format_instruction
-from .lower import HirLowerer, lambda_function_name
+from .lower import HirLowerer, _FunctionState, _simple_signature, lambda_function_name
 from .nodes import (
     AdtField,
     AdtTag,
@@ -91,6 +94,7 @@ class IrType(Enum):
     UNIT = "Unit"
     STRING = "String"
     ITERATOR = "<iterator>"
+    OBJECT = "<object>"
     FUNCTION = "<function>"
 
     def __str__(self) -> str:
@@ -213,6 +217,7 @@ _TYPE_TAGS = {
     IrType.FUNCTION: 5,
     IrType.STRING: 6,
     IrType.ITERATOR: 11,
+    IrType.OBJECT: 13,
 }
 _CONTAINER_TAGS = {"List": 7, "Set": 8, "Dict": 9, "Tuple": 10}
 
@@ -298,6 +303,8 @@ def _ir_type_from(type_: Type, position, *, allow_function: bool = False) -> IrT
             type_.name,
             tuple(_ir_type_from(argument, position) for argument in type_.args),
         )
+    if isinstance(type_, (ClassType, InterfaceType)):
+        return IrType.OBJECT
     if isinstance(type_, FunctionType):
         return IrType.FUNCTION
     if isinstance(type_, (UnknownType, NeverType)):
@@ -372,8 +379,15 @@ def _validate_module(
         if isinstance(stmt, (nodes.ImportStmt, nodes.ImportFromStmt)):
             # P1 linker resolves both forms before typed bytecode.
             continue
-        if isinstance(stmt, (nodes.ClassDef, nodes.InterfaceDef)):
-            _reject(stmt, f"{type(stmt).__name__.removesuffix('Def')} definitions")
+        if isinstance(stmt, nodes.InterfaceDef):
+            continue
+        if isinstance(stmt, nodes.ClassDef):
+            for member in stmt.body.statements:
+                if isinstance(member, nodes.FunctionDef):
+                    _validate_statements(member.body.statements)
+                elif isinstance(member, nodes.VarDecl) and member.init_value is not None:
+                    _validate_expr(member.init_value)
+            continue
         _validate_expr(stmt)
     return global_types
 
@@ -427,6 +441,11 @@ def _validate_statements(statements: Iterable[nodes.ASTNode]) -> None:
             _validate_var_decl(stmt)
         elif isinstance(stmt, nodes.Assignment):
             _validate_assignment(stmt)
+        elif isinstance(stmt, nodes.ContinueExpr):
+            continue
+        elif isinstance(stmt, nodes.BreakExpr):
+            if stmt.value is not None:
+                _reject(stmt, "break with a value")
         elif isinstance(stmt, nodes.ReturnExpr):
             if stmt.value is not None:
                 _validate_expr(stmt.value)
@@ -443,8 +462,6 @@ def _validate_statements(statements: Iterable[nodes.ASTNode]) -> None:
                 nodes.InterfaceDef,
                 nodes.ImportStmt,
                 nodes.ImportFromStmt,
-                nodes.BreakExpr,
-                nodes.ContinueExpr,
             ),
         ):
             _reject(stmt, type(stmt).__name__)
@@ -468,6 +485,10 @@ def _validate_var_decl(node: nodes.VarDecl) -> None:
 def _validate_assignment(node: nodes.Assignment) -> None:
     if node.op.text != "=":
         _reject(node, f"augmented assignment {node.op.text!r}")
+    if isinstance(node.lhs, nodes.Attribute):
+        _validate_expr(node.lhs.value)
+        _validate_expr(node.rhs)
+        return
     if isinstance(node.lhs, nodes.Subscript):
         container_type = _ir_type_for_node(node.lhs.value)
         if not isinstance(container_type, ContainerType) or container_type.kind not in (
@@ -589,7 +610,9 @@ def _validate_expr(node: nodes.ASTNode, *, as_callee: bool = False) -> None:
         if callee_type is not IrType.FUNCTION:
             _reject(node.func, "calls to non-function values")
         for arg in node.args:
-            if arg.kind != nodes.ArgumentKind.DEFAULT or arg.keyword is not None:
+            if "sorted_args" not in node.metadata and (
+                arg.kind != nodes.ArgumentKind.DEFAULT or arg.keyword is not None
+            ):
                 _reject(arg, "keyword, variadic or block arguments")
             _validate_expr(arg.value)
         _ir_type_for_node(node)
@@ -633,13 +656,17 @@ def _validate_expr(node: nodes.ASTNode, *, as_callee: bool = False) -> None:
         return
     if isinstance(node, nodes.SliceLiteral):
         if node.step is not None:
-            _reject(node, "slice steps")
+            _validate_expr(node.step)
         if node.start is not None:
             _validate_expr(node.start)
         if node.stop is not None:
             _validate_expr(node.stop)
         return
     if isinstance(node, nodes.Attribute):
+        if not isinstance(node.value, nodes.ImplicitSuperExpr) and not isinstance(
+            node.value.metadata.get("type_obj"), ModuleType
+        ):
+            _validate_expr(node.value)
         _ir_type_for_node(node, allow_function=True)
         return
     if isinstance(node, nodes.MatchExpr):
@@ -757,6 +784,10 @@ class _TypedHirLowerer(HirLowerer):
         self.adt_decls = adt_decls
         self.constructors = constructors or {}
         self.module_functions = module_functions or {}
+        self.class_modules: dict[str, str] = {}
+        self.symbols: dict[str, str] = {}
+        self.members: dict[int, tuple[ClassType, str]] = {}
+        self.owner: ClassType | None = None
         self._current_ret: IrTypeLike = IrType.UNIT
 
     def _record(self, register: int, ir_type: IrTypeLike, position) -> None:
@@ -776,27 +807,181 @@ class _TypedHirLowerer(HirLowerer):
         # Enum declarations live in the module ADT table, not in main.
         return
 
+    def _symbol(self, owner: ClassType, kind: str, name: str) -> str:
+        module = self.class_modules.get(owner.origin, "")
+        return f"<{kind}:{module}:{owner.name}:{name}>"
+
+    def _member_name(self, index: int, default: str) -> str:
+        return self.members[index][1]
+
+    def _lower_method(self, node: nodes.FunctionDef, index: int) -> HirFunction:
+        owner, name = self.members[index]
+        signature = dict(owner.methods)[node.name]
+        self.function_types[name] = FunctionType((owner, *signature.params), signature.ret)
+        self._current_ret = _ir_type_from(signature.ret, node.position)
+        self.owner = owner
+        try:
+            return super()._lower_method(node, index)
+        finally:
+            self.owner = None
+
+    def _lower_slot_initializer(self, node: nodes.VarDecl, index: int) -> HirFunction:
+        owner, name = self.members[index]
+        slot = next(s for s in owner.slots if s.name == node.decl_targets[0].name)
+        self.function_types[name] = FunctionType((), slot.slot_type)
+        self._current_ret = _ir_type_from(slot.slot_type, node.position)
+        return super()._lower_slot_initializer(node, index)
+
+    def _function_ref(self, name: str, pos) -> int:
+        reg = self._alloc(pos)
+        self._emit(LoadGlobal(pos, reg, name))
+        self._record(reg, IrType.FUNCTION, pos)
+        return reg
+
+    def _string(self, name: str, pos) -> int:
+        reg = self._const(name, pos)
+        self._record(reg, IrType.STRING, pos)
+        return reg
+
+    def _invoke(self, name: str, args: tuple[int, ...], result: IrTypeLike, pos) -> int:
+        fn = self._function_ref(name, pos)
+        reg = self._alloc(pos)
+        self._emit(Call(pos, reg, fn, args))
+        self._record(reg, result, pos)
+        return reg
+
+    def _lower_class_def(
+        self, node: nodes.ClassDef, methods, class_level_methods, operators, slots
+    ) -> None:
+        # The public constructor is an ordinary typed function. Its lifted
+        # members are private and carry the defining module and lexical class.
+        owner: ClassType = node.metadata["class_type"]
+        for method, index in methods:
+            self.members[index] = owner, self._symbol(owner, "method", method.name)
+        for slot, index in slots:
+            if index is not None:
+                self.members[index] = owner, self._symbol(owner, "slot", slot.decl_targets[0].name)
+        pos = node.position
+        index = self._reserve_function_index()
+        factory = self.symbols.get(node.name, node.name)
+        self._emit(DefineFunction(pos, factory, index))
+        self._global_mutability[node.name] = False
+        init = dict(owner.methods).get("__init__")
+        signature = FunctionType(init.params if init else (), owner)
+        self.function_types[factory] = signature
+        params = tuple(f"arg{i}" for i in range(len(signature.params)))
+        state = _FunctionState(name=factory, code=[], scopes=[{}])
+        self._states.append(state)
+        try:
+            for param, param_type in zip(params, signature.params):
+                reg = self._declare_local(param, mutable=False, position=pos)
+                self._record(reg, _ir_type_from(param_type, pos), pos)
+            dispatch: dict[str, str] = {}
+            for base in reversed(owner.mro()):
+                for name, _ in base.methods:
+                    dispatch[name] = self._symbol(base, "method", name)
+            args = [self._string(owner.name, pos)]
+            for name, symbol in dispatch.items():
+                args.extend((self._string(name, pos), self._function_ref(symbol, pos)))
+            obj = self._invoke("<object:new>", tuple(args), IrType.OBJECT, pos)
+            for base in reversed(owner.mro()):
+                for info in base.slots:
+                    if info.has_initializer:
+                        symbol = self._symbol(base, "slot", info.name)
+                        value = self._invoke(symbol, (), _ir_type_from(info.slot_type, pos), pos)
+                        self._invoke(
+                            "<object:set>",
+                            (obj, self._string(info.name, pos), value),
+                            IrType.UNIT,
+                            pos,
+                        )
+            if "__init__" in dispatch:
+                self._invoke(dispatch["__init__"], (obj, *range(len(params))), IrType.UNIT, pos)
+            self._emit(Return(pos, obj))
+            self._function_slots[index] = HirFunction(
+                factory,
+                params,
+                state.max_reg,
+                tuple(state.code),
+                pos,
+                signature=_simple_signature(params),
+            )
+        finally:
+            self._states.pop()
+
+    def _lower_slice(self, node: nodes.Subscript, rhs: nodes.ASTNode | None = None) -> int:
+        index = node.index
+        assert isinstance(index, nodes.SliceLiteral)
+        container = self._require_value(node.value)
+        start = None if index.start is None else self._require_value(index.start)
+        stop = None if index.stop is None else self._require_value(index.stop)
+        step = None if index.step is None else self._require_value(index.step)
+        replacement = None if rhs is None else self._require_value(rhs)
+        dst = self._alloc(node.position)
+        self._emit(Slice(node.position, dst, container, start, stop, step, replacement))
+        self._record(dst, _ir_type_for_node(node) if rhs is None else IrType.UNIT, node.position)
+        return dst
+
+    def _lower_assignment(self, node: nodes.Assignment) -> int | None:
+        if isinstance(node.lhs, nodes.Subscript) and isinstance(node.lhs.index, nodes.SliceLiteral):
+            self._lower_slice(node.lhs, node.rhs)
+            return None
+        if isinstance(node.lhs, nodes.Attribute):
+            pos = node.lhs.position
+            receiver = self._require_value(node.lhs.value)
+            name = self._string(node.lhs.attribute, pos)
+            value = self._require_value(node.rhs)
+            self._invoke("<object:set>", (receiver, name, value), IrType.UNIT, pos)
+            return None
+        return super()._lower_assignment(node)
+
     def _lower_expr(self, node: nodes.ASTNode | None) -> int | None:
+        if isinstance(node, nodes.Attribute):
+            pos = node.position
+            if isinstance(node.value, nodes.ImplicitSuperExpr):
+                assert self.owner is not None
+                base = next(b for b in self.owner.mro()[1:] if node.attribute in dict(b.methods))
+                this = self._find_local("this")
+                if this is None:
+                    _reject(node, "super outside a method")
+                self._record(this.slot, IrType.OBJECT, pos)
+                fn = self._function_ref(self._symbol(base, "method", node.attribute), pos)
+                return self._invoke("<object:bind>", (this.slot, fn), IrType.FUNCTION, pos)
+            if isinstance(node.value.metadata.get("type_obj"), (ClassType, InterfaceType)):
+                receiver = self._require_value(node.value)
+                name = self._string(node.attribute, pos)
+                return self._invoke("<object:get>", (receiver, name), _ir_type_for_node(node), pos)
         if isinstance(node, nodes.Attribute) and isinstance(node.value, nodes.Name):
             names = self.module_functions.get(node.value.id)
             if names is not None:
+                site = self.constructors.get(f"{node.value.id}.{node.attribute}")
+                if site is not None and site.arity == 0:
+                    dst = self._alloc(node.position)
+                    self._emit(BuildAdt(node.position, dst, site.constructor_id, ()))
+                    self._record(dst, _ir_type_for_node(node), node.position)
+                    return dst
                 if node.attribute not in names:
                     raise UnsupportedSyntax(
                         f"Unknown imported function '{node.attribute}'.",
                         node.position,
                     )
                 dst = self._alloc(node.position)
-                self._emit(LoadGlobal(node.position, dst, node.attribute))
+                symbol = self.symbols.get(f"{node.value.id}.{node.attribute}", node.attribute)
+                self._emit(LoadGlobal(node.position, dst, symbol))
                 self._record(dst, _ir_type_for_node(node, allow_function=True), node.position)
                 return dst
         if isinstance(node, nodes.Subscript) and isinstance(node.index, nodes.SliceLiteral):
-            container = self._require_value(node.value)
-            start = None if node.index.start is None else self._require_value(node.index.start)
-            stop = None if node.index.stop is None else self._require_value(node.index.stop)
-            dst = self._alloc(node.position)
-            self._emit(Slice(node.position, dst, container, start, stop))
-            self._record(dst, _ir_type_for_node(node), node.position)
-            return dst
+            return self._lower_slice(node)
+        if isinstance(node, nodes.Subscript) and isinstance(node.index, nodes.IntConstant):
+            source_type = node.value.metadata.get("type_obj")
+            if isinstance(source_type, TupleType) and len(set(source_type.elements)) > 1:
+                index = node.index.value
+                assert isinstance(index, int)
+                value = self._require_value(node.value)
+                dst = self._alloc(node.position)
+                self._emit(TupleItem(node.position, dst, value, index % len(source_type.elements)))
+                self._record(dst, _ir_type_for_node(node), node.position)
+                return dst
         if isinstance(node, nodes.Call) and isinstance(node.func, nodes.Name):
             site = self.constructors.get(node.func.id)
             binding = node.func.binding
@@ -815,6 +1000,8 @@ class _TypedHirLowerer(HirLowerer):
         if isinstance(node, nodes.Name):
             site = self.constructors.get(node.id)
             binding = node.binding
+            if node.id in self.symbols and (binding is None or binding.is_global):
+                return self._function_ref(self.symbols[node.id], node.position)
             if site is not None and (binding is None or binding.is_global):
                 if site.arity != 0:
                     raise UnsupportedSyntax(
@@ -1095,6 +1282,8 @@ def _constant_ir_type(value: object) -> IrType | None:
         return IrType.BOOL
     if isinstance(value, int):
         return IrType.INT
+    if isinstance(value, str):
+        return IrType.STRING
     if isinstance(value, float):
         return IrType.FLOAT
     return None
@@ -1309,6 +1498,8 @@ def lower_typed_module(
     top_level_reject_reason: str = "dependency modules "
     "(only the entry module may declare top-level bindings)",
     instantiation_salt: str = "",
+    class_modules: dict[str, str] | None = None,
+    symbols: dict[str, str] | None = None,
 ) -> TypedModule:
     """Lower a checked ``oort-core`` module to typed HIR.
 
@@ -1335,9 +1526,12 @@ def lower_typed_module(
     for name, ref in (external_constructors or {}).items():
         if name in constructors:
             continue
-        constructors[name] = ConstructorSite(len(table), -1, -1, ref.payload, ref.arity)
-        table.append(ref)
+        if ref not in table:
+            table.append(ref)
+        constructors[name] = ConstructorSite(table.index(ref), -1, -1, ref.payload, ref.arity)
     lowerer = _TypedHirLowerer(adt_decls, constructors, module_functions)
+    lowerer.class_modules = class_modules or {}
+    lowerer.symbols = symbols or {}
     hir = lowerer.lower(module)
 
     typed_functions: list[TypedFunction] = []
@@ -1526,7 +1720,7 @@ def _check_binop(function: TypedFunction, instruction: BinOp) -> None:
                 _invalid(function, instruction, f"{op} result {result} != Bool")
             return
         comparable = (_is_numeric(lhs) and _is_numeric(rhs)) or (
-            lhs is rhs and lhs in (IrType.INT, IrType.FLOAT, IrType.BOOL)
+            lhs is rhs and lhs in (IrType.INT, IrType.FLOAT, IrType.BOOL, IrType.OBJECT)
         )
         if not comparable:
             _invalid(function, instruction, f"incompatible operands for {op}")
@@ -1821,11 +2015,19 @@ def validate_typed_module(module: TypedModule) -> None:
                         _invalid(
                             function, instruction, f"Slice source {container} is not sliceable"
                         )
-                for bound in (instruction.start, instruction.stop):
+                for bound in (instruction.start, instruction.stop, instruction.step):
                     if bound is not None and table[bound] is not IrType.INT:
                         _invalid(function, instruction, "Slice bound is not Int")
                 result = table[instruction.dst]
-                if container is IrType.STRING:
+                if instruction.replacement is not None:
+                    if (
+                        not isinstance(container, ContainerType)
+                        or container.kind != "List"
+                        or table[instruction.replacement] != container
+                        or result is not IrType.UNIT
+                    ):
+                        _invalid(function, instruction, "Invalid List slice assignment")
+                elif container is IrType.STRING:
                     if result is not IrType.STRING:
                         _invalid(function, instruction, "String slice result is not String")
                 elif isinstance(container, ContainerType) and container.kind == "List":

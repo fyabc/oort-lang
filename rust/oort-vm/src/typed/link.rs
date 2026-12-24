@@ -187,7 +187,7 @@ fn visit_artifact(
     Ok(())
 }
 
-/// Link v12 module artifacts into one typed module for the Rust VM.
+/// Link v15 module artifacts into one typed module for the Rust VM.
 ///
 /// Phases:
 /// 1. index artifacts by `module_id` and DFS the import graph (cycles and
@@ -258,7 +258,8 @@ pub fn link_artifacts(
     // Phase 3: per-module relocation maps. `NEW_ADT` operands index the
     // artifact's constructor symbol table, so symbols are resolved to
     // (declaration, position) and then to a flat global id.
-    let mut maps: HashMap<String, (HashMap<u16, u16>, HashMap<u8, u16>)> = HashMap::new();
+    type Relocations = (HashMap<u16, u16>, HashMap<u8, u16>);
+    let mut maps: HashMap<String, Relocations> = HashMap::new();
     for module_id in &order {
         let artifact = &modules[module_id];
         let mut decl_map = HashMap::new();
@@ -323,7 +324,7 @@ pub fn link_artifacts(
             let local = u16::try_from(local).map_err(|_| "too many typed functions".to_string())?;
             function_map.insert(local, base + local);
         }
-        for (_local, proto) in protos.iter().enumerate() {
+        for proto in protos {
             if !proto.name.starts_with("<lambda:") {
                 if let Some(owner) = owners.insert(proto.name.clone(), module_id.clone()) {
                     return Err(format!(

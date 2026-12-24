@@ -2,6 +2,8 @@
 
 """Serialization of typed bytecode (``.obc`` kind=1, design 15).
 
+Version 14 adds the object tag and extended SLICE flags. Versions 12 and
+13 were already assigned to module artifacts (also kind=1).
 Version 11 adds the STORE_G opcode (top-level val/var bindings; A is the
 source register, Bx a name constant). Version 8 stored a module-level ADT
 declaration table plus a per-proto type table: register/param/return types
@@ -31,7 +33,7 @@ from .serialize import MAGIC, ObcError, _read_constant, _Reader, _write_constant
 from .typed_compile import TypedProgram, TypedProto
 
 KIND_TYPED = 1
-VERSION = 11
+VERSION = 14
 
 _SCALAR_BY_TAG = {
     1: IrType.INT,
@@ -41,6 +43,7 @@ _SCALAR_BY_TAG = {
     5: IrType.FUNCTION,
     6: IrType.STRING,
     11: IrType.ITERATOR,
+    13: IrType.OBJECT,
 }
 
 

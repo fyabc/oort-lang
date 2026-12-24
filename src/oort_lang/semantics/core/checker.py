@@ -842,6 +842,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
             interfaces=tuple(implemented_interfaces),
         )
         self.classes[name] = class_type
+        node.metadata["class_type"] = class_type
 
         slot_infos: list[SlotInfo] = []
         slot_decls: list[tuple[SlotInfo, nodes.VarDecl, nodes.SingleDeclTarget]] = []
@@ -2225,20 +2226,30 @@ class CoreTypeChecker(ASTVisitor[Type]):
         return self._record(node, INT)
 
     def _check_sorted_call(self, node: nodes.Call) -> Type:
-        if len(node.args) != 1:
+        if not 1 <= len(node.args) <= 3:
             self._error(
-                f"The built-in 'sorted' expects 1 argument, got {len(node.args)}.",
+                f"The built-in 'sorted' expects 1 to 3 arguments, got {len(node.args)}.",
                 node.position,
             )
             self._infer_arguments(node)
             return self._record(node, ListType(UNKNOWN))
+        options: dict[str, nodes.ASTNode] = {}
+        named = False
+        for index, arg in enumerate(node.args):
+            if arg.kind == nodes.ArgumentKind.DEFAULT and not named:
+                name = ("items", "key", "reverse")[index]
+            elif index and arg.keyword in ("key", "reverse"):
+                named = True
+                name = arg.keyword
+            else:
+                return self._unsupported(arg, "Expected sorted(items, key=..., reverse=...).")
+            if name in options:
+                self._error(f"Duplicate sorted argument '{name}'.", arg.position)
+            options[name] = arg.value
+        # Keep source order for side effects. Only the typed ABI needs
+        # positional arguments and a Unit placeholder for an omitted key.
+        node.metadata["sorted_args"] = tuple(options)
         argument = node.args[0]
-        if argument.keyword is not None or argument.kind != nodes.ArgumentKind.DEFAULT:
-            self._unsupported(
-                argument,
-                "Keyword, variadic and block arguments are not supported in oort-core yet.",
-            )
-            return self._record(node, ListType(UNKNOWN))
         argument_type = argument.value.accept(self) or UNKNOWN
         if isinstance(argument_type, (UnknownType, NeverType)):
             return self._record(node, ListType(UNKNOWN))
@@ -2249,7 +2260,22 @@ class CoreTypeChecker(ASTVisitor[Type]):
                 argument.value.position,
             )
             return self._record(node, ListType(UNKNOWN))
-        if not _is_orderable(argument_type.element):
+        if "reverse" in options:
+            self._check_expr(options["reverse"], BOOL)
+        if "key" in options:
+            key = options["key"]
+            signature = key.accept(self)
+            if (
+                not isinstance(signature, FunctionType)
+                or len(signature.params) != 1
+                or not is_assignable(signature.params[0], argument_type.element)
+                or not _is_orderable(signature.ret)
+            ):
+                self._error(
+                    "The 'sorted' key must accept one list element and return Int, Float or String.",
+                    key.position,
+                )
+        elif not _is_orderable(argument_type.element):
             self._error(
                 "The built-in 'sorted' requires a List of orderable elements "
                 f"(Int, Float or String), got {describe_type(argument_type)}.",
@@ -2366,11 +2392,15 @@ class CoreTypeChecker(ASTVisitor[Type]):
     def _check_subscript_assignment(self, node: nodes.Assignment) -> None:
         target = node.lhs
         assert isinstance(target, nodes.Subscript)
-        if isinstance(target.index, nodes.SliceLiteral):
-            self._error("Slice assignment is not supported in oort-core yet.", node.position)
-            node.rhs.accept(self)
-            return
         container = target.value.accept(self)
+        if isinstance(target.index, nodes.SliceLiteral):
+            if isinstance(container, ListType):
+                self._check_slice(target, container)
+                self._check_expr(node.rhs, container)
+            else:
+                self._error("Slice assignment requires a List.", target.position)
+                node.rhs.accept(self)
+            return
         if isinstance(container, UnknownType):
             target.index.accept(self)
             node.rhs.accept(self)
@@ -3325,17 +3355,24 @@ class CoreTypeChecker(ASTVisitor[Type]):
             if index.step is not None:
                 index.step.accept(self)
             return self._record(node, UNKNOWN)
-        if index.step is not None:
-            self._error("Slice steps are not supported in oort-core yet.", index.step.position)
-            if index.start is not None:
-                index.start.accept(self)
-            if index.stop is not None:
-                index.stop.accept(self)
+
+        def literal(bound: nodes.ASTNode | None) -> int | None:
+            sign = 1
+            if isinstance(bound, nodes.UnaryExpr) and bound.op.text in ("+", "-"):
+                sign = -1 if bound.op.text == "-" else 1
+                bound = bound.operand
+            return (
+                sign * bound.value
+                if isinstance(bound, nodes.IntConstant) and isinstance(bound.value, int)
+                else None
+            )
+
+        for bound in (index.start, index.stop, index.step):
+            if bound is not None:
+                self._check_expr(bound, INT)
+        if index.step is not None and literal(index.step) == 0:
+            self._error("Slice step cannot be zero.", index.step.position)
             return self._record(node, UNKNOWN)
-        if index.start is not None:
-            self._check_expr(index.start, INT)
-        if index.stop is not None:
-            self._check_expr(index.stop, INT)
 
         if isinstance(container, ListType):
             return self._record(node, ListType(container.element))
@@ -3343,24 +3380,15 @@ class CoreTypeChecker(ASTVisitor[Type]):
             return self._record(node, STRING)
         if isinstance(container, TupleType):
             bounds: list[int | None] = []
-            for bound in (index.start, index.stop):
-                if bound is None:
-                    bounds.append(None)
-                elif isinstance(bound, nodes.IntConstant):
-                    value = bound.value
-                    if isinstance(value, bool) or not isinstance(value, int):
-                        self._error("Tuple slice bound is not an integer literal.", bound.position)
-                        return self._record(node, UNKNOWN)
-                    bounds.append(value)
-                else:
+            for bound in (index.start, index.stop, index.step):
+                value = literal(bound)
+                if bound is not None and value is None:
                     self._error(
-                        "Tuple slice bounds must be integer literals in oort-core yet.",
-                        bound.position,
+                        "Tuple slice bounds must be integer literals in oort-core.", bound.position
                     )
                     return self._record(node, UNKNOWN)
-            start, stop = bounds
-            begin, end, _ = slice(start, stop).indices(len(container.elements))
-            return self._record(node, TupleType(container.elements[begin:end]))
+                bounds.append(value)
+            return self._record(node, TupleType(container.elements[slice(*bounds)]))
         self._error(
             f"Type {describe_type(container)} is not sliceable in oort-core; "
             "only List, Tuple and String are supported.",

@@ -120,6 +120,36 @@ def compile_to_obc(source: str, path: Path) -> None:
 
 
 TYPED_DIFF_PROGRAMS = {
+    "typed_bound_key": """#lang oort-core
+class Order {
+    var calls: Int = 0
+    def key(x: Int) -> Int {
+        this.calls = this.calls + 1
+        x % 2
+    }
+}
+val order = Order()
+val alias = order
+print(sorted([4, 1, 2, 3], key=alias.key), order.calls)
+print(order == alias, order == Order(), len({. order, alias, Order() .}))
+order
+""",
+    "typed_sort_closure": """#lang oort-core
+def run() -> Unit {
+    var count = 0
+    val key = do(x: Int) -> Int { count = count + 1
+        x % 2 }
+    print(sorted([4, 1, 2, 3], key, true), count)
+}
+run()
+""",
+    "typed_slice_bounds": """#lang oort-core
+val xs = [0, 1, 2, 3, 4]
+print(xs[:-1:-1], xs[-2::-2], xs[99999999999999999999999::-1])
+xs[4:1] = [7]
+xs[1:3] = []
+print(xs, xs[::9999999999999999999999999])
+""",
     "typed_fib": """#lang oort-core
 
 def fib(n: Int) -> Int {
@@ -615,7 +645,7 @@ print(count_all([1, 2, 3]), count_all(["a", "b"]))
 
 
 # Multi-module typed cases: (dependency sources, root source). They exercise
-# v13 artifact linking (imported constructors, same-named ADTs) through kind=2.
+# v15 artifact linking (imported constructors, same-named ADTs) through kind=2.
 # Programs that fail at runtime. Both VMs must fail, and the innermost Rust
 # frame must point at the same source line as the Python exception position.
 # Messages are not compared: Python surfaces host exception text.
@@ -628,6 +658,21 @@ DYNAMIC_ERROR_PROGRAMS = {
 }
 
 TYPED_ERROR_PROGRAMS = {
+    "typed_zero_step": (
+        "#lang oort-core\ndef bad(n: Int) -> Unit { print([1, 2][::n]) }\nbad(0)\n",
+        "bad",
+        2,
+    ),
+    "typed_slice_length": (
+        "#lang oort-core\ndef bad(xs: List[Int]) -> Unit { xs[::-2] = [7] }\nbad([1, 2, 3])\n",
+        "bad",
+        2,
+    ),
+    "typed_sort_key_error": (
+        "#lang oort-core\ndef bad(n: Int) -> Int { 1 // n }\nprint(sorted([0], key=bad))\n",
+        "bad",
+        2,
+    ),
     "typed_div_zero": (
         "#lang oort-core\n"
         "\n"
@@ -641,7 +686,40 @@ TYPED_ERROR_PROGRAMS = {
     ),
 }
 
+CORE_EXAMPLES = ROOT / "examples/08_core"
+CORE_LIBS = {
+    p.name: p.read_text(encoding="utf-8")
+    for p in CORE_EXAMPLES.glob("*.ort")
+    if not p.name.startswith("08_")
+}
 TYPED_MODULE_DIFF_PROGRAMS = {
+    # Run the real frontend (including the prelude) and both linkers.
+    # 08_02 imports a module-level value, outside the typed module ABI.
+    **{
+        path.stem: (CORE_LIBS, path.read_text(encoding="utf-8"))
+        for path in sorted(CORE_EXAMPLES.glob("08_*.ort"))
+        if not path.name.startswith("08_02_")
+    },
+    "typed_imported_class": (
+        {
+            "lib.ort": """#lang oort-core
+interface Named { def name() -> String }
+class Base < Named {
+    val label: String = "base"
+    def name() -> String { this.label }
+}
+"""
+        },
+        """#lang oort-core
+import "./lib"
+from "./lib" import Base
+class Derived < Base {
+    def name() -> String { super.name() + "!" }
+}
+def show(item: lib.Named) -> String { item.name() }
+print(show(Derived()), show(lib.Base()))
+""",
+    ),
     "typed_imported_ctors": (
         {
             "lib.ort": """#lang oort-core
@@ -756,7 +834,7 @@ def compile_files_to_bundle(main_path: Path, out: Path):
 
 
 def compile_files_to_artifacts(main_path: Path, out_dir: Path):
-    """Write one v13 artifact per module; return (root_path, dependency_paths)."""
+    """Write one v15 artifact per module; return (root_path, dependency_paths)."""
 
     compiler, ast, _info = _frontend(main_path)
     resolve = compiler._make_typed_resolver(main_path.parent)
@@ -855,6 +933,8 @@ def typed_differential(rust_bin: Path) -> bool:
                 ok = False
                 print(f"  {name:20s} MISMATCH\n    python={expected!r}\n    rust  ={actual!r}")
 
+            if not any(line.startswith(("import ", "from ")) for line in main_source.splitlines()):
+                continue  # --link needs at least one dependency
             try:
                 root_path, dependencies = compile_files_to_artifacts(
                     main_path, module_dir / "artifacts"

@@ -46,6 +46,22 @@ class TypedCodeFunction:
     proto: TypedProto
 
 
+class TypedInstance(OortObject):
+    def __init__(self, name: str, methods: dict[str, TypedCodeFunction]):
+        super().__init__(OortType(name))
+        self.methods = methods
+        self.slots: dict[str, Any] = {}
+
+    def __repr__(self) -> str:
+        return f"<{self.type.name} object>"
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TypedBoundMethod:
+    receiver: TypedInstance
+    function: TypedCodeFunction
+
+
 class TypedCell:
     """A mutable local shared between a frame and its closures."""
 
@@ -387,7 +403,9 @@ class TypedCodeVM:
             elif op is TypedOp.SLICE:
                 start = registers[a + 1] if b & 1 else None
                 stop = registers[a + 2] if b & 2 else None
-                registers[c] = self._slice(registers[a], start, stop, position)
+                step = registers[a + 3] if b & 4 else None
+                replacement = registers[a + 4] if b & 8 else None
+                registers[c] = self._slice(registers[a], start, stop, step, replacement, position)
             elif op in (
                 TypedOp.SET_UNION,
                 TypedOp.SET_INTERSECT,
@@ -451,6 +469,8 @@ class TypedCodeVM:
             raise OortTypeError("Invalid global name constant.", position)
         if name in self.globals:
             return self.globals[name]
+        if name in ("<object:new>", "<object:get>", "<object:set>", "<object:bind>"):
+            return name
         entry = self.env.get(name)
         if entry is None:
             raise OortNameError(f"Unknown name '{name}'.", position)
@@ -481,12 +501,48 @@ class TypedCodeVM:
         callee: Any,
         arguments: list[Any],
         position: SourcePosition,
-    ) -> OortObject:
+    ) -> Any:
+        if isinstance(callee, TypedBoundMethod):
+            return self._invoke(
+                program, callee.function.proto, [callee.receiver, *arguments], position
+            )
+        if isinstance(callee, str):
+            if callee == "<object:new>":
+                methods = {name.value: fn for name, fn in zip(arguments[1::2], arguments[2::2])}
+                return TypedInstance(arguments[0].value, methods)
+            receiver, member = arguments[:2]
+            if not isinstance(receiver, TypedInstance):
+                raise OortTypeError("Expected a typed object.", position)
+            if callee == "<object:bind>":
+                return TypedBoundMethod(receiver, member)
+            if callee == "<object:set>":
+                receiver.slots[member.value] = arguments[2]
+                return self.runtime.null
+            if member.value in receiver.slots:
+                return receiver.slots[member.value]
+            if member.value in receiver.methods:
+                return TypedBoundMethod(receiver, receiver.methods[member.value])
+            raise OortTypeError(f"Uninitialized slot '{member.value}'.", position)
         if isinstance(callee, TypedCodeClosure):
             return self._invoke(program, callee.proto, arguments, position, closure=callee)
         if isinstance(callee, TypedCodeFunction):
             return self._invoke(program, callee.proto, arguments, position)
         if isinstance(callee, OortNativeFunction):
+            if callee.name == "sorted":
+                # Snapshot before calling user code. A key may mutate the input.
+                items = list(arguments[0].value)
+                key = arguments[1] if len(arguments) > 1 else self.runtime.null
+                reverse = len(arguments) > 2 and arguments[2].value
+
+                def sort_key(item):
+                    value = (
+                        item
+                        if isinstance(key, OortNull)
+                        else self._call(program, key, [item], position)
+                    )
+                    return value.value
+
+                return OortList(sorted(items, key=sort_key, reverse=reverse))
             return callee(self.interpreter, arguments, position)
         raise OortTypeError("Typed bytecode call target is not callable.", position)
 
@@ -534,10 +590,14 @@ class TypedCodeVM:
                 or (expected is IrType.FLOAT and type(value) is OortFloat)
                 or (expected is IrType.BOOL and type(value) is OortBool)
                 or (expected is IrType.STRING and type(value) is OortString)
+                or (expected is IrType.OBJECT and isinstance(value, TypedInstance))
                 or (expected is IrType.UNIT and type(value) is OortNull)
                 or (
                     expected is IrType.FUNCTION
-                    and isinstance(value, (TypedCodeFunction, TypedCodeClosure, OortNativeFunction))
+                    and isinstance(
+                        value,
+                        (TypedCodeFunction, TypedCodeClosure, TypedBoundMethod, OortNativeFunction),
+                    )
                 )
             )
         if not ok:
@@ -720,6 +780,8 @@ class TypedCodeVM:
         container: Any,
         start: Any,
         stop: Any,
+        step: Any,
+        replacement: Any,
         position: SourcePosition,
     ) -> OortObject:
         def bound(value: Any) -> int | None:
@@ -729,14 +791,21 @@ class TypedCodeVM:
                 raise OortTypeError("Typed slice bound must be Int.", position)
             return value.value
 
-        begin = bound(start)
-        end = bound(stop)
-        if type(container) is OortList:
-            return OortList(container.value[begin:end])
-        if type(container) is OortTuple:
-            return OortTuple(container.value[begin:end])
-        if type(container) is OortString:
-            return OortString(container.value[begin:end])
+        index = slice(bound(start), bound(stop), bound(step))
+        try:
+            if replacement is not None:
+                if type(container) is not OortList or type(replacement) is not OortList:
+                    raise OortTypeError("Slice assignment requires two Lists.", position)
+                container.value[index] = replacement.value
+                return self.runtime.null
+            if type(container) is OortList:
+                return OortList(container.value[index])
+            if type(container) is OortTuple:
+                return OortTuple(container.value[index])
+            if type(container) is OortString:
+                return OortString(container.value[index])
+        except ValueError as exc:
+            raise OortRuntimeError(str(exc), position) from exc
         raise OortTypeError("Typed slice source must be List, Tuple or String.", position)
 
     def _set_operation(

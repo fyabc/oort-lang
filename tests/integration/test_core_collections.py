@@ -112,7 +112,11 @@ def test_collection_surface_serializes_and_runs(tmp_path, capsys):
             "val t = (1, 2)\nt[0] = 3",
             "Only List and Dict elements can be assigned in oort-core, got Tuple[Int, Int].",
         ),
-        ("print([1, 2][0:2:1])", "Slice steps are not supported in oort-core yet."),
+        ("print([1, 2][0:2:0])", "Slice step cannot be zero."),
+        ("print([1, 2][::true])", "Expected Int, got Bool."),
+        ("val a = [1]\na[:] = [true]", "Expected Int, got Bool."),
+        ("val a = (1, 2)\na[:] = [1]", "Slice assignment requires a List."),
+        ("val n = 1\nprint((1, 2)[::n])", "Tuple slice bounds must be integer literals"),
         (
             'print({. 1 .} | {. "a" .})',
             "Operator '|' requires Sets with the same element type",
@@ -132,3 +136,18 @@ def test_core_collection_type_errors(caplog, source, message):
     with pytest.raises(SystemExit):
         compiler.run_string("#lang oort-core\n" + source)
     assert message in caplog.text
+
+
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_extended_slice_boundaries(capsys, target):
+    compiler = get_compiler(["NOT_EXIST", "-t", target])
+    compiler.run_string("""#lang oort-core
+val xs = [0, 1, 2, 3]
+xs[2:1] = [7, 8]
+xs[0:2] = []
+xs[::-1] = xs
+print(xs, xs[:-1:-1], xs[-2::-2], "汉字abc"[::-2])
+val pair: Tuple[Bool, Int] = (1, true)[::-1]
+print(pair[0], pair[1])
+""")
+    assert capsys.readouterr().out == "[3, 2, 8, 7] [] [8, 3] ca汉\ntrue 1\n"

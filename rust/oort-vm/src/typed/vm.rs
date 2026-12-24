@@ -16,9 +16,9 @@ use super::opcodes::*;
 use super::value::{
     adt_constructor, as_bool, as_float, as_index, as_int, as_str, closure_slot, constant_value,
     dict_set, display_typed, get_item, guard, iterator_next, mixed_cmp, normalize_index,
-    open_iterator, set_insert, sort_typed_values, to_value, typed_contains, typed_equal,
-    typed_list_cmp, typed_list_concat, typed_set_op, typed_set_relation, typed_slice, unwrap_cell,
-    TypedAdt, TypedClosure, TypedNative, TypedValue,
+    open_iterator, set_insert, sort_order, sort_typed_values, to_value, typed_contains,
+    typed_equal, typed_list_cmp, typed_list_concat, typed_set_op, typed_set_relation, typed_slice,
+    unwrap_cell, TypedAdt, TypedClosure, TypedNative, TypedObject, TypedValue,
 };
 use super::{TResult, TypedAdtDecl, TypedModule, TypedProto, TypedType};
 
@@ -107,6 +107,14 @@ impl GlobalTable {
         bindings
             .entry("sorted".to_string())
             .or_insert(GlobalSlot::Native(TypedNative::Sorted));
+        for (name, native) in [
+            ("<object:new>", TypedNative::New),
+            ("<object:get>", TypedNative::Get),
+            ("<object:set>", TypedNative::Set),
+            ("<object:bind>", TypedNative::Bind),
+        ] {
+            bindings.insert(name.to_string(), GlobalSlot::Native(native));
+        }
         GlobalTable {
             version: Cell::new(0),
             bindings: RefCell::new(bindings),
@@ -329,14 +337,14 @@ fn execute<const TRACE: bool>(
                 }
                 DEF_FUN => {}
                 MK_FUN => {
-                    let index = bx as usize;
+                    let index = bx;
                     if index >= functions.len() {
                         return Err("typed MK_FUN index out of range".into());
                     }
                     registers[a] = TypedValue::Function(index);
                 }
                 MK_CLOSURE => {
-                    let index = bx as usize;
+                    let index = bx;
                     if index >= functions.len() {
                         return Err("typed MK_CLOSURE index out of range".into());
                     }
@@ -587,6 +595,10 @@ fn execute<const TRACE: bool>(
                     registers[a] = TypedValue::Bool(typed_contains(&registers[b], &registers[c])?);
                 }
                 SLICE => {
+                    let last = usize::BITS as usize - b.leading_zeros() as usize;
+                    if b > 15 || a + last >= registers.len() || c >= registers.len() {
+                        return Err("invalid typed SLICE window".into());
+                    }
                     let start = if b & 1 != 0 {
                         Some(&registers[a + 1])
                     } else {
@@ -597,7 +609,9 @@ fn execute<const TRACE: bool>(
                     } else {
                         None
                     };
-                    registers[c] = typed_slice(&registers[a], start, stop)?;
+                    let step = (b & 4 != 0).then(|| &registers[a + 3]);
+                    let replacement = (b & 8 != 0).then(|| &registers[a + 4]);
+                    registers[c] = typed_slice(&registers[a], start, stop, step, replacement)?;
                 }
                 SET_UNION | SET_INTERSECT | SET_DIFFERENCE | SET_SYMMETRIC => {
                     registers[a] = typed_set_op(op, &registers[b], &registers[c])?;
@@ -810,6 +824,61 @@ fn call<const TRACE: bool>(
             pool.release(frame);
             result
         }
+        TypedValue::Bound(obj, index) => {
+            let mut args = vec![TypedValue::Object(obj)];
+            args.extend_from_slice(arguments);
+            call::<TRACE>(
+                functions,
+                globals,
+                adt_decls,
+                pool,
+                TypedValue::Function(index),
+                &args,
+            )
+        }
+        TypedValue::Native(TypedNative::New) => {
+            let [TypedValue::Str(name), pairs @ ..] = arguments else {
+                return Err("invalid typed object constructor".into());
+            };
+            let mut methods = HashMap::new();
+            for pair in pairs.chunks(2) {
+                let [TypedValue::Str(key), TypedValue::Function(index)] = pair else {
+                    return Err("invalid typed method table".into());
+                };
+                methods.insert(key.clone(), *index);
+            }
+            Ok(TypedValue::Object(Rc::new(TypedObject {
+                name: name.clone(),
+                methods,
+                slots: RefCell::default(),
+            })))
+        }
+        TypedValue::Native(TypedNative::Bind) => {
+            let [TypedValue::Object(obj), TypedValue::Function(index)] = arguments else {
+                return Err("invalid typed method binding".into());
+            };
+            Ok(TypedValue::Bound(obj.clone(), *index))
+        }
+        TypedValue::Native(TypedNative::Get) => {
+            let [TypedValue::Object(obj), TypedValue::Str(name)] = arguments else {
+                return Err("invalid typed member access".into());
+            };
+            if let Some(value) = obj.slots.borrow().get(name) {
+                return Ok(value.clone());
+            }
+            let index = obj
+                .methods
+                .get(name)
+                .ok_or_else(|| format!("uninitialized slot '{name}'"))?;
+            Ok(TypedValue::Bound(obj.clone(), *index))
+        }
+        TypedValue::Native(TypedNative::Set) => {
+            let [TypedValue::Object(obj), TypedValue::Str(name), value] = arguments else {
+                return Err("invalid typed slot assignment".into());
+            };
+            obj.slots.borrow_mut().insert(name.clone(), value.clone());
+            Ok(TypedValue::Unit)
+        }
         TypedValue::Native(TypedNative::Print) => {
             let parts: Vec<String> = arguments.iter().map(display_typed).collect();
             println!("{}", parts.join(" "));
@@ -831,17 +900,46 @@ fn call<const TRACE: bool>(
             }
         }
         TypedValue::Native(TypedNative::Sorted) => {
-            if arguments.len() != 1 {
-                return Err("sorted expects exactly one argument".into());
-            }
-            match &arguments[0] {
-                TypedValue::List(items) => {
-                    let mut values = items.borrow().clone();
-                    sort_typed_values(&mut values)?;
-                    Ok(TypedValue::List(Rc::new(RefCell::new(values))))
+            let [TypedValue::List(items), options @ ..] = arguments else {
+                return Err("sorted expects a List".into());
+            };
+            let mut values = items.borrow().clone();
+            if options.is_empty() {
+                sort_typed_values(&mut values)?;
+            } else {
+                let reverse = matches!(options.get(1), Some(TypedValue::Bool(true)));
+                let mut keyed = Vec::with_capacity(values.len());
+                for value in values {
+                    let key = match &options[0] {
+                        TypedValue::Unit => value.clone(),
+                        f => call::<TRACE>(
+                            functions,
+                            globals,
+                            adt_decls,
+                            pool,
+                            f.clone(),
+                            std::slice::from_ref(&value),
+                        )?,
+                    };
+                    if !matches!(
+                        key,
+                        TypedValue::Int(_) | TypedValue::Float(_) | TypedValue::Str(_)
+                    ) {
+                        return Err("sorted key must be Int, Float or String".into());
+                    }
+                    keyed.push((key, value));
                 }
-                _ => Err("sorted expects a List".into()),
+                keyed.sort_by(|a, b| {
+                    let order = sort_order(&a.0, &b.0);
+                    if reverse {
+                        order.reverse()
+                    } else {
+                        order
+                    }
+                });
+                values = keyed.into_iter().map(|(_, v)| v).collect();
             }
+            Ok(TypedValue::List(Rc::new(RefCell::new(values))))
         }
         _ => Err("typed bytecode call target is not callable".into()),
     }
@@ -977,7 +1075,7 @@ mod tests {
             param_types: vec![],
             ret_type: TypedType::Unit,
             cells: vec![],
-            code: vec![(ADD_I << 24) | (0 << 16) | (1 << 8) | 2],
+            code: vec![(ADD_I << 24) | (1 << 8) | 2],
             constants: vec![],
             positions: vec![crate::obc::SourcePos { line: 7, column: 4 }],
             filename: "main.ort".into(),

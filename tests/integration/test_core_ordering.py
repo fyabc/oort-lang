@@ -78,8 +78,12 @@ def test_ordering_serializes_and_runs(tmp_path, capsys):
         ("print(sorted({. 1 .}))", "The built-in 'sorted' only accepts a List"),
         (
             "val xs: List[Int] = [1]\nprint(sorted(xs, true))",
-            "The built-in 'sorted' expects 1 argument",
+            "key must accept one list element",
         ),
+        ("print(sorted([1], key=do(x: Int) { true }))", "key must accept one list element"),
+        ("print(sorted([1], key=do(x: String) { x }))", "key must accept one list element"),
+        ("print(sorted([1], reverse=1))", "Expected Bool, got Int."),
+        ("print(sorted([1], do(x: Int) { x }, key=do(x: Int) { x }))", "Duplicate sorted argument"),
         ("print([true] < [false])", "List element type Bool is not orderable"),
         ("print([1] < [true])", "requires two Lists of the same orderable element type"),
         ('print([1] + ["a"])', "requires two Lists with the same element type"),
@@ -92,3 +96,22 @@ def test_ordering_type_errors(caplog, source, message):
     with pytest.raises(SystemExit):
         compiler.run_string("#lang oort-core\n" + source)
     assert message in caplog.text
+
+
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_sorted_snapshots_and_calls_key_once_in_source_order(capsys, target):
+    compiler = get_compiler(["NOT_EXIST", "-t", target])
+    compiler.run_string("""#lang oort-core
+def run() -> Unit {
+    val xs = [2, 1, 4, 3]
+    var visits = 0
+    val key = do(x: Int) -> Int {
+        visits = 10 * visits + x
+        xs[0] = 9
+        x % 2
+    }
+    print(sorted(xs, reverse=true, key=key), visits, xs)
+}
+run()
+""")
+    assert capsys.readouterr().out == "[1, 3, 2, 4] 2143 [9, 1, 4, 3]\n"

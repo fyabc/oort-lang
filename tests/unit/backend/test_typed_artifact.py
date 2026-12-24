@@ -1,6 +1,6 @@
 #! /usr/bin/env python
 
-"""Typed module artifacts (v12) and the link-time loader (design 19)."""
+"""Typed module artifacts (v15) and the link-time loader (design 19)."""
 
 import dataclasses
 import json
@@ -126,23 +126,23 @@ def test_artifact_round_trip_keeps_big_int_literals(tmp_path):
     assert 9223372036854775809 in constants
 
 
-def test_v13_and_v11_artifacts_do_not_cross_read(tmp_path):
+def test_v15_and_v14_artifacts_do_not_cross_read(tmp_path):
     unit = _unit("#lang oort-core\nprint(1)\n", "solo")
     artifact = build_typed_artifact(unit)
-    v13_path = tmp_path / "v13.obc"
-    write_typed_artifact(artifact, v13_path)
+    v15_path = tmp_path / "v15.obc"
+    write_typed_artifact(artifact, v15_path)
 
     dynamic_source = "#lang oort-core\ndef one() -> Int { 1 }\nprint(one())\n"
-    v11_path = tmp_path / "v11.obc"
+    v14_path = tmp_path / "v14.obc"
     write_typed_obc(
         compile_typed_module(lower_typed_module(_check(dynamic_source, "v6.ort"))),
-        v11_path,
+        v14_path,
     )
 
-    with pytest.raises(ObcError, match="unsupported typed module artifact version 11"):
-        read_typed_artifact(v11_path)
-    with pytest.raises(ObcError, match="unsupported typed bytecode version 13"):
-        read_typed_obc(v13_path)
+    with pytest.raises(ObcError, match="unsupported typed module artifact version 14"):
+        read_typed_artifact(v14_path)
+    with pytest.raises(ObcError, match="unsupported typed bytecode version 15"):
+        read_typed_obc(v15_path)
 
 
 def test_link_artifacts_remaps_same_named_adts(tmp_path, capsys):
@@ -215,6 +215,18 @@ def add(a: Int, b: Int) -> Int { a + b }
     assert hashes[("adt", "Color")] != 0
     assert hashes[("constructor", "Red")] != 0
     assert hashes[("constructor", "Red")] != hashes[("constructor", "Green")]
+
+
+def test_class_layout_changes_invalidate_importers():
+    def abi(body):
+        unit = _unit("#lang oort-core\nclass Box { " + body + " }\n", "lib")
+        artifact = build_typed_artifact(unit)
+        assert [export.name for export in artifact.exports] == ["Box"]
+        return artifact.exports[0].abi_hash
+
+    assert abi("val x: Int = 1") != abi("val y: Int = 1")
+    assert abi("def f() -> Int { 1 }") != abi("def f() -> Bool { true }")
+    assert abi("def f() -> Int { 1 }") == abi("def f() -> Int { 2 }")
 
 
 def test_link_artifacts_rejects_abi_hash_mismatch():
@@ -387,7 +399,7 @@ def test_artifact_cache_layout_stats_clean_and_corruption(tmp_path):
     cache = TypedArtifactCache(tmp_path / "cache")
     build_typed_program((lib, main), cache)
 
-    entries = sorted((tmp_path / "cache" / "v13" / "abi1").rglob("*.obc"))
+    entries = sorted((tmp_path / "cache" / "v15" / "abi1").rglob("*.obc"))
     assert len(entries) == 2
     stats = cache.stats()
     assert stats.entries == 2
@@ -417,7 +429,7 @@ def test_cache_manifest_and_size_limit(tmp_path):
     build_typed_program((lib, main), cache)
 
     assert cache.stats().entries == 1
-    manifests = list((tmp_path / "cache" / "v13" / "abi1").rglob("*.json"))
+    manifests = list((tmp_path / "cache" / "v15" / "abi1").rglob("*.json"))
     assert len(manifests) == 1
     data = json.loads(manifests[0].read_text(encoding="utf-8"))
     assert data["schema"] == "oort-cache-v1"

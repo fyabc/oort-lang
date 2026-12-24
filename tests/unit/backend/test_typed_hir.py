@@ -16,7 +16,6 @@ from oort_lang.bytecode import (
 from oort_lang.bytecode.serialize import ObcError, read_obc, write_obc
 from oort_lang.diagnostics.error_handler import CompilerErrorHandler
 from oort_lang.diagnostics.syntax_errors import UnsupportedSyntax
-from oort_lang.driver.compiler import CompilerError
 from oort_lang.hir import (
     AdtType,
     ContainerType,
@@ -110,20 +109,12 @@ def test_typed_subset_example_is_accepted():
 
 @pytest.mark.parametrize(
     "name",
-    [
-        "08_15_typed_subset.ort",
-        "08_16_typed_collections.ort",
-        "08_17_typed_sets_dicts.ort",
-        "08_18_typed_adts.ort",
-        "08_19_typed_generic_adts.ort",
-        "08_20_typed_modules.ort",
-        "08_21_typed_collection_surface.ort",
-        "08_22_typed_function_values.ort",
-        "08_04_function_values.ort",
-        "08_05_currying.ort",
-        "08_24_generic_functions.ort",
-        "08_10_patterns.ort",
-    ],
+    # 08_02 imports a module-level val, which needs dependency initialization.
+    sorted(
+        path.name
+        for path in (EXAMPLES_DIR / "08_core").glob("08_*.ort")
+        if not path.name.startswith("08_02_")
+    ),
 )
 def test_tvm_matches_vm_on_example(name: str, run_file):
     path = EXAMPLES_DIR / "08_core" / name
@@ -843,16 +834,27 @@ print(len((1, 2, 3)))
     assert result.host_value is None
 
 
-def test_tvm_rejects_out_of_subset():
-    compiler = get_compiler("NOT_EXIST -t tvm")
-    with pytest.raises(CompilerError):
-        compiler.run_string("#lang oort-core\nclass C { val x: Int = 1 }\nprint(1)\n")
-
-
-def test_typed_lowering_rejects_out_of_subset():
-    ast = build_ast("#lang oort-core\nclass C { val x: Int = 1 }\nprint(1)\n")
-    with pytest.raises(UnsupportedSyntax, match="Class definitions"):
-        lower_typed_module(ast)
+def test_typed_class_round_trip(tmp_path, capsys):
+    ast = build_ast("""#lang oort-core
+interface Counter { def bump() -> Int }
+class Base < Counter {
+    var n: Int = 1
+    def bump() -> Int { this.n = this.n + 1
+        this.n }
+}
+class Derived < Base {
+    def bump() -> Int { super.bump() + 10 }
+}
+val x: Counter = Derived()
+val y = x.bump
+print(y(), x.bump(), x == x, x == Derived())
+""")
+    typed = lower_typed_module(ast)
+    assert dict(typed.global_types) == {"x": IrType.OBJECT, "y": IrType.FUNCTION}
+    path = tmp_path / "objects.obc"
+    write_typed_obc(compile_typed_module(typed), path)
+    TypedCodeVM(ASTInterpreter(CompilerErrorHandler())).run(read_typed_obc(path))
+    assert capsys.readouterr().out == "12 13 true false\n"
 
 
 def test_typed_lowering_accepts_top_level_declarations():

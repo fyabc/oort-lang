@@ -1,6 +1,6 @@
 # OP 0031: `oort-core` 集合表面（成员、下标写入、切片、集合代数）
 
-- **状态**：Implemented（C1–C4）
+- **状态**：Implemented（C1–C7）
 - **作者**：Oort 设计讨论
 - **创建日期**：2026-11-24
 - **相关**：[OP 0016](0016-equality-protocol.md)、[OP 0013](0013-iterator-protocol.md)、[OP 0017](0017-oort-core-thin-probe.md)、[OP 0022](0022-generic-adts.md)、[spec 11](../spec/11-core-probe.md)、[spec 14](../spec/14-typed-bytecode.md)
@@ -8,12 +8,12 @@
 ## 摘要
 
 把 `oort-object` 已支持、而 `oort-core` 仍显式拒绝的常用集合操作逐步引入
-静态方言：`in`/`!in`、List/Dict 下标写入、List/Tuple/String 切片读、
-Set 代数（`| & - ^`）。排序与列表拼接等需要“可排序”契约的操作留到后续。
+静态方言：`in`/`!in`、List/Dict 下标写入、List/Tuple/String 步长切片读、List 切片赋值、
+Set 代数（`| & - ^`）。排序与列表拼接见 [OP 0032](0032-core-ordering-and-sorting.md)。
 
 ## 动机
 
-typed core 的 List/Set/Dict 目前只读：
+本提案实施前，typed core 的 List/Set/Dict 只读：
 
 ```oort
 print(2 in [1, 2])          # Operator 'in' is not supported in oort-core yet.
@@ -65,13 +65,10 @@ print({. 1 .} | {. 2 .})    # Operator '|' is not supported in oort-core yet.
 
 - `xs[start:end]` 支持 `List[T]`、`Tuple[...]`、`String`；
 - 省略 `start`/`end` 表示两端；负索引按 Python 语义从末尾计并夹取；
-- 结果：List/Tuple 为新容器，String 为新字符串；不与原容器共享可变状态；
-- 首版只支持步长 1：`xs[a:b:c]` 显式拒绝（“slice steps are not supported
-  in oort-core yet”）；
-- 边界：
-  - `start`/`end` 必须是 `Int`；
-  - 夹取规则采用 Python（`[1:100]` 取到末尾，`[3:1]` 为空），与动态一致；
-- 切片赋值（`xs[1:3] = ys`）不在本提案短期范围。
+- 读操作返回浅拷贝，保留元素身份。步长为非零 Int，可为负。Tuple 的端点和步长
+  必须是整数字面量，可带正负号，结果类型按实际选中的位置推导。
+- `xs[a:b:s] = ys` 仅接受相同元素类型的 List。先取右侧快照，允许原地反转。
+  步长 1 允许改变长度，其他步长按位置替换，长度不匹配时写入前报错。
 
 ### D4：Set 代数
 
@@ -88,12 +85,12 @@ print({. 1 .} | {. 2 .})    # Operator '|' is not supported in oort-core yet.
   契约；[OP 0032](0032-core-ordering-and-sorting.md) 选择**内建封闭集合**
   （`Int`/`Float`/`String`）作为 C5 第一切片：
   - List `+`、List 字典序 `< <= > >=`、`sorted(xs)`；
-  - `key`/`reverse`、自定义类型排序与 `Ord` bound 留给后续（依赖 B3/泛型）。
+  - `key`/`reverse` 已支持。自定义比较器和 `Ord` bound 留待后续。
 
 ### 边界与限制
 
 - 不引入迭代器协议自定义、闭包、泛型函数；
-- 不实现切片赋值、步长切片、稀疏/无限序列；
+- 不实现稀疏/无限序列；
 - 不承诺 Set/Dict 顺序；
 - 不改变动态方言行为；只把已存在的动态能力带入 core；
 - 不引入隐式数值提升或跨类型比较。
@@ -145,30 +142,32 @@ print({. 1 .} | {. 2 .})    # Operator '|' is not supported in oort-core yet.
 - 这些程序目前是显式拒绝，因此不会破坏现有 core 代码；
 - 动态方言保持不变；
 - 新指令/格式提升 kind=1 版本；旧 artifact 显式拒绝，缓存按版本自然失效；
-- 未实现的步长切片、切片赋值继续显式拒绝。
+- 拒绝零步长、非 List 写入和长度不符的扩展切片赋值。
 
 ## 实现计划
 
-### 短期（C1–C4）
+### 实现与验收（C1–C7）
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
 | C1（已实现） | `in`/`!in`：List/Tuple/Set/Dict/String；类型检查；HIR/字节码/VM | 与动态差分一致；类型错误显式 |
 | C2（已实现） | List/Dict 下标写入；负索引/越界；别名与迭代快照测试 | `xs[i] = v`、`d[k] = v` 与动态一致；Tuple/String/Set 拒绝 |
-| C3（已实现） | List/Tuple/String 切片读；Python 夹取；步长显式拒绝 | 差分覆盖空/负/越界切片 |
+| C3（已实现） | List/Tuple/String 切片读；Python 夹取，步长扩展见 C6 | 差分覆盖空/负/越界切片 |
 | C4（已实现） | Set 并/交/差/对称差；类型一致；结果新集合 | 与动态差分一致；混合元素类型拒绝 |
 | C5（已实现） | List `+`、List 字典序 `< <= > >=`、`sorted(xs)`；元素限 Int/Float/String | 与动态一致；非 List/非可排序元素拒绝 |
+| C6（已实现） | 步长切片、List 切片赋值 | 负步长、空区间、别名、零步长与长度错误 |
 | C7（已实现） | Set 子集/超集比较 `< <= > >=`；同元素类型；返回 Bool | 与动态差分一致；混合元素类型拒绝 |
 
 C1–C4 一次性提升 kind=1 v7 / artifact v9 / linked bundle v2；C7 提升到
 kind=1 v9 / artifact v11 / linked bundle v4；C5 提升到 kind=1 v10 /
-artifact v12 / linked bundle v5，均补 Python/Rust 差分；缓存按版本自然失效。
+artifact v12 / linked bundle v5。C6 与静态对象一同升级到单模块 v14 / artifact v15 /
+linked bundle v7，缓存按版本自然失效。
 
-### 长期（C5+）
+### 后续演进
 
-- C5：排序与列表拼接（**C5 第一切片已实现**；`key`/`reverse`、自定义类型
+- C5：排序与列表拼接（**C5 已实现**；`key`/`reverse`、自定义类型
   排序与 `Ord` 契约见 [OP 0032](0032-core-ordering-and-sorting.md)）；
-- C6：切片赋值与步长切片（若确有必要）；
+- C6：切片赋值与步长切片（**已实现**）；
 - C7：Set 子集/超集比较（**已实现**，见上表）；
 - 性能：Set/Dict 的哈希表实现与切片复制优化在 Rust VM 阶段处理，不改变语义。
 
@@ -178,5 +177,4 @@ artifact v12 / linked bundle v5，均补 Python/Rust 差分；缓存按版本自
 - `List`/`Tuple` 的异构 Tuple 与成员测试的类型规则；
 - Set 代数的类型参数变型/子类型交互；
 - 排序契约放在类型系统（bound/trait）还是内建函数；
-- 切片是否允许省略两端以外的形式（`[:]`、`[:n]`、`[n:]` 建议支持）；
 - 写入是否应提供显式错误位置/键信息以改善诊断。

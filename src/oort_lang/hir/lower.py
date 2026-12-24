@@ -398,6 +398,9 @@ class HirLowerer:
         self._function_slots[index] = result
         return result
 
+    def _member_name(self, index: int, default: str) -> str:
+        return default
+
     def _lower_method(self, node: nodes.FunctionDef, index: int) -> HirFunction:
         names, signature = self._lower_signature(
             node,
@@ -405,7 +408,7 @@ class HirLowerer:
             start_slot=1,
             has_this=True,
         )
-        state = _FunctionState(name=node.name, code=[], scopes=[{}])
+        state = _FunctionState(name=self._member_name(index, node.name), code=[], scopes=[{}])
         self._states.append(state)
         try:
             self._declare_local("this", mutable=False, position=node.position)
@@ -417,7 +420,7 @@ class HirLowerer:
             )
             self._lower_function_body(node)
             result = HirFunction(
-                name=node.name,
+                name=state.name,
                 params=("this", *names),
                 local_count=state.max_reg,
                 code=tuple(state.code),
@@ -473,13 +476,15 @@ class HirLowerer:
 
     def _lower_slot_initializer(self, node: nodes.VarDecl, index: int) -> HirFunction:
         name = node.decl_targets[0].name
-        state = _FunctionState(name=f"<slot {name}>", code=[], scopes=[{}])
+        state = _FunctionState(
+            name=self._member_name(index, f"<slot {name}>"), code=[], scopes=[{}]
+        )
         self._states.append(state)
         try:
             value = self._require_value(node.init_value)
             self._emit(Return(node.position, value))
             result = HirFunction(
-                name=f"<slot {name}>",
+                name=state.name,
                 params=(),
                 local_count=state.max_reg,
                 code=tuple(state.code),
@@ -1129,6 +1134,17 @@ class HirLowerer:
         if node.infix:
             self._reject(node, "infix calls")
         callee = self._require_value(node.func)
+        if "sorted_args" in node.metadata:
+            args = {
+                name: self._require_value(arg.value)
+                for name, arg in zip(node.metadata["sorted_args"], node.args)
+            }
+            if "reverse" in args and "key" not in args:
+                args["key"] = self._const(None, node.position)
+            ordered = tuple(args[name] for name in ("items", "key", "reverse") if name in args)
+            dst = self._alloc(node.position)
+            self._emit(Call(node.position, dst, callee, ordered))
+            return dst
         positional: list[int] = []
         keywords: list[tuple[str, int]] = []
         block: int | None = None
@@ -1253,10 +1269,15 @@ def is_lambda_function_name(name: str) -> bool:
     return name.startswith("<lambda:")
 
 
-def is_internal_function_name(name: str) -> bool:
-    """Lambdas and generic instantiations: internal, not importable names."""
+def exported_function_name(name: str) -> str:
+    """A class factory has a module-qualified runtime symbol and a public class name."""
+    return name.rsplit(":", 1)[1][:-1] if name.startswith("<class:") else name
 
-    return name.startswith(("<lambda:", "<generic:"))
+
+def is_internal_function_name(name: str) -> bool:
+    """Lambdas, lifted members and generic instantiations: internal, not importable names."""
+
+    return name.startswith(("<lambda:", "<generic:", "<method:", "<slot:"))
 
 
 def _simple_signature(names: tuple[str, ...]) -> SignatureSpec:

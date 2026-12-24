@@ -403,7 +403,12 @@ class _ProtoBuilder:
         base = self._alloc(container_type, position)
         self._emit(encode_abc(TypedOp.MOVE, base, instruction.container, 0), position)
         flags = 0
-        for offset, bound in ((1, instruction.start), (2, instruction.stop)):
+        window = [instruction.start, instruction.stop]
+        if instruction.step is not None or instruction.replacement is not None:
+            window.append(instruction.step)
+        if instruction.replacement is not None:
+            window.append(instruction.replacement)
+        for offset, bound in enumerate(window, 1):
             if bound is None:
                 slot = self._alloc(IrType.UNIT, position)
                 self._emit(
@@ -578,7 +583,7 @@ class _ProtoBuilder:
             self._emit(encode_abc(opcode, instruction.dst, lhs, rhs), position)
             return
 
-        if isinstance(lhs_type, AdtType) and isinstance(rhs_type, AdtType) and lhs_type == rhs_type:
+        if (isinstance(lhs_type, AdtType) or lhs_type is IrType.OBJECT) and lhs_type == rhs_type:
             if op not in ("==", "!="):
                 raise UnsupportedSyntax(
                     f"Typed bytecode does not support ADT operator {op!r}.",

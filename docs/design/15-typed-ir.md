@@ -273,8 +273,8 @@ TypedFunction
 | `_check_function_body` | 函数/lambda 体（`_check_statements_expected`） | 体块类型（`body_type`） |
 | `visit_module` | 模块体（`_check_statements`） | 模块体块类型 `Unit` |
 
-**已知缺口**：类体块与类方法 `FunctionDef` 走 `visit_class_def` 专用路径，当前
-不记录；v0 不含类，扩展到类之前补齐。类型标注语法（如 `(Int) -> Int` 解析出的
+类定义走 `visit_class_def` 专用路径。B7 从 `class_type` 读取槽、方法签名和继承链。
+类型标注语法（如 `(Int) -> Int` 解析出的
 `->` `BinaryExpr`）不是值表达式，不需要 `type_obj`；typed lowering 读取的是
 签名中的 `FunctionType`。
 
@@ -622,7 +622,7 @@ S1 的约束与实现：
 - **范围**：Set/Dict 字面量、Dict 下标读取、`len`、深相等、`for` 迭代（Set
   元素、Dict 键）、`print`；空字面量沿用检查器要求类型标注；
 - **未做**：ADT/类作为键（S4）；`d[k] = v`、`in`、Set 代数与切片读已由
-  OP 0031 补齐；切片赋值、步长切片与排序仍未做；
+  OP 0031 补齐；步长、切片赋值与排序选项见 B8；
 - 验收样本 `examples/08_core/08_17_typed_sets_dicts.ort`；typed differential
   新增 `typed_sets_dicts`；Python typed 单测覆盖 OBC round-trip；Rust 单测
   覆盖去重、摘要顺序（实现特性）与无序相等。
@@ -710,6 +710,29 @@ typed 路径不可用（依赖 artifact 不携带泛型源体，导入解析报
 **验收。** `tests/integration/test_core_generic_functions.py`（三目标一致
 性、期望驱动、8 类错误、实例去重）；differential
 `typed_generic_functions`；示例 `08_24_generic_functions.ort`。
+
+### B7 静态类与接口
+
+检查器保留名义类型、单继承、接口实现、确定赋值和只读槽检查。寄存器用
+`Object` 表示实例引用，接口没有运行时构造器。类构造器编译为普通 typed 函数。
+每次构造先创建实例并装入有效方法表，再从基类到派生类调用各槽初始化器，
+最后调用最近的 `__init__`。未声明构造器的类仍按检查器规则接受零个参数。
+
+方法提升为以 `this` 为首参的私有函数。实例取方法返回绑定接收者的函数值，
+覆盖按运行时类分派。`super` 按当前方法的定义类定位基类方法，保留同一实例。
+Python 与 Rust 的对象均按身份比较，包括容器内比较和作为键的情况。
+跨模块名称与缓存契约见 [design 19](19-typed-module-abi.md)。
+
+### B8 切片与排序
+
+`Slice` 用可选的步长和替换值表示读写。`sorted` 只对这个内建函数接受
+`key`、`reverse` 命名选项，先按源码顺序计算，再规整为位置参数。
+排序先复制列表并计算各键，比较器不再调用用户代码。回调复用同一 VM 的函数、
+闭包和绑定方法调用路径。object→core 边界仍不接收对象或回调。
+
+[spec 14](../spec/14-typed-bytecode.md) 规定单模块 v14、artifact v15、bundle v7。
+原有 kind=1 的 v12 与 v13 已分配给历史 artifact，不能复用作单模块版本。
+差分覆盖 `08_core` 的编号示例，唯独 `08_02` 依赖尚未支持的依赖模块顶层值。
 
 ## 9. 风险与开放问题
 

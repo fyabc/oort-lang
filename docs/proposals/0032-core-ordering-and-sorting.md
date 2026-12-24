@@ -1,6 +1,6 @@
 # OP 0032: `oort-core` 的可排序契约、List 拼接/字典序与 `sorted`
 
-- **状态**：Implemented（C5a–C5c）
+- **状态**：Implemented（C5a–C5d）
 - **作者**：Oort 设计讨论
 - **创建日期**：2026-11-25
 - **相关**：[OP 0031](0031-core-collection-surface.md)、[spec 11](../spec/11-core-probe.md)、
@@ -16,8 +16,7 @@
 - `List[T]` 的字典序 `< <= > >=`（`T` 可排序）；
 - `sorted(xs: List[T]) -> List[T]`（`T` 可排序，稳定升序，返回新列表）。
 
-自定义类型的排序（ADT、类、接口）留给类型系统出现 bound/trait 之后；
-`key`/比较函数参数留给回调边界（B3）。
+可用 `key` 从 ADT 或实例提取可排序的键。自定义比较器和 `Ord` 约束仍待设计。
 
 ## 动机
 
@@ -26,7 +25,7 @@
 - `sorted(xs)` 按元素 `<` 排序，可选 `key`/`reverse`；
 - List/Tuple `+` 生成新序列；`<` 按字典序逐元素比较，再比较长度。
 
-core 的类型检查器目前只允许数值与 String 排序、只允许数值 `+`，因此
+本提案实施前，core 的类型检查器只允许数值与 String 排序、只允许数值 `+`，因此
 `List[Int] + List[Int]`、`[1, 2] < [1, 3]`、`sorted([3, 1, 2])` 都无法表达。
 把“动态已有但 core 没有”的能力补齐，是 OP 0031 的既定方向；难点不在
 实现，而在**排序约束如何静态表达**。没有泛型函数与 bound 之前，内建封闭
@@ -69,10 +68,13 @@ sorted(xs: List[T]) -> List[T]   # orderable(T)
 
 - 接受 `List[T]`，返回新 `List[T]`，**稳定升序**；
 - 不改变实参；
-- 第一切片不支持 `key`/`reverse`：
-  - `key` 需要跨 VM 回调（typed native → typed 函数），属于 B3 边界能力；
-  - `reverse` 可以后加为第二位置参数，但为保持语义一致（动态签名是
-    `sorted(xs, key, reverse)`），先不引入位置歧义。
+- 第二位置参数为 `key`，第三位置参数为 `reverse`，均可按名传入。
+  `sorted(xs, reverse=true)` 可单独指定降序。`sorted(xs, true)` 的第二项
+  会按键函数检查并拒绝。
+- `key` 接收一个列表元素，返回 Int、Float 或 String。用输入快照，按原顺序
+  每个元素调用一次，升降序均稳定。`reverse` 是 Bool，默认 false。
+  这是 VM 内调用，沿用已有的调用栈和错误位置，无需跨方言回调。
+
 - 只接受 List（不接受 Set/Dict/String/迭代器），编译期拒绝。
 
 ### D5：实现
@@ -83,7 +85,7 @@ sorted(xs: List[T]) -> List[T]   # orderable(T)
   - List 的四个比较由 `CMP_LIST` + `LOAD_K 0` + 既有 `*_I` 比较组合，
     不新增 4 个布尔 opcode；
 - `sorted` 作为 native（`print`/`len` 同类）：
-  - Python typed VM 复用动态 builtin 的稳定排序与 `<` 语义；
+  - Python typed VM 经自身调用入口取键，复用宿主稳定排序；
   - Rust typed VM 增加 `TypedNative::Sorted`，用标量比较器排序，未知元素
     类型显式报错；
 - 版本提升：kind=1 **v10**、artifact **v12**、linked bundle **v5**；
@@ -132,12 +134,12 @@ sorted(xs: List[T]) -> List[T]   # orderable(T)
 | C5a（已实现） | List `+`、`LIST_CONCAT` | 与动态一致；元素类型不同的 List 拒绝 |
 | C5b（已实现） | List 字典序比较、`CMP_LIST` | 公共前缀/长度/空列表/嵌套值覆盖；非可排序元素拒绝 |
 | C5c（已实现） | `sorted(xs)` native + Rust 实现 | 稳定升序；与动态一致；非 List/非可排序元素拒绝 |
-| 后续 | `key`/`reverse`、ADT/类排序、嵌套容器排序、`Ord` bound | 依赖 B3/泛型 |
+| C5d（已实现） | `key`、`reverse` | 实例排序、闭包、同键稳定性与异常传递 |
+| 后续 | ADT/类直接排序、嵌套容器排序、`Ord` bound | 依赖泛型约束 |
 
 ## 未解决问题
 
 - `Bool` 是否需要排序（Map 到 0/1）？
-- `sorted` 是否应保证稳定性为语言契约（本提案按“是”处理）？
 - NaN 在 List 比较/排序中的位置：当前按“与任何值都不小于”的相等跳过，
   等价于稳定插入；是否要显式定义？
 - 自定义类型排序是走接口（`Ord`）还是显式比较函数？

@@ -1,6 +1,6 @@
 # 类型化字节码（`.obc` kind=1）
 
-> **状态**：研究性规范（2026-11-23，M3/M4/S2b）。描述当前 `oort-core` typed
+> **状态**：研究性规范（B7/B8）。描述当前 `oort-core` typed
 > 子集的 typed 字节码；格式**尚未承诺稳定**，可能随 typed IR/Rust VM 研究演进。
 > 擦除式字节码（kind=0）仍由 [spec 13](13-bytecode-serialization.md) 规范；
 > 指令语义的共享部分见 [spec 12](12-hir-bytecode-vm.md)。
@@ -9,17 +9,17 @@
 
 - 本文描述 `.obc` **kind=1** 的文件布局、typed 指令编码与执行语义；
 - 参考实现：Python `src/oort_lang/bytecode/typed_{opcodes,compile,serialize,vm}.py`，
-  Rust `rust/oort-vm/src/typed.rs`；
+  Rust `rust/oort-vm/src/typed/`；
 - 类型系统与 typed HIR 的研究背景见 [design 15](../design/15-typed-ir.md)；
 - kind=0、kind=1 与 kind=2 互斥：各自读者必须拒绝其他 kind；
-- kind=2 是 loader 链接后的 typed linked bundle（v6，见 design 19 §3.1），
+- kind=2 是 loader 链接后的 typed linked bundle（v7，见 design 19 §3.1），
   只保存合并声明表、扁平构造器表与 proto，不含 import/export。
 
 ## 2. 文件头与布局
 
 ```text
-magic "OBC" (3 bytes) | kind u8 (=1) | version u8 (=11)
-# v11 单模块布局；v13 module artifact 的头部（module_id/export/import/
+magic "OBC" (3 bytes) | kind u8 (=1) | version u8 (=14)
+# v14 单模块布局；v15 module artifact 的头部（module_id/export/import/
 # constructor 表）见 design 19
 u32 adt_decl_count
 adt_decl[adt_decl_count]:
@@ -77,6 +77,7 @@ positions?:
 | 10 | `Tuple` | `u16 count, u16 element_type_id[count]` |
 | 11 | `Iterator` | — |
 | 12 | `Adt` | `u16 adt_decl_id, u16 arg_count, u16 arg_type_id[arg_count]` |
+| 13 | `Object` | 类与接口实例引用，无额外字段 |
 
 - 类型表按**后序**写入：容器类型只能引用已经出现的子类型（不允许前向引用）；
 - 寄存器类型 0 表示“无类型”；参数/返回不允许 0；
@@ -148,13 +149,13 @@ ABx: [op:8][A:8][Bx:16]
 | 70 | `NEW_DICT` | ABC | A=窗口基址, B=条目数, C=目标 | 构造 Dict；窗口为 `key,value` 交替的 `2*B` 个寄存器 |
 | 71/72 | `EQ_SET` / `NE_SET` | ABC | A=目标, B=左, C=右 | Set 深相等/不等（顺序无关）→ Bool |
 | 73/74 | `EQ_DICT` / `NE_DICT` | ABC | 同上 | Dict 深相等/不等（键查找 + 值比较）→ Bool |
-| 75 | `NEW_ADT` | ABC | A=payload 窗口基址, B=构造器 ID, C=目标 | 构造 ADT；v10 中 B 为声明表扁平 id，v12 artifact 中为构造器表下标（loader 回填为全局 id）；payload 数由声明 arity 决定 |
+| 75 | `NEW_ADT` | ABC | A=payload 窗口基址, B=构造器 ID, C=目标 | 构造 ADT；v14 中 B 为声明表扁平 id，v15 artifact 中为构造器表下标（loader 回填为全局 id）；payload 数由声明 arity 决定 |
 | 76 | `ADT_TAG` | ABC | A=目标 Int, B=ADT 值, C=0 | 返回构造器在声明内的索引 |
 | 77 | `ADT_FIELD` | ABC | A=目标, B=ADT 值, C=字段索引 | 读取 payload 字段 |
-| 78/79 | `EQ_ADT` / `NE_ADT` | ABC | A=目标, B=左, C=右 | ADT 名义 + 变体 + payload 深相等/不等 → Bool |
+| 78/79 | `EQ_ADT` / `NE_ADT` | ABC | A=目标, B=左, C=右 | ADT 按名义、变体与载荷比较，静态实例按身份比较 → Bool |
 | 80 | `TUPLE_ITEM` | ABC | A=目标, B=Tuple, C=索引 | 静态索引读取 Tuple 元素（支持异构 Tuple） |
 | 81 | `CONTAINS` | ABC | A=目标 Bool, B=容器, C=被查值 | List/Tuple 值相等、Set/Dict 键相等、String 子串 |
-| 82 | `SLICE` | ABC | A=三槽窗口基址 `[容器, start, stop]`, B=flags（1=有 start,2=有 stop）, C=目标 | 切片读；缺省槽为 Unit，步长不在指令中 |
+| 82 | `SLICE` | ABC | A=窗口起点，B=标志位，C=结果 | 窗口为容器、起点、终点、步长、替换列表。B 的 1/2/4/8 分别指示后四项是否存在，跳过缺省项，末尾缺省槽可省略。写入返回 Unit |
 | 83/84 | `SET_UNION` / `SET_INTERSECT` | ABC | A=目标, B=左, C=右 | Set 并/交，键相等去重 → 新 Set |
 | 85/86 | `SET_DIFFERENCE` / `SET_SYMMETRIC` | ABC | 同上 | Set 差/对称差 → 新 Set |
 | 87 | `MK_FUN` | ABx | A=目标, Bx=函数索引 | 把函数（含非捕获 lambda）物化为一等函数值 |
@@ -197,7 +198,12 @@ CALL A B C
 - **List**：`+` 使用 `LIST_CONCAT`；`< <= > >=` 先用 `CMP_LIST` 得到
   -1/0/1，再与常量 0 做 Int 比较。字典序先跳过值相等的公共前缀，再比较
   首个不同元素，最后比较长度；元素类型静态限定为 `Int`/`Float`/`String`
-  （OP 0032）。`sorted(xs)` 是 native，稳定升序。
+  （OP 0032）。`sorted(xs)` 默认稳定升序。可传入一元键函数和降序 Bool。
+  只传降序标志时，键位置为 Unit。键函数由同一个 VM 调用，遵守 [core 排序语义](11-core-probe.md)。
+- **静态对象**使用保留的 `LOAD_G` 与 `CALL`。`<object:new>` 接受类名及交替的
+  方法名与函数引用，返回新实例。`<object:get>` 读槽或绑定方法，`<object:set>`
+  写槽并返回 Unit，`<object:bind>` 为 `super` 绑定指定基类方法。绑定方法调用
+  在实参前补接收者。`EQ_ADT` 与 `NE_ADT` 对对象按引用身份比较。
 
 ### 3.4 控制流与标签
 
@@ -239,11 +245,10 @@ String（元素为单字符 String）；Set 迭代元素，Dict 迭代键。迭�
 - 除零、类型守卫失败、未知全局/函数索引、未知操作码都必须显式报错，禁止静默
   执行；
 - `DEF_FUN` 的绑定可在主函数执行时发生；实现可以预绑定全部函数，语义等价；
-- v10 单模块文件不编码 import；v12 module artifact 用文件头的 import/export
+- v14 单模块文件不编码 import；v15 module artifact 用文件头的 import/export
   表与构造器表描述模块边，但函数体仍没有 import opcode——loader 在加载时完成链接；
-- kind=1 **没有全局存储**（无顶层变量、无 `STORE_G`），因此实现可以在加载时
-  预解析 `LOAD_G` 并缓存；若未来版本加入全局存储，写入时必须使缓存失效
-  （实现采用全局版本号 + 惰性重解析）；动态 kind=0 仍走名字查找；
+- `STORE_G` 写入入口模块的全局表并使 `LOAD_G` 缓存失效。Rust VM 用全局版本号
+  在下次读取时重新解析。依赖模块只链接函数与声明，不执行其顶层初始化代码。
 - 被捕获的变量按**引用语义**共享：编译器把被任意 lambda 子树读写的寄存器列进
   proto 的 `cell_slot`，帧入口把它们的值包成单元格；`LOAD_L`/`STORE_L` 透明
   读写单元格，`MK_CLOSURE` 的快照在 cell 槽上保存单元格本身。于是创建后再
@@ -260,8 +265,8 @@ String（元素为单字符 String）；Set 迭代元素，Dict 迭代键。迭�
   Dict 字面量、List/Tuple/String/Dict 下标读取、`len`、深相等、
   List/Tuple（元素齐次）/Set/Dict/String 的 `for` 迭代；
 - 集合表面（OP 0031/0032）：`in`/`!in`、List/Dict 下标写入、List/Tuple/String
-  切片读（步长拒绝）、Set `| & - ^` 与子集/超集比较 `< <= > >=`；List 拼接、
-  List 字典序比较与 `sorted`（元素限 Int/Float/String）；
+  步长切片读、List 切片赋值、Set `| & - ^` 与子集/超集比较 `< <= > >=`；List 拼接、
+  List 字典序比较与 `sorted`（元素或排序键为 Int/Float/String）；
 - 函数值（B2）：命名函数与 lambda 可作参数/返回值/局部变量/容器元素；
   函数类型擦除为 `FUNCTION`；非捕获 lambda 经 `MK_FUN` 物化，捕获闭包经
   `MK_CLOSURE` 创建（lambda proto 不导出、不进入接口哈希，跨模块重定位与
@@ -272,25 +277,25 @@ String（元素为单字符 String）；Set 迭代元素，Dict 迭代键。迭�
 - 支持单态与泛型 ADT（含 prelude `Option`）；类型参数进入类型表并在运行时
   作为 ADT 实例身份保留；match 支持 ADT/Int/Float/Bool/String/Tuple
   scrutinee，构造器/通配/变量/守卫/字面量/Tuple/或模式与嵌套组合；
-- 无切片赋值/步长切片；类/接口/泛型函数仍拒绝；顶层 `val`/`var` 声明在
+- 支持静态类、接口和泛型函数单态化。顶层 `val`/`var` 声明在
   入口模块可用（`STORE_G`/`LOAD_G`，函数体可读写 `var` 全局；依赖模块与
   B1 边界仍拒绝，模块级值不跨模块导出）；
   函数值比较/打印仍拒绝；typed 模块导入在 loader 中解析，
-  函数体不进入 kind=1 字节码；
-- kind=1 有两个不再互读的版本：**v11** 为单模块程序（含 proto cell 表与
-  `STORE_G` 顶层绑定），**v13** 为 module artifact（module_id/export/import
-  表 + 构造器表；v6–v12 为历史格式）；
+  函数体内无 import 指令；
+- kind=1 有两个不再互读的版本：**v14** 为单模块程序（含 proto cell 表与
+  `STORE_G` 顶层绑定），**v15** 为 module artifact（module_id/export/import
+  表 + 构造器表；旧版本不再接收）；
   ADT 模块声明表位于文件头；旧读者遇到未知 version/opcode/tag 必须报错
   而不是猜测；破坏既有布局的变更必须提升 version；
-- `-t tvm` 与 `-t tbc` 共享 v13 artifact + loader 的同一链接结果（tbc 只是
-  反汇编该程序）；`--cache-dir DIR`/`OORT_CACHE_DIR` 复用磁盘上的 v13 artifact，`--no-cache` 关闭，`--cache-max-size` 限制容量（缓存契约见
+- `-t tvm` 与 `-t tbc` 共享 v15 artifact + loader 的同一链接结果（tbc 只是
+  反汇编该程序）；`--cache-dir DIR`/`OORT_CACHE_DIR` 复用磁盘上的 v15 artifact，`--no-cache` 关闭，`--cache-max-size` 限制容量（缓存契约见
   [OP 0030](../proposals/0030-compilation-cache.md)）；`-t thir` 仍用
   P1a/P1b 的 HIR 拍平器，作为链接前的调试视图；
 - kind=1 本身不编码跨方言边界；`oort-object → oort-core` 由 B1
   边界（OP 0028）处理，反向仍拒绝；`box`/`unbox`/blame 的稳定 ABI
   尚未定义；
-- 单模块格式版本 `version=11`，module artifact 版本 `version=13`，
-  linked bundle `kind=2, version=6`；不兼容变更
+- 单模块格式版本 `version=14`，module artifact 版本 `version=15`，
+  linked bundle `kind=2, version=7`；不兼容变更
   必须提升 version，并保持 kind=1 的独立命名空间。
 
 ## 6. 参考实现入口
@@ -299,5 +304,5 @@ String（元素为单字符 String）；Set 迭代元素，Dict 迭代键。迭�
 |---|---|
 | Python | `bytecode/typed_compile.py`、`typed_artifact.py`、`typed_vm.py`、`typed_serialize.py` |
 | CLI | `-t tbc`（反汇编）、`-t tvm`（执行） |
-| Rust | `rust/oort-vm/src/typed.rs`；`oort-vm <file.obc>` 按 kind 分派；`oort-vm --link <root.obc> <dep.obc>...` 原生链接 v13 artifact |
+| Rust | `rust/oort-vm/src/typed/`；`oort-vm <file.obc>` 按 kind 分派；`oort-vm --link <root.obc> <dep.obc>...` 原生链接 v15 artifact |
 | 差分 | `scripts/rust_vm_check.py --diff-only`（含 typed 程序） |

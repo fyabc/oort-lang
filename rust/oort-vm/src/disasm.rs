@@ -196,6 +196,7 @@ fn type_name(ty: &TypedType, decls: &[TypedAdtDecl]) -> String {
         TypedType::Bool => "Bool".to_string(),
         TypedType::Unit => "Unit".to_string(),
         TypedType::String => "String".to_string(),
+        TypedType::Object => "Object".to_string(),
         TypedType::Function => "Function".to_string(),
         TypedType::Iterator => "Iterator".to_string(),
         TypedType::List(item) => format!("List[{}]", type_name(item, decls)),

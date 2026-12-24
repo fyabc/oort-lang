@@ -82,6 +82,9 @@ EXPECTED_OUTPUTS = {
     "08_core/08_24_generic_functions.ort": (
         "true 2.5\n[7, 7] [a, a]\n(1, x) (false, 2.5)\n1 x\n3 2\n"
     ),
+    "08_core/08_25_slices_and_keys.ort": (
+        "[7, 5, 8, 3, 9] [9, 8, 7] (true, 2, a)\n[9, 3, 8, 5, 7] db\nA\nC\nB\n[9, 8, 7, 5, 3]\n"
+    ),
     "09_boundary/09_00_object_calls_core.ort": "10\n0.6\n4\n3\n(7, x)\n",
     "09_boundary/09_01_object_calls_nested_core.ort": "10\n",
 }

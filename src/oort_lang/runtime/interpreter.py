@@ -747,13 +747,21 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         ]
 
         if isinstance(func, (OortNativeFunction, OortNativeMethod)):
-            # Native functions have no parameter names; keywords are rejected.
-            if any(arg.keyword is not None for arg in evaluated):
+            # Only core sorted has a statically checked keyword convention.
+            if "sorted_args" in node.metadata:
+                options = {
+                    name: arg.value for name, arg in zip(node.metadata["sorted_args"], evaluated)
+                }
+                if "reverse" in options:
+                    options.setdefault("key", self.runtime.null)
+                values = [options[k] for k in ("items", "key", "reverse") if k in options]
+            elif any(arg.keyword is not None for arg in evaluated):
                 raise OortTypeError(
                     f"Built-in function {func.name!r} does not accept keyword arguments",
                     node.position,
                 )
-            values = [arg.value for arg in evaluated]
+            else:
+                values = [arg.value for arg in evaluated]
             try:
                 return func(self, values, node.position)
             except OortException:

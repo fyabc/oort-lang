@@ -24,6 +24,7 @@ from ..ast import nodes
 from ..diagnostics.syntax_errors import UnsupportedSyntax
 from ..semantics.core.prelude import CORE_PRELUDE_ORIGIN
 from ..source.source_position import SourcePosition
+from .lower import exported_function_name, is_internal_function_name
 from .typed import (
     AdtDecl,
     ConstructorRef,
@@ -93,7 +94,11 @@ def _is_prelude(decl: AdtDecl) -> bool:
 
 
 def _exports(module: TypedModule) -> tuple[set[str], set[str], set[str]]:
-    functions = {function.hir.name for function in module.functions}
+    functions = {
+        exported_function_name(f.hir.name)
+        for f in module.functions
+        if not is_internal_function_name(f.hir.name)
+    }
     constructors: set[str] = set()
     adts: set[str] = set()
     for decl in _own_decls(module):
@@ -138,6 +143,7 @@ def load_typed_units(
     loaded: dict[Path, TypedUnit] = {}
     active: set[Path] = set()
     units: list[TypedUnit] = []
+    class_modules: dict[str, str] = {}
 
     def load(ast: nodes.ModuleNode, path: Path | None, *, is_root: bool) -> TypedUnit:
         if path is not None and path in loaded:
@@ -149,10 +155,15 @@ def load_typed_units(
 
         module_functions: dict[str, set[str]] = {}
         imports: list[TypedImportRef] = []
+        symbols: dict[str, str] = {}
         external_constructors: dict[str, ConstructorRef] = {}
         external_decls: list[AdtDecl] = []
         seen_decls: set[tuple[str, str]] = set()
         for stmt in ast.body.statements:
+            if not allow_top_level and isinstance(stmt, (nodes.ClassDef, nodes.InterfaceDef)):
+                raise UnsupportedSyntax(
+                    "Classes and interfaces cannot cross the object→core boundary.", stmt.position
+                )
             if not isinstance(stmt, (nodes.ImportStmt, nodes.ImportFromStmt)):
                 continue
             resolved = resolve(stmt.module_path, path, stmt.position)
@@ -160,6 +171,9 @@ def load_typed_units(
                 raise UnsupportedSyntax(f"Typed import failed: {stmt.module_path}", stmt.position)
             dep_path, dep_ast = resolved
             dependency = load(dep_ast, dep_path, is_root=False)
+            dep_symbols = {
+                exported_function_name(f.hir.name): f.hir.name for f in dependency.module.functions
+            }
             for decl in _own_decls(dependency.module):
                 key = (decl.origin, decl.name)
                 if key not in seen_decls:
@@ -172,10 +186,17 @@ def load_typed_units(
                         f"Duplicate typed import binding '{alias}'.", stmt.position
                     )
                 module_functions[alias] = set(dependency.functions)
+                for name in dependency.functions:
+                    symbols[f"{alias}.{name}"] = dep_symbols[name]
+                for name in sorted(dependency.constructors):
+                    ref = _find_constructor(dependency.module, name)
+                    if ref is not None:
+                        external_constructors[f"{alias}.{name}"] = ref
                 imports.append(TypedImportRef(dependency.module_id, "module", alias))
                 continue
             for source_name, local_alias in stmt.names.items():
                 if source_name in dependency.functions:
+                    symbols[local_alias or source_name] = dep_symbols[source_name]
                     imports.append(TypedImportRef(dependency.module_id, "function", source_name))
                     continue
                 constructor = _find_constructor(dependency.module, source_name)
@@ -196,6 +217,10 @@ def load_typed_units(
                 )
 
         module_id = _module_id(path, root_dir)
+        for stmt in ast.body.statements:
+            if isinstance(stmt, nodes.ClassDef):
+                class_modules[stmt.metadata["class_type"].origin] = module_id
+                symbols[stmt.name] = f"<class:{module_id}:{stmt.name}>"
         module = lower_typed_module(
             ast,
             module_functions,
@@ -213,6 +238,8 @@ def load_typed_units(
             # salt them with the module id so same-named generics in different
             # linked modules cannot shadow each other.
             instantiation_salt=module_id,
+            class_modules=class_modules,
+            symbols=symbols,
         )
         functions, constructors, adts = _exports(module)
         unit = TypedUnit(
@@ -223,7 +250,7 @@ def load_typed_units(
             functions,
             constructors,
             adts,
-            tuple(imports),
+            tuple(dict.fromkeys(imports)),
         )
         if path is not None:
             active.discard(path)

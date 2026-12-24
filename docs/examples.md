@@ -74,6 +74,7 @@
 | [类型化函数值](https://github.com/fyabc/oort-lang/blob/main/examples/08_core/08_22_typed_function_values.ort) | 命名函数一等值、高阶参数/返回、函数容器 |
 | [类型化排序](https://github.com/fyabc/oort-lang/blob/main/examples/08_core/08_23_typed_list_ordering.ort) | List `+`、字典序比较、`sorted` |
 | [泛型函数](https://github.com/fyabc/oort-lang/blob/main/examples/08_core/08_24_generic_functions.ort) | 类型参数推断、递归泛型；动态路径擦除、typed 路径单态化 |
+| [切片与排序键](https://github.com/fyabc/oort-lang/blob/main/examples/08_core/08_25_slices_and_keys.ort) | 步长读写、自身替换、按实例字段稳定降序 |
 
 ```bash
 oort examples/08_core/08_01_core_functions.ort

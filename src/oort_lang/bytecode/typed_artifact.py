@@ -1,8 +1,8 @@
 #! /usr/bin/env python
 
-"""Typed module artifacts and the link-time loader (v13, design 19).
+"""Typed module artifacts and the link-time loader (v15, design 19).
 
-A v13 artifact is one compiled typed core module plus its export/import
+A v15 artifact is one compiled typed core module plus its export/import
 surface and an artifact-level constructor table. Artifacts never store host
 paths: the module id is a relative POSIX path, ADT origins are rewritten to
 it, and position tables use it as the filename.
@@ -19,8 +19,9 @@ import dataclasses
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..ast import nodes
 from ..diagnostics.syntax_errors import UnsupportedSyntax
-from ..hir.lower import is_internal_function_name
+from ..hir.lower import exported_function_name, is_internal_function_name
 from ..hir.typed import (
     AdtConstructor,
     AdtDecl,
@@ -32,6 +33,7 @@ from ..hir.typed import (
     TypedModule,
 )
 from ..semantics.core.prelude import CORE_PRELUDE_ORIGIN
+from ..semantics.core.types import ClassType, describe_type
 from ..source.source_position import SourcePosition
 from .serialize import MAGIC, ObcError, _Reader, _Writer
 from .typed_compile import TypedProgram, TypedProto, compile_typed_module
@@ -53,10 +55,10 @@ if TYPE_CHECKING:
     from ..hir.typed_link import TypedUnit
     from .typed_cache import TypedArtifactCache
 
-ARTIFACT_VERSION = 13
+ARTIFACT_VERSION = 15
 ABI_VERSION = 1
 LINKED_KIND = 2
-LINKED_VERSION = 6
+LINKED_VERSION = 7
 _LINKED_FILENAME = "<linked>"
 
 _EXPORT_CODES = {"function": 1, "adt": 2, "constructor": 3}
@@ -246,6 +248,23 @@ def _function_abi(proto: TypedProto) -> int:
     return _fnv1a(f"fn({params})->{returns}")
 
 
+def _class_abi(owner: ClassType) -> int:
+    # A subclass factory embeds the entire inherited dispatch table and
+    # initializer order. A constructor signature alone cannot guard the cache.
+    layout: list[str] = []
+    for base in owner.mro():
+        layout.append(f"class:{base.name}")
+        for interface in base.interfaces:
+            layout.append(f"implements:{interface.name}")
+        for slot in base.slots:
+            layout.append(
+                f"slot:{slot.name}:{describe_type(slot.slot_type)}:{slot.mutable}:{slot.has_initializer}"
+            )
+        for name, signature in base.methods:
+            layout.append(f"method:{name}:{describe_type(signature)}")
+    return _fnv1a("\n".join(layout))
+
+
 def _adt_abi(decl: AdtDecl) -> int:
     constructors = "|".join(
         f"{constructor.name}({','.join(_type_key(t) for t in constructor.payload)})"
@@ -276,13 +295,20 @@ def build_typed_artifact(
     program = compile_typed_module(module)
 
     exports: list[TypedExport] = []
+    classes = {
+        stmt.name: stmt.metadata["class_type"]
+        for stmt in unit.ast.body.statements
+        if isinstance(stmt, nodes.ClassDef)
+    }
     for index, proto in enumerate(program.functions):
         if is_internal_function_name(proto.name):
             # Lambdas and generic instantiations are internal helpers; they
             # have no importable name and must not collide across modules or
             # affect interface hashes.
             continue
-        exports.append(TypedExport("function", proto.name, index, abi_hash=_function_abi(proto)))
+        name = exported_function_name(proto.name)
+        abi = _class_abi(classes[name]) if name in classes else _function_abi(proto)
+        exports.append(TypedExport("function", name, index, abi_hash=abi))
     for decl_index, decl in enumerate(program.adt_decls):
         if decl.origin == unit.module_id:
             exports.append(TypedExport("adt", decl.name, decl_index, abi_hash=_adt_abi(decl)))
@@ -355,7 +381,10 @@ def _validate_artifact(artifact: TypedArtifact) -> None:
             raise ObcError(f"duplicate typed export {export.kind} {export.name!r}")
         seen.add(key)
         if export.kind == "function":
-            if export.symbol >= len(functions) or functions[export.symbol].name != export.name:
+            if (
+                export.symbol >= len(functions)
+                or exported_function_name(functions[export.symbol].name) != export.name
+            ):
                 raise ObcError(f"typed function export {export.name!r} has a bad symbol")
             if export.adt_name:
                 raise ObcError(f"typed function export {export.name!r} has an ADT name")
@@ -678,12 +707,12 @@ def build_typed_program_exports(
 
 
 # ----------------------------------------------------------------------
-# v13 serialization
+# v15 serialization
 # ----------------------------------------------------------------------
 
 
 def write_typed_artifact(artifact: TypedArtifact, path: str | Path) -> None:
-    """Serialize a typed module artifact as a kind=1 v13 file."""
+    """Serialize a typed module artifact as a kind=1 v15 file."""
 
     _validate_artifact(artifact)
     w = _Writer()
@@ -735,7 +764,7 @@ def write_typed_artifact(artifact: TypedArtifact, path: str | Path) -> None:
 
 
 def read_typed_artifact(path: str | Path) -> TypedArtifact:
-    """Read a kind=1 v13 typed module artifact."""
+    """Read a kind=1 v15 typed module artifact."""
 
     data = Path(path).read_bytes()
     if not data.startswith(MAGIC):

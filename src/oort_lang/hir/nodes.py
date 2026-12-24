@@ -248,6 +248,8 @@ class Slice(Instruction):
     container: int
     start: int | None
     stop: int | None
+    step: int | None = None
+    replacement: int | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -400,7 +402,13 @@ def register_reads(instruction: Instruction) -> tuple[int, ...]:
     if isinstance(instruction, Slice):
         return tuple(
             reg
-            for reg in (instruction.container, instruction.start, instruction.stop)
+            for reg in (
+                instruction.container,
+                instruction.start,
+                instruction.stop,
+                instruction.step,
+                instruction.replacement,
+            )
             if reg is not None
         )
     if isinstance(instruction, GetItem):

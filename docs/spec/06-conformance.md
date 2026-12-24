@@ -86,6 +86,11 @@ Oort 的语法前端接受一个**语言超集**；运行时只实现其中的�
 | 模块 | core→core `import` / `from`、值导出/再导出与独立类型导出（`m.Type`、类双命名空间、接口 type-only）；object→core 导入由边界支持；core→object 与 native 导入被拒绝 |
 | 调试 | `-t ast` 跳过检查；`-t astm` 显示推断类型 |
 
+typed 后端支持上述静态类与接口、带步长的 List/Tuple/String 切片、List 切片赋值和
+`sorted` 的 `key`、`reverse` 选项。仍拒绝依赖模块顶层变量、跨 object→core
+边界的类和接口、通用命名参数、Tuple 动态切片端点或步长，以及自定义比较器。
+参见 [typed 字节码](14-typed-bytecode.md)。
+
 不在子集中的构造会以带位置的 `UnsupportedSyntax` 或 `TypeCheckError` 拒绝；
 完整清单见 [11-core-probe.md](11-core-probe.md)。
 

@@ -67,7 +67,8 @@ def _diagnostics(tmp_path: Path, source: str, caplog: pytest.LogCaptureFixture) 
     return caplog.text
 
 
-def test_module_qualified_and_imported_class_types(tmp_path: Path, capsys) -> None:
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_module_qualified_and_imported_class_types(tmp_path: Path, capsys, target: str) -> None:
     _run_main(
         tmp_path,
         """\
@@ -98,11 +99,15 @@ print(describe(a))
 print(apply(do(s: Shape) -> String { s.label() }))
 print(first([a, b]))
 """,
+        target=target,
     )
     assert capsys.readouterr().out == "box\nball\nalias\nbox\nfn\nbox\n"
 
 
-def test_module_qualified_enum_type_and_constructor_values(tmp_path: Path, capsys) -> None:
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_module_qualified_enum_type_and_constructor_values(
+    tmp_path: Path, capsys, target: str
+) -> None:
     _run_main(
         tmp_path,
         """\
@@ -119,6 +124,7 @@ def paint(color: shapes.Color) -> String {
 print(paint(Red))
 print(paint(shapes.Green))
 """,
+        target=target,
     )
     assert capsys.readouterr().out == "red\ngreen\n"
 
@@ -137,8 +143,8 @@ print(match tree { Leaf(v) => v, Branch(_, _) => 0 })
     assert capsys.readouterr().out == "7\n"
 
 
-@pytest.mark.parametrize("target", ["eval", "vm"])
-def test_cross_module_class_runs_on_both_backends(tmp_path: Path, capsys, target: str) -> None:
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_cross_module_class_runs_on_all_backends(tmp_path: Path, capsys, target: str) -> None:
     _run_main(
         tmp_path,
         """\
@@ -155,7 +161,7 @@ print(describe(Shape("both")))
     assert capsys.readouterr().out == "both\n"
 
 
-@pytest.mark.parametrize("target", ["eval", "vm"])
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
 def test_cross_module_base_class(tmp_path: Path, capsys, target: str) -> None:
     _run_main(
         tmp_path,
@@ -181,7 +187,10 @@ print(s.label(), Labeled("x", 2).total())
     assert capsys.readouterr().out == "cross 2\n"
 
 
-def test_imported_derived_class_keeps_inherited_members(tmp_path: Path, capsys) -> None:
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_imported_derived_class_keeps_inherited_members(
+    tmp_path: Path, capsys, target: str
+) -> None:
     _run_main(
         tmp_path,
         """\
@@ -190,11 +199,13 @@ import "./shapes" as shapes
 val item: shapes.Labeled = shapes.Labeled("tag", 4)
 print(item.label(), item.extra)
 """,
+        target=target,
     )
     assert capsys.readouterr().out == "tag 4\n"
 
 
-def test_imported_interface_type_and_implementation(tmp_path: Path, capsys) -> None:
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_imported_interface_type_and_implementation(tmp_path: Path, capsys, target: str) -> None:
     _run_main(
         tmp_path,
         """\
@@ -220,6 +231,7 @@ val a: shapes.Nameable = shapes.Shape("shape")
 val b: shapes.Nameable = Tagged("tagged")
 print(show(a), show(b))
 """,
+        target=target,
     )
     assert capsys.readouterr().out == "shape tagged\n"
 
