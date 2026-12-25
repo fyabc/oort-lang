@@ -36,7 +36,8 @@ make docs         # strict build, same as CI
 |------|------|
 | `docs/spec/` | 规范性语言参考（必须与实现保持一致） |
 | `docs/proposals/` | PEP/RFC 风格的设计提案 |
-| `docs/implementation/` | 编译器实现说明 |
+| `docs/design/` | 技术调研、方案比较与架构决策 |
+| `docs/implementation/` | 编译器与运行时实现说明 |
 | `mkdocs.yml` | 文档站点的导航与主题配置 |
 | `src/oort_lang/source/` | 源文本、位置与输入抽象 |
 | `src/oort_lang/diagnostics/` | 异常、错误处理器与 ANTLR 错误监听器 |
@@ -67,6 +68,68 @@ make docs         # strict build, same as CI
 3. **同步更新规范与测试。** 只有当 `docs/spec/` 和 `tests/` 都反映了该功能时，功能才算完成。
 4. **保持功能正交。** 避免针对特定类型或语法的特例；优先使用显式、可组合的机制。
 5. **不要添加元编程捷径**（宏、`comptime`、隐藏的代码生成），除非运行时语义已经稳定。
+
+## 文档维护规则
+
+先判断改动影响了谁。语言使用者查规范，评审者查提案与方案取舍，维护者查实现笔记。
+同一事实只在负责它的文档中展开，其他位置用链接指向该处。
+
+### 各类信息以哪里为准
+
+| 读者的问题 | 主文档 | 维护边界 |
+|---|---|---|
+| 当前程序应该如何执行？ | [Spec](docs/spec/index.md) | 按方言写语法、语义、错误和可观察行为。字节码契约也在这里 |
+| 哪个方言或后端可用？ | [Spec 06 支持矩阵](docs/spec/06-conformance.md) | 汇总已实现与明确拒绝的范围，细节链接到专题规范 |
+| 这项变更解决什么问题，决定采用什么规则？ | [OP 正文与索引](docs/proposals/README.md) | 正文记录动机、决策范围、替代方案与状态。索引用于检索，状态与正文同步 |
+| 为什么选择这种架构？ | [Design](docs/design/00-INDEX.md) | 保存调研、权衡和技术决策。标明假设、未选方案与历史快照 |
+| 代码现在怎样工作？ | [Implementation](docs/implementation/index.md) | 记录入口、控制流、数据结构和调试方法，随实现更新 |
+| 性能怎么测，结果如何？ | [基准说明](benchmarks/README.md)与[结果](benchmarks/RESULTS.md) | 给出复现命令、比较口径和结果所对应的版本 |
+| 下一阶段做什么，已发布什么？ | [路线图](docs/roadmap.md)与[变更记录](CHANGELOG.md) | 前者列方向与目标，后者按版本记录交付。任务拆分见 issue，日常决策和未合并进展留在私人台账 |
+
+OP 编号标识一项提案，Design 和 Spec 各自按主题编号。B3、B6 等标识实施阶段。
+一个阶段可以落实多份提案，一份提案也可分阶段交付。查已发布行为时先选对应版本的标签，
+再读该版本的规范。若规范、代码、测试互相矛盾，先复现并核对已采纳的决定。
+实现偏离契约时修复代码，文档遗漏已通过验收的行为时补文档，有意改变契约时走提案流程。
+
+### 按改动选择文档
+
+表中“同步”指本次改动要核对并更新受影响的内容。已有页面准确时无需重复改写。
+
+| 改动 | 同步 | 按需补充 |
+|---|---|---|
+| 新语法、语义或类型规则 | OP、专题 Spec、正例与拒绝测试，支持范围变化时更新 Spec 06 | 设计取舍、实现笔记、示例 |
+| 新增执行后端或调用路径 | 实现入口、启用方式、与已有后端的行为对照测试 | 有新契约时走 OP 与 Spec，支持范围有差异时更新 Spec 06，重大选型记入 Design |
+| 性能优化 | 可复现的基准与语义回归测试 | 记录有后续影响的设计取舍和实现变化 |
+| 内部重构 | 回归测试、受影响的实现说明与链接 | 目录变更核对上方结构同步清单 |
+| 修复实现偏离规范的错误 | 引用相关规范，补充回归测试 | 更新过期的限制说明，面向用户的修复记入变更记录 |
+| 技术预研 | 在 Design 记录问题、证据、备选方案与结论 | 可复用的实验放入 benchmarks，形成具体变更后再提 OP |
+
+### 从提案到归档
+
+1. **提出**。先检索已有 OP。按[提案流程](docs/proposals/README.md#流程)创建或更新正文，
+   在同一次改动中同步索引。新增文档页加入 `mkdocs.yml`，从相应目录索引链接。
+2. **分批实现**。把已交付的行为写入规范并加测试，明确尚未支持的范围。
+   部分实现时保留当前评审状态，括注已完成的范围。代码合入和提案获批是两个独立事件。
+3. **收口**。约定范围已有实现、规范和测试后，正文和索引一起改为 `Implemented`。
+   保留原始动机及当时的备选方案，把旧前提标明为历史背景。重要决策按日期追加到
+   提案索引的决策记录，后续变更链接原决定。驳回或撤回的提案也保留编号和理由。
+4. **验证**。核对正文、索引、导航和链接，运行受影响的测试及下方文档检查。
+   发布时按[发布流程](docs/releasing.md)更新版本记录。
+
+例如，**B3** 为 [OP 0028](docs/proposals/0028-object-core-boundary.md) 的单向导入增加 Rust 执行路径。
+[Spec 07](docs/spec/07-modules.md) 规定可传递的值和错误位置，[Design 17](docs/design/17-boundary-ffi.md)
+比较后端方案，[实现笔记](docs/implementation/10-typed-backend.md) 说明如何启用和验证。
+同一调用规则沿用原 OP，分别用两个后端跑 `tests/integration/test_boundary.py`。
+
+**泛型函数**则改变了语言。用 [OP 0033](docs/proposals/0033-generic-functions.md) 核对设计范围，
+在 [Spec 11](docs/spec/11-core-probe.md#泛型函数) 写明推断与拒绝规则，在 Spec 06 标明后端差异，
+用 `tests/integration/test_core_generic_functions.py` 验证。B6a 和 B6b 共用一个提案编号。
+
+```bash
+uv run --frozen python -m pytest tests/unit/test_proposal_index.py -q
+npx --yes markdownlint-cli2@0.18.1 "README.md" "CONTRIBUTING.md" "docs/**/*.md" "benchmarks/README.md" "tests/README.md"
+uv run --frozen --with "mkdocs-material>=9.6" mkdocs build --strict
+```
 
 ## 测试
 

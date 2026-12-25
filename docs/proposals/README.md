@@ -49,24 +49,27 @@
 | [0025](0025-static-object-model.md) | 静态对象模型：单继承与跨模块类型标注 | Implemented |
 | [0026](0026-static-interfaces.md) | 静态接口：显式契约、多接口实现与接口继承 | Implemented |
 | [0027](0027-typed-modules.md) | `oort-core` typed modules 与模块 ABI | Implemented（`import type` 未来项） |
-| [0028](0028-object-core-boundary.md) | object → core 跨方言边界 | Proposed（B1 原型已实现） |
+| [0028](0028-object-core-boundary.md) | object → core 跨方言边界 | Implemented（单向函数调用，B1 / B3） |
 | [0029](0029-numeric-semantics.md) | Int / Float 数值语义 | Accepted（D1–D6 已定） |
-| [0030](0030-compilation-cache.md) | 编译缓存（键、依赖失效、存储与清理） | Proposed（S1 已实现） |
+| [0030](0030-compilation-cache.md) | 编译缓存（键、依赖失效、存储与清理） | Proposed（S1–S4 已实现） |
 | [0031](0031-core-collection-surface.md) | `oort-core` 集合表面（成员、下标写入、切片、集合代数、子集比较） | Implemented |
 | [0032](0032-core-ordering-and-sorting.md) | `oort-core` 可排序契约、List 拼接/字典序与 `sorted` | Implemented（C5a–C5d） |
+| [0033](0033-generic-functions.md) | `oort-core` 泛型函数、类型实参推断与单态化 | Implemented（B6a / B6b） |
 
 ## 流程
 
 1. 复制 [0000-template.md](0000-template.md)，分配下一个编号。
 2. 在提案中写清：动机、设计、语义边界、与现有特性的正交性、替代方案、
    向后兼容与测试计划。
-3. 更新本页的提案列表与状态。
+3. 同步正文状态、本页索引和 `mkdocs.yml` 导航。部分实现时保留评审状态并注明已交付的范围。
+   各类改动的更新清单见[文档维护规则](https://github.com/fyabc/oort-lang/blob/main/CONTRIBUTING.md#文档维护规则)。
 4. 实现时：
    - 同步更新 `docs/spec/`；
    - 增加或修改 `tests/`；
    - 若提案改变了未实现特性的拒绝清单，更新
      [06-conformance.md](../spec/06-conformance.md)。
-5. 实现完成后把状态改为 `Implemented`。
+5. 约定范围已有实现、规范和测试后，同步把正文和索引改为 `Implemented`。
+   索引反映当前状态，下方决策记录保留当时的状态和理由。
 
 ## 决策记录
 
@@ -110,6 +113,7 @@
 | 2026-11-24 | P1 收尾：移除 HIR 合并 linker，`-t thir` 改逐模块输出；enum 类型名仍不能 `from` 导入，显式 `import type` 留待后续 | [OP 0027](0027-typed-modules.md)（Implemented） |
 | 2026-11-23 | Dict 插入顺序仅作为实现特性，不是语言保证；Set 顺序未定义 | [spec 09](../spec/09-iterators.md) |
 | 2026-12-25 | B7/B8 静态类与接口接入 typed 后端，增加步长切片、List 切片赋值和稳定键排序。单模块 v14 / artifact v15 / bundle v7 | [design 15](../design/15-typed-ir.md) |
+| 2026-12-25 | 核对 object → core 的单向函数调用范围，B1 与 B3 遵守同一语言契约。反向调用、类和 C FFI 仍在范围外 | [OP 0028](0028-object-core-boundary.md)（Implemented），[Spec 07](../spec/07-modules.md#跨方言函数调用) |
 
 ## 设计原则（所有提案必须满足）
 

@@ -230,14 +230,8 @@ String（元素为单字符 String）；Set 迭代元素，Dict 迭代键。迭�
 
 ## 4. 执行语义
 
-- **值表示由实现决定**：Python 参考实现使用 boxed 运行时值（差分 baseline）；
-  Rust typed VM 标量使用未装箱表示，String 使用 `Rc<str>`，List/Set 使用
-  `Rc<RefCell<Vec<TypedValue>>>`，Tuple 使用 `Rc<[TypedValue]>`，Dict 使用
-  `Rc<RefCell<Vec<(TypedValue, TypedValue)>>>`，迭代器使用
-  `Rc<RefCell<{ values, index }>>`，被捕获变量使用
-  `Rc<RefCell<TypedValue>>`；只在 native `print`/`len` 与主结果边界转换；
-- Dict 的实现通常保持插入顺序，但**顺序不是语言保证**；Set 同样不保证。
-  Rust 参考实现用有序 `Vec` + 线性键查找，不依赖 `std::HashMap`；
+- **值表示由实现决定**。参见[运行时值表示](../implementation/10-typed-backend.md#运行时值表示)。
+- Dict 和 Set 的遍历顺序没有语言保证。
 - `Int` 在 Python 参考实现中使用宿主整数（任意精度）；Rust typed VM
   使用 `num-bigint` 任意精度，Rust 动态 VM 用 i64 快速路径并在溢出时提升为
   `BigInt`。`.obc` 常量池对超出 i64 的整数使用 spec 13 的 tag 6（十进制文本），
@@ -278,9 +272,9 @@ String（元素为单字符 String）；Set 迭代元素，Dict 迭代键。迭�
 - 支持单态与泛型 ADT（含 prelude `Option`）；类型参数进入类型表并在运行时
   作为 ADT 实例身份保留；match 支持 ADT/Int/Float/Bool/String/Tuple
   scrutinee，构造器/通配/变量/守卫/字面量/Tuple/或模式与嵌套组合；
-- 支持静态类、接口和泛型函数单态化。顶层 `val`/`var` 声明在
+- 支持静态类、接口和同模块[泛型函数](11-core-probe.md#泛型函数)直接调用的单态化。顶层 `val`/`var` 声明在
   入口模块可用（`STORE_G`/`LOAD_G`，函数体可读写 `var` 全局；依赖模块与
-  B1 边界仍拒绝，模块级值不跨模块导出）；
+  object → core 边界仍拒绝，模块级值不跨模块导出）；
   函数值比较/打印仍拒绝；typed 模块导入在 loader 中解析，
   函数体内无 import 指令；
 - kind=1 有两个不再互读的版本：**v14** 为单模块程序（含 proto cell 表与
@@ -290,10 +284,9 @@ String（元素为单字符 String）；Set 迭代元素，Dict 迭代键。迭�
   而不是猜测；破坏既有布局的变更必须提升 version；
 - `-t tvm` 与 `-t tbc` 共享 v15 artifact + loader 的同一链接结果（tbc 只是
   反汇编该程序）；`--cache-dir DIR`/`OORT_CACHE_DIR` 复用磁盘上的 v15 artifact，`--no-cache` 关闭，`--cache-max-size` 限制容量（缓存契约见
-  [OP 0030](../proposals/0030-compilation-cache.md)）；`-t thir` 仍用
-  P1a/P1b 的 HIR 拍平器，作为链接前的调试视图；
-- kind=1 本身不编码跨方言边界；`oort-object → oort-core` 由 B1
-  边界（OP 0028）处理，反向仍拒绝；`box`/`unbox`/blame 的稳定 ABI
+  [OP 0030](../proposals/0030-compilation-cache.md)）；`-t thir` 逐模块显示链接前的 typed HIR；
+- kind=1 本身不编码跨方言边界；`oort-object → oort-core` 由
+  [单向函数边界](07-modules.md#跨方言函数调用)处理，反向仍拒绝；`box`/`unbox`/blame 的稳定 ABI
   尚未定义；
 - 单模块格式版本 `version=14`，module artifact 版本 `version=15`，
   linked bundle `kind=2, version=8`；不兼容变更

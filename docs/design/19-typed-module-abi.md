@@ -1,10 +1,8 @@
 # 类型化模块 ABI（Typed Module ABI）
 
-> **状态**：设计（2026-11-23）。配合 [OP 0027](../proposals/0027-typed-modules.md)
-> 与 [spec 14](../spec/14-typed-bytecode.md)；P1c-1 的 artifact 与 Python
-> loader 已实现（`bytecode/typed_artifact.py`）；P1c-1/2/3 完成。`-t tvm`/
-> `-t tbc` 共享 artifact 链接结果；`-t thir` 打印逐模块的链接前 HIR，不再
-> 维护第二套合并 linker。
+> **阅读说明**。本文说明 [OP 0027](../proposals/0027-typed-modules.md) 的模块身份、
+> 布局与重定位取舍。当前格式版本以 [Spec 14](../spec/14-typed-bytecode.md) 为准。
+> 编译调用链与排查入口见[实现笔记](../implementation/10-typed-backend.md#从类型检查到模块链接)。
 
 ## 1. 目标
 
@@ -157,22 +155,9 @@ function_export[...]      # string name, u32 global_function_index, i64 abi_hash
 
 ## 5. Loader / linker
 
-Python loader/linker（`load_typed_units` + `build_typed_program`）：
-
-1. 从 root checked AST 出发解析 import spec → path，得到 unit 图（依赖在前）；
-2. 每个 unit lowering 后编译为 v15 artifact（内存或磁盘）；
-3. 校验 module_id、kind/version、ABI 版本、import/export 边；
-4. 检测循环，得到拓扑序；
-5. 合并 ADT 声明（prelude 去重），按 `module_id` 重写 origin；
-6. 解析 artifact 构造器表，回填 `NEW_ADT` 全局 id，并重映射主函数
-   `DEF_FUN` 函数 id；
-7. 生成 single-module linked program；
-8. 交给现有 typed VM。
-
-`-t thir` 使用 `load_typed_units` + `format_typed_units`，逐模块输出，
-不做声明合并或构造器重映射。
-
-磁盘路径由 `write_typed_artifact`/`read_typed_artifact` 覆盖。
+链接器需要在合并之前验证模块身份、依赖接口与导出，合并后统一重定位函数、
+构造器与 ADT 声明编号。Python 预链接和 Rust 原生链接都遵守这些约束。
+链接前的 HIR 视图保留模块边界，便于区分单模块编译问题和合并后的重定位问题。
 
 ### 5.1 编译缓存（P1c-3，契约见 [OP 0030](../proposals/0030-compilation-cache.md)）
 
@@ -186,25 +171,11 @@ Python loader/linker（`load_typed_units` + `build_typed_program`）：
   LRU 淘汰；`--cache-stats`/`--cache-clean` 维护；
 - 解析/类型检查仍每次执行；缓存只跳过 lowering 与字节码编译。
 
-B1 边界使用同一 loader：`build_typed_program_exports` 返回链接后的程序与
-根模块导出函数名，边界只把这些导出绑定到动态环境，不再泄漏依赖模块的
-函数。
-
-Rust（已实现）：
-
-- 读取 kind=2 linked bundle，直接交给 typed VM；
-- 读取 v15 module artifact，原生校验 import/export 与 ABI hash、合并声明、
-  重定位 `NEW_ADT`/`DEF_FUN`、重映射类型表里的 ADT 声明 id；
-- CLI：`oort-vm --link <root.obc> <dependency.obc>...`；
-- 缓存仍由 Python 编译器负责；Rust 只读取已经产出的 artifact。
-
 ## 6. 初始化
 
-- 依赖先于依赖者；
-- 每个模块 main 只执行一次；
-- 循环显式拒绝；
-- 顶层副作用限制；
-- 导出函数在初始化前可绑定，但可观察状态以初始化完成为准。
+依赖先于使用者参与链接，循环导入被拒绝。当前链接产物只保留根模块 main。
+入口模块可有顶层变量，依赖模块及 object → core 路径仍限制顶层绑定。
+动态侧必须在初始化成功后才拿到导出函数，详见 [Spec 07](../spec/07-modules.md#跨方言函数调用)。
 
 ## 7. 版本与兼容
 
@@ -232,4 +203,4 @@ Rust（已实现）：
 4. ~~linked bundle 是新 `.obc` kind，还是纯内存结构？~~ 已定：`kind=2`。
 5. Rust loader 是否需要与 Python loader 共用 ABI hash 计算？
 6. 顶层副作用/初始化失败如何映射为诊断？
-7. 模块级常量/顶层 val 何时进入 typed 子集？
+7. 如何支持依赖模块的顶层值初始化，同时保证加载顺序和失败隔离？

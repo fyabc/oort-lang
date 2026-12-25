@@ -1,0 +1,129 @@
+# 类型化后端与跨方言调用
+
+排查问题时先确认入口。同一份 core 源码可以经过不同的运行时。
+语言规则见 [Spec 07](../spec/07-modules.md#跨方言函数调用) 和 [Spec 11](../spec/11-core-probe.md)，
+字节码约定见 [Spec 14](../spec/14-typed-bytecode.md)。
+
+| 入口 | 执行路径 | 从哪里开始排查 |
+|---|---|---|
+| core 源码，`-t vm` / `-t eval` | 检查后擦除类型，使用共享字节码 VM 或树遍历解释器 | `driver/compiler.py` |
+| core 源码，`-t thir` | 输出各模块链接前的 typed HIR | `hir/typed_link.py` |
+| core 源码，`-t tbc` / `-t tvm` | 反汇编链接结果或用 Python typed VM 执行 | `Compiler._compile_typed_entry` |
+| Rust CLI 或宿主 | 从编译产物开始，命令行运行整程序，宿主按签名绑定函数 | `rust/oort-vm/src/lib.rs` |
+| object 脚本导入 core 库 | 动态侧调用绑定后的 core 函数，后端按 `OORT_CORE_VM` 选择 | `bytecode/typed_boundary.py` |
+
+下文 Python 包内路径相对于 `src/oort_lang/`，命令从仓库根目录执行。
+
+## 从类型检查到模块链接
+
+1. **生成 typed HIR**。`hir/typed_link.py` 的 `load_typed_units` 按依赖顺序收集模块。
+   `hir/typed.py` 读取检查器留下的类型信息，为同模块泛型调用生成具体实例。
+   同一泛型函数以相同类型实参调用时可复用实例，内部名称包含模块标识，防止链接后同名函数相互遮蔽。
+   遇到推断错误先查[类型检查器](09-core-typechecker.md)，实例生成的取舍见 [Design 15](../design/15-typed-ir.md)。
+2. **编译和重定位**。`bytecode/typed_artifact.py` 的 `build_typed_artifacts` 为每个模块
+   构建或读取缓存产物。`link_typed_artifacts` 校验依赖并合并声明，重映射函数和构造器编号。
+   `encode_linked_bundle` 将链接结果编码到内存，`write_linked_bundle` 将相同字节写入文件。
+   格式与符号设计见 [Design 19](../design/19-typed-module-abi.md)。
+3. **保持 ADT 身份**。同名类型要区分声明模块和类型实参。Python 侧由 `adt_runtime_name`
+   生成运行时名称，Rust 侧以重定位后的声明编号与实参标识类型。B3 把 Python 类型对象
+   对应到 proto 的类型槽，再转换构造器和载荷。跨模块同名值误传时先检查 origin 与槽位映射。
+   取舍见 [Design 18](../design/18-typed-adt.md)。
+4. **执行根模块**。依赖模块提供可链接的定义，只有根模块保留入口 main。
+   `build_typed_program_exports` 还返回根模块导出名，供动态侧绑定。
+   Rust CLI 的 `--link` 可直接链接多份模块产物，与读取 Python 已链接的 bundle 分开验证。
+
+## 运行时值表示
+
+Python typed VM 使用装箱的 Oort 对象。Rust typed VM 的 `TypedValue` 直接存放布尔值、
+浮点数和 `BigInt`，字符串与元组使用 `Rc`，列表、集合、字典及闭包共享的可变槽使用
+`Rc` 与 `RefCell`。集合与字典目前用向量和线性查找。具体布局见
+`rust/oort-vm/src/typed/value.rs`，它可以在不改变可观察语义的前提下调整。
+
+## Rust 宿主调用
+
+`rust/oort-vm` 同时构建 `oort_vm` 库和 `oort-vm` 命令行工具。宿主可以直接链接
+这个本地 crate，加载预编译的 oort-core 模块。调用时无需启动 Python 或创建子进程。
+此处的宿主直接使用 Rust 值。动态方言入口仍在 Python 侧，使用下节的独立适配器。
+
+在仓库根目录运行以下命令。样例从 Rust 传入 81 组阈值输入，并逐一验证十二个月的
+4096 种开关组合，包括跨年、全开与全关。
+
+```bash
+cargo build --manifest-path rust/Cargo.toml --release
+uv run --frozen python scripts/compile_obc.py --bundle rust/oort-vm/examples/rules.ort -o rust/target/rules.obc
+cargo run --manifest-path rust/Cargo.toml --release --example embed -- rust/target/rules.obc
+```
+
+宿主可以先用 `module.exports()` 查看名称、签名和 ABI hash。下面的函数接受完整的
+[v8 bundle](../design/19-typed-module-abi.md) 字节，按名称和预期签名绑定一次。
+
+```rust
+use oort_vm::{Module, Signature, Type, Value};
+
+fn classify(bytes: &[u8]) -> Result<(), oort_vm::Error> {
+    let module = Module::load(bytes)?;
+    let mut instance = module.instantiate()?;
+    let classify = instance.bind("classify", &Signature {
+        params: vec![Type::Float, Type::Float],
+        result: Type::Int,
+    })?;
+    for t in [15.0, 18.0] {
+        let result = instance.call(&classify, &[Value::Float(t), Value::Float(0.7)])?;
+        println!("{result:?}");
+    }
+    Ok(())
+}
+```
+
+- **生命周期**。同一线程内共享只读代码。每个实例独立执行一次顶层初始化，失败时
+  不返回实例。函数句柄只对绑定它的实例有效，释放实例后失效。资源随 Rust 值离开作用域释放。
+- **值**。支持 Unit、Bool、任意精度 Int（`BigInt`）、Float、String，以及递归组合的
+  List 和 Tuple。参数和结果按值复制。签名含其他类型时，绑定返回 `UnsupportedType`。
+- **错误**。`ErrorKind` 区分加载、初始化、绑定、参数、执行和结果错误。嵌套参数
+  错误带有 `arg[0][2]` 这类路径，能定位到函数时附源码位置。调用失败后可以继续调用，
+  已执行的全局写入不会回滚。
+- **适用范围**。仅加载可信编译产物。嵌入模式不提供 `print`，请让模块通过返回值交付结果。
+  当前没有完整的字节码安全验证、执行预算或内存限额，Rust API 仍处于实验阶段。
+
+## B3 进程内 Rust 边界
+
+对象侧 `-t vm` 和 `-t eval` 共用同一个导入入口。Python 编译器把链接后的程序编码成
+内存中的 v8 bundle，可选扩展 `_oort_boundary` 用 `Module::load` 校验导出表，
+每个导入模块创建一个独立的 Rust typed VM。初始化成功后才把根模块导出绑定到动态环境。
+每次调用都复用同一实例和已解析的函数，经过与 Rust 宿主相同的 VM 调用入口。
+
+`runtime/modules.py` 识别跨方言导入，`driver/compiler.py` 使用 `allow_top_level=False`
+加载库。`bytecode/typed_boundary.py` 的 `execute_core_module` 负责初始化和发布。
+Python 路径在 `TypedBoundaryFunction` 内复制容器，Rust 路径在
+`rust/oort-vm/src/typed/embed/python.rs` 转换时复制。两者共用 Python 侧参数与结果检查。
+
+在仓库根目录打开一个临时 PowerShell 会话，构建扩展后分别强制选择两个后端。
+
+```powershell
+uv run --frozen python scripts/build_rust_boundary.py
+$env:PYTHONPATH = (Resolve-Path rust/target/python).Path
+$env:OORT_CORE_VM = "python"
+uv run --frozen python -m pytest tests/integration/test_boundary.py -q
+$env:OORT_CORE_VM = "rust"
+uv run --frozen python -m pytest tests/integration/test_boundary.py -q
+uv run --frozen python benchmarks/boundary_run.py --b3 --check --repeat 5
+```
+
+构建结果留在 `rust/target/python`。更换 Python 版本或更新 Rust 代码后需重新构建。
+常规 Python 安装无需 Rust。`OORT_CORE_VM` 只影响 object 导入的 core 模块。
+
+| 设置 | 行为 |
+|---|---|
+| `auto`（默认） | 找到扩展即使用 Rust。仅在没有安装扩展时选择 Python |
+| `rust` | 强制使用扩展，缺失或加载失败时报告错误 |
+| `python` | 强制使用 Python typed VM 作对照 |
+
+- **守卫与复制**。Python 桩检查参数和返回值。适配器在转换时递归复制 List、Tuple、
+  Set、Dict 和 ADT，任意精度 Int 保持精度。ADT 类型通过 proto 类型槽与前端的
+  `adt_runtime_name` 对应，保留模块来源和泛型实参。对象侧只能持有并回传 ADT。
+- **错误与输出**。参数错误指向动态调用点，core 执行错误按模块 id 和行列映射回源码。
+  经 B3 调用的 core 函数使用 Python 输出流。纯 Rust 宿主仍禁用内置 `print`。
+  初始化或执行失败不会切换到另一个 VM 重试，避免重复副作用。
+- **验收范围**。`--b3 --check` 要求热调用下整数加法和窗口计算都快于同机 B1。
+  列表往返单列，观察只复制数据时的成本。该本地检查不代表全量业务性能，
+  也没有覆盖 Python 扩展的跨平台分发。

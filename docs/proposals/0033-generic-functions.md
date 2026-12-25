@@ -1,14 +1,16 @@
 # OP 0033：泛型函数
 
-| | |
-|---|---|
-| 状态 | Implemented（B6a checker/动态路径 + B6b typed 单态化） |
-| 日期 | 2026-11-28 |
-| 前置 | [OP 0022](0022-generic-adts.md)（类型参数与 `ForallType`/`unify` 机制）、[design 03](../design/03-type-system-design.md) §2.5、[design 14](../design/14-core-typechecking.md) |
+- **状态**：Implemented（B6a checker/动态路径 + B6b typed 单态化）
+- **创建日期**：2026-11-28
+- **前置**：[OP 0022](0022-generic-adts.md)（类型参数与 `ForallType`/`unify` 机制）、
+  [Design 03](../design/03-type-system-design.md) §2.5、[Design 14](../design/14-core-typechecking.md)
+
+当前语义见 [Spec 11](../spec/11-core-probe.md#泛型函数)，后端限制见
+[Spec 14](../spec/14-typed-bytecode.md)。回归用例见 `tests/integration/test_core_generic_functions.py`。
 
 ## 1. 动机
 
-`oort-core` 已有泛型 ADT（`Option[T]` 等），但函数不能声明类型参数——
+提案提出时，`oort-core` 已有泛型 ADT（`Option[T]` 等），但函数不能声明类型参数。
 `def first[T](xs: List[T]) -> T` 在 checker 直接拒绝（"Generic functions
 are not implemented yet"）。集合助手（`first`/`swap`/通用 `map` 类形状）与
 B 段后续的 `sorted(key=...)` 都需要函数级多态。

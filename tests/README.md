@@ -74,6 +74,7 @@ REPL 按层次测试，不依赖手动输入：
 
 | 领域 | 测试文件 |
 |------|----------|
+| 提案编号、正文状态、索引与站点导航 | `unit/test_proposal_index.py` |
 | 词法 | `unit/frontend/test_lexer.py` |
 | Token 后处理/完整性 | `unit/frontend/test_token_processor.py` |
 | 解析与优先级 | `unit/frontend/test_parser.py` |

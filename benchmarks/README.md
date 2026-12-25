@@ -112,7 +112,7 @@ uv run --frozen python benchmarks/boundary_run.py --embed --repeat 5 --json
 
 ### Python 与 Rust 的 object → core 调用
 
-按 [design 17 §8.3](../docs/design/17-boundary-ffi.md) 构建扩展并设置 `PYTHONPATH`，然后运行
+按 [B3 实现笔记](../docs/implementation/10-typed-backend.md#b3-进程内-rust-边界) 构建扩展并设置 `PYTHONPATH`，然后运行
 
 ```bash
 uv run --frozen python benchmarks/boundary_run.py --b3 --repeat 5 --check

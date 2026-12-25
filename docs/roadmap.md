@@ -78,7 +78,7 @@ P1 已完成。后续打磨（P2）：
 已完成薄探针（[OP 0017](proposals/0017-oort-core-thin-probe.md)）：
 `#lang oort-core`、Int/Float/Bool/String/Unit 与函数、独立类型检查器、同一
 程序在动态/静态方言下的路由隔离。已完成同方言模块导入与导出接口：core→core 的
-`import` / `from`、模块命名空间、再导出与编译期循环检测；跨方言仍拒绝。
+`import` / `from`、模块命名空间、再导出与编译期循环检测；另支持 [object 调用 core 导出函数](spec/07-modules.md#跨方言函数调用)，反向仍拒绝。
 已完成单态 ADT 第一切片：`enum`、构造器、`match`、嵌套构造器模式、
 `_`/绑定与顶层构造器穷尽性，端到端可执行。已完成函数类型、lambda 与
 函数值/高阶函数。规范见 [spec 11](spec/11-core-probe.md)。
@@ -159,7 +159,7 @@ Python 宿主的指令分发是结构性天花板，微优化已冻结；Rust sp
 决策树模式匹配，动态侧按类型反馈特化内联缓存。研究草案、受限子集与里程碑见
 [design 15](design/15-typed-ir.md)。
 
-typed 后端已支持静态类、接口、单继承与方法分派、切片读写和带键排序。
+typed 后端已支持[泛型函数单态化](proposals/0033-generic-functions.md)、静态类、接口、单继承与方法分派、切片读写和带键排序。
 [示例 08_25](examples.md) 组合演示实例字段、闭包与稳定排序。
 依赖模块的顶层值初始化、跨方言对象和回调仍待设计。
 
@@ -175,7 +175,7 @@ typed IR → Cranelift（先）/ LLVM（后）：逃逸分析拆箱、自递归�
 
 ## 工作如何跟踪
 
-- **语言变更**：先写 `docs/proposals/`，再更新 `docs/spec/` 与测试。
+- **语言变更**。先写提案，再同步规范与测试。参见[文档维护规则](https://github.com/fyabc/oort-lang/blob/main/CONTRIBUTING.md#文档维护规则)。
 - **公开进度**：本文件保持高层阶段与目标；已完成项记录在
   [CHANGELOG](https://github.com/fyabc/oort-lang/blob/main/CHANGELOG.md)。
 - **任务级事项**：GitHub issues + milestones。

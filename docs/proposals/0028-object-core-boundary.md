@@ -1,6 +1,6 @@
 # OP 0028: object → core 跨方言边界
 
-- **状态**：Proposed（B1 与可选 Rust 边界已实现，边界规范待定稿）
+- **状态**：Implemented（单向函数调用，B1 / B3）
 - **作者**：Oort 设计讨论
 - **创建日期**：2026-11-23
 - **相关**：[OP 0001](0001-feature-layers-and-dialects.md)、[OP 0006](0006-modules-and-imports.md)、[OP 0017](0017-oort-core-thin-probe.md)、[design 17](../design/17-boundary-ffi.md)
@@ -11,12 +11,16 @@
 `oort-core` 导入或回调 `oort-object`。边界负责类型守卫、值复制、ADT
 名义身份、错误归责和模块执行；它不是 C FFI，也不提供回调或类/接口边界。
 
+当前行为见 [Spec 07](../spec/07-modules.md#跨方言函数调用)，支持范围见
+[Spec 06](../spec/06-conformance.md) 和 [Spec 11](../spec/11-core-probe.md)。
+两个后端共用 `tests/integration/test_boundary.py`。
+
 ## 动机
 
 - 动态脚本适合 agent 编排和快速迭代；静态 core 适合工具、数值和库；
-- 当前规范要求所有跨方言导入都拒绝，导致“脚本 + 静态库”无法组合；
-- B1 原型已经验证了 object→core 的可用路径，但代码行为与 spec 07/11
-  仍冲突；需要把行为固化为语言契约。
+- 提案提出前，模块规则禁止所有跨方言导入，动态脚本无法复用已检查的静态库。
+- B1 验证了单向调用的可行性。把值复制、守卫和错误归属写入规范后，
+  更换执行后端时可以用同一套测试检查行为。
 
 ## 设计
 
@@ -34,7 +38,7 @@ print(mathlib.add(3, 4))
 - 允许 object → core；
 - 继续拒绝 core → object；
 - 允许 core 模块继续导入其他 core 模块（P1 linker）；
-- 跨方言失败在导入/编译期诊断，不退化成运行时猜测。
+- 禁止的导入方向在编译或加载时报告，动态实参在调用时检查。
 
 ### 值映射
 
@@ -53,7 +57,7 @@ print(mathlib.add(3, 4))
 - 参数守卫失败归责动态调用方，包含 core 函数名、参数位置、期望/实际类型；
 - core 内部错误按 core 源码位置传播；
 - 不允许隐式数值转换；
-- 错误信息不得泄漏宿主路径或对象。
+- 边界诊断使用 Oort 类型名和源码位置。
 
 ### 回调与类
 
@@ -64,18 +68,13 @@ print(mathlib.add(3, 4))
 - 类/接口实例跨边界；
 - 跨方言共享可变对象图。
 
-替代 API 应使用：
-
-- 集合批处理函数；
-- core 导出的 iterator/handle，由动态侧反复调用 `next`/`step`；
-- 后续 `Dynamic`/契约类型设计。
+现有 API 可用集合批处理函数。迭代器句柄以及 `Dynamic` 契约留待后续设计。
 
 ### 模块与初始化
 
 - object 导入 core 模块时编译其 checked AST 为 typed 字节码；
-- core 模块及其 core 依赖按模块初始化顺序执行；
-- 重复导入只执行一次；
-- core 模块顶层副作用仍受 typed 子集限制（当前主要允许函数定义）；
+- core 依赖先链接，执行根模块的初始化代码。重复导入复用已初始化的模块；
+- 该路径拒绝顶层 `val`/`var`、类和接口声明；
 - 导出函数在模块初始化后包装为动态 callable。
 
 ## 正交性检查
@@ -98,17 +97,16 @@ print(mathlib.add(3, 4))
 - 旧行为“object 导入 core 一律拒绝”被改变；
 - core 导入 object 仍拒绝；
 - 现有 object/object、core/core 导入不变；
-- spec 07/11/06 需要同步修改；
 - 这是**方向性新能力**，不是默认关闭的方言开关。
 
-## 实现计划
+## 实施阶段与范围
 
 1. **B1（已完成原型）**：Python typed VM、守卫、容器/ADT 复制、模块缓存。
-2. **B2**：库覆盖（集合/ADT/类边界、导出 API 约定）。
-3. **B3**。可选 Rust typed 边界、调用与复制成本对照见 [design 17 §8.3](../design/17-boundary-ffi.md)。
+2. **B2**。库覆盖包括集合与 ADT，类边界另行设计。
+3. **B3（已实现）**。可选 Rust typed 边界的选型见 [Design 17](../design/17-boundary-ffi.md#83-b3-进程内-rust-边界)。
 4. **B4**：C FFI profile（独立规范）。
 
-## 未解决问题
+## 后续问题（不计入本提案的单向函数调用范围）
 
 - 类/接口实例的边界表示（opaque handle、访问器、包装类）；
 - 动态函数/回调何时开放；

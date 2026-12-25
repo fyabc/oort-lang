@@ -1,8 +1,9 @@
 # 类型化 ADT 设计（S4）
 
-> **状态**：设计草案 + **S4a/S4b 原型**（2026-11-23）。单态与泛型 ADT（含
-> prelude `Option`）已进入 typed HIR / kind=1 v6 / Python typed VM / Rust typed
-> VM；泛型实例类型参数已保留，字面量/Tuple/或模式已支持。**不改变语言表面**。
+> **阅读说明**。本文保留 S4a/S4b 的选型与 2026-11-23 的实现快照。
+> v6 是原型阶段格式。当前 ADT 语义见 [Spec 11](../spec/11-core-probe.md)，编码见
+> [Spec 14](../spec/14-typed-bytecode.md)，类型槽与跨模块身份映射见
+> [实现笔记](../implementation/10-typed-backend.md#从类型检查到模块链接)。
 >
 > 关联：[OP 0027](../proposals/0027-typed-modules.md) 的 typed modules、
 > [design 19](19-typed-module-abi.md) 的模块 ABI；[design 15](15-typed-ir.md) 的 S4 扩展；[design 03](03-type-system-design.md)

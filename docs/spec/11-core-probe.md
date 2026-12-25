@@ -3,7 +3,7 @@
 本页描述 `#lang oort-core` 当前**已实现**的最小静态子集。它不是完整的
 `oort-core` v1：已实现 Int/Float/Bool/String、集合与循环、函数、泛型 ADT
 （`enum E[T]`，含声明处变型）、内建 `Option`/`Result` 与 `match`、静态类、
-单继承、静态接口与固定槽，但跨方言 FFI 尚未实现。
+单继承、静态接口与固定槽。动态脚本可以调用 core 库的导出函数。
 设计取舍见 [OP 0017](../proposals/0017-oort-core-thin-probe.md) 与
 [OP 0022](../proposals/0022-generic-adts.md)。
 
@@ -22,7 +22,7 @@ print(add(1, 2))
 - 必须显式写 `#lang oort-core`；省略首行仍是 `oort-object`。
 - core 模块可以导入其他 core 模块（`import` / `from` 均可）；
   core → object 与 native 模块导入仍被拒绝；object → core 由
-  [OP 0028](../proposals/0028-object-core-boundary.md) 的边界提供。
+  [Spec 07](07-modules.md#跨方言函数调用) 规定的单向函数边界提供。
 - REPL 固定使用 `oort-object`；在 REPL 输入 `#lang` 会报错。
 
 ## 类型
@@ -76,9 +76,9 @@ def show(n: Int) -> Unit {
 }
 ```
 
-- 顶层 `def` 与非匿名的 `do(...)` lambda；不允许嵌套 `def`、方法、扩展或
-  运算符定义。
-- 每个参数都必须标注；参数只支持普通位置参数。**返回类型可省略**：顶层
+- 支持顶层 `def` 与显式参数列表的 `do(...)` lambda。禁止嵌套 `def`、扩展和运算符定义。
+  类方法参见[静态类与槽](#静态类与槽)。
+- 每个参数都必须标注；参数只支持普通位置参数。非递归、非泛型的顶层
   `def` 与 lambda 的返回类型可从函数体推断（各 `return` 类型与尾表达式类型
   合并）；显式标注时仍按标注检查。类方法同样可推断（按调用依赖拓扑序；
   递归环上的方法仍需标注），见 [design 14](../design/14-core-typechecking.md)。
@@ -101,6 +101,27 @@ def show(n: Int) -> Unit {
   lambda、默认值/变长参数 lambda 第一切片不支持。
 - 期望类型会传播到 `if` 分支、块最后表达式、`match` arm 与调用实参：
   标注、赋值、返回和函数体的期望类型会下推，错误定位到具体分支/实参。
+
+### 泛型函数
+
+顶层函数可在名称后声明类型参数。参数和返回类型都必须显式标注。
+
+```oort
+#lang oort-core
+def id[T](x: T) -> T { x }
+def first[T](xs: List[T]) -> T { xs[0] }
+print(id(2), first(["星"]))  # 2 星
+```
+
+- 声明时按未知的 `T` 检查函数体。可以传递和返回 `T`，不能假定它支持加法等操作。
+  函数类型参数不支持变型、上界或默认值。
+- 调用时根据实参推断类型实参。若调用处有期望类型，也用它约束返回类型。
+  同一类型参数的绑定必须一致。无法推断时报告错误，例如 `val f = id`。
+- 在 `-t vm` 和 `-t eval` 下，期望函数类型可确定具体实例，如 `val f: (Int) -> Int = id`。
+  typed 后端支持同模块直接调用的单态化，尚不支持导入泛型函数或将泛型函数直接赋给变量。
+
+设计取舍见 [OP 0033](../proposals/0033-generic-functions.md)，后端范围见
+[Spec 14](14-typed-bytecode.md)。
 
 ## 模块导入
 
@@ -148,8 +169,7 @@ print(match c { Red => "red", Green => "green" })
   `Module 'm' exports 'f' as a value, not a type.`。
 - import 与运行时一致，会被提升到模块正文之前；因此函数体可以引用
   稍后出现的 import。
-- 循环导入在编译期报错；缺失导出、缺失类型导出、跨方言导入与 native 模块
-  导入也会报错。
+- 循环导入在编译期报错；缺失导出、缺失类型导出、从 core 导入 object 或原生模块也会报错。
 
 ## 表达式
 
@@ -574,7 +594,7 @@ enum Result[out T, out E] {
 | 非穷尽 | 缺少构造器 | `Match is not exhaustive; missing: ...` |
 | 其他模式 | 范围/集合字面量/`@` 绑定 | 尚未实现 |
 | 匿名 lambda | `do: $0 + 1` | `Lambdas without an explicit parameter list...` |
-| 泛型 lambda | `do[T](x: Int) -> Int ...` | `Generic functions are not implemented yet.` |
+| 泛型 lambda | `do[T](x: Int) -> Int ...` | 类型参数只对顶层函数开放，lambda 不支持 |
 | 函数值打印/相等 | `print(f)`、`f == g` | 打印仅接受标量/ADT/集合；函数值不可比较 |
 
 类型错误使用 `TypeCheckError`，未实现构造使用 `UnsupportedSyntax`。
@@ -607,4 +627,4 @@ core 并调用其导出函数（OP 0028），但 core 不能导入 object。
 ## 尚未实现
 
 null、多继承、属性访问器、元类、泛型类/接口/方法/lambda、匿名 $n lambda、
-跨方言 FFI、REPL 方言切换。
+core 回调 object、跨方言类和接口、C FFI、REPL 方言切换。

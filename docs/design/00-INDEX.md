@@ -4,9 +4,13 @@
 [提案](../proposals/README.md)、[实现笔记](../implementation/index.md) 的分工：
 
 - **spec**：当前实现实际接受的语言行为；
-- **proposals**：尚未实现或正在讨论的变更；
+- **proposals**：具体的变更提案、评审状态与保留的决策历史；
 - **design**（本目录）：设计调研、备选方案与长期技术判断；
-- **implementation**：编译器内部实现说明。
+- **implementation**：编译器与运行时的现行实现、构建和调试方法。
+
+[文档维护规则](https://github.com/fyabc/oort-lang/blob/main/CONTRIBUTING.md#文档维护规则)
+说明哪些改动需要更新哪些页面。阅读 15、17、18、19 时，当前代码路径统一查
+[类型化后端实现笔记](../implementation/10-typed-backend.md)。
 
 | 文档 | 主题 |
 |------|------|
@@ -24,11 +28,11 @@
 | [12-host-boundary.md](12-host-boundary.md) | 宿主边界、HostBridge、原生调用模式与 Rust 迁移 |
 | [13-hir-design.md](13-hir-design.md) | 当前 HIR / 32 位字节码 / 寄存器 VM 实现参考；正式规范见 [spec 12](../spec/12-hir-bytecode-vm.md) |
 | [14-core-typechecking.md](14-core-typechecking.md) | oort-core 已实现的双向检查与局部推断算法（含函数返回推断）；03 是远期目标 |
-| [15-typed-ir.md](15-typed-ir.md) | 类型化 IR 研究：类型来源、typed HIR/字节码的备选方案、受限标量子集与里程碑 |
+| [15-typed-ir.md](15-typed-ir.md) | 类型化 IR 研究：类型来源、typed HIR/字节码的备选方案、原型约束与演进记录 |
 | [16-numeric-semantics.md](16-numeric-semantics.md) | 数值语义：Int 精度/溢出、Float 与混合比较、方言与后端一致性（草案） |
-| [17-boundary-ffi.md](17-boundary-ffi.md) | 跨方言边界与 FFI：object→core 调用、值/守卫/blame、模块导入、C FFI profile（草案 + B1 原型） |
-| [18-typed-adt.md](18-typed-adt.md) | typed ADT（S4）：名义类型、构造器、match、布局、泛型阶段与序列化（草案） |
-| [19-typed-module-abi.md](19-typed-module-abi.md) | typed module ABI：artifact、export/import、符号重定位、loader 与 P1c 阶段（草案） |
+| [17-boundary-ffi.md](17-boundary-ffi.md) | 跨方言边界与 FFI：object→core 调用、值/守卫/blame、B1 与 B3 的选型、C FFI 预研 |
+| [18-typed-adt.md](18-typed-adt.md) | typed ADT（S4）：名义类型、构造器、match、布局、泛型阶段与序列化取舍 |
+| [19-typed-module-abi.md](19-typed-module-abi.md) | typed module ABI：artifact、export/import、符号重定位、loader 与 P1c 阶段记录 |
 
 ## 使用注意
 

@@ -232,7 +232,7 @@ Checker.visit_import -> Compiler._resolve_core_module
   `m.Tree[Int]` 复用 `_apply_type_arguments`；标注检查后擦除，后端零改动。
 - 导出包括顶层函数、变量、构造器与再导出的导入名，因此值命名空间支持
   re-export；类型命名空间本切片不 re-export。
-- 编译期检测循环导入；跨方言与 native 导入在检查器中拒绝。
+- 编译期检测循环导入；core 导入 object 与 native 模块在检查器中拒绝。
 
 `runtime/modules.py` 的 `CompiledModule` 仍携带方言名，`ModuleLoader` 在执行前
 做最终方言比较：core→core 允许，object↔core 抛 `OortImportError`。
@@ -273,7 +273,8 @@ Checker.visit_import -> Compiler._resolve_core_module
 - `tests/unit/runtime/test_core_function_values.py`：lambda、闭包、高阶函数、
   函数值跨模块与 ADT payload。
 - `tests/unit/runtime/test_core_modules.py`：同方言导入、再导出、类型检查、
-  缺失导出、跨方言/native 拒绝与循环检测。
-- `tests/unit/runtime/test_modules.py`：跨方言导入拒绝。
+  缺失导出、core 导入 object 或 native 的拒绝路径与循环检测。
+- `tests/unit/runtime/test_modules.py` 覆盖模块加载器。单向 object → core 边界见
+  [实现笔记](10-typed-backend.md)，双向导入的正反例见 `tests/integration/test_boundary.py`。
 - `tests/integration/test_cli.py`、`test_repl.py`、`test_examples.py`：
   端到端、REPL 限制与示例。

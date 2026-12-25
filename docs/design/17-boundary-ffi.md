@@ -1,7 +1,7 @@
 # 跨方言边界与 FFI（Boundary / FFI）
 
 > **状态**。`oort-object → oort-core` 导入支持 Python 参考实现与可选 Rust typed VM。
-> B3 的本地构建和验收见 §8.3。ADT 可以持有和回传，反向调用、类和 C FFI 尚未开放。
+> B3 的选型见 §8.3，构建步骤见[实现笔记](../implementation/10-typed-backend.md)。ADT 可以持有和回传，反向调用、类和 C FFI 尚未开放。
 >
 > 关联：[OP 0028](../proposals/0028-object-core-boundary.md)、
 > [design 02](02-bytecode-vm-design.md) 的边界调用指令、
@@ -79,22 +79,21 @@ callback 库需求。届时作为独立提案处理，不在本设计内。
 | `String` | `String` | 不可变；可共享或复制 |
 | `List[T]` / `Tuple[...]` | 对应容器 | 入口检查元素类型；初始深拷贝 |
 | `Set[T]` / `Dict[K,V]` | 对应容器 | 同上；键用现有键协议 |
-| 类/接口实例 | 名义类/接口 | 初始为不透明 handle + 方法桩 |
-| ADT 值 | enum | 初始不透明；构造器/访问器桩 |
+| 类/接口实例 | 名义类/接口 | 当前拒绝。可研究不透明句柄与方法桩 |
+| ADT 值 | enum | 仅持有、打印与回传，按名义身份守卫 |
 | `null` | `Unit` | core 返回 `Unit` → 动态 `null`；反向传 null 到非 Unit 报错 |
-| 函数值 | 仅 core 导出 | 动态闭包不能传入 core；core 函数可作为可调用桩返回 |
+| 函数值 | 仅 core 导出 | 动态闭包不能传入 core；仅包装模块导出的具名函数 |
 
 ### 4.2 复制、别名与可变性
 
-初始版本采用**边界复制**：
+跨方言调用采用**边界复制**。
 
 - 动态 List/Set/Dict 传入 core 时深拷贝并检查元素类型；
 - core 返回的容器装箱为新的动态容器；
 - 避免两个运行时/GC 共享对象图带来的别名、写屏障与生命周期问题。
 
 代价：大集合的 O(n) 检查与复制。后续若统一运行时/共享 GC，可评估
-零拷贝或写时复制；在此之前，库 API 应提供 batch/iterator 形式减少
-跨边界次数。
+零拷贝或写时复制。现阶段可用批量接口减少跨边界次数。
 
 ### 4.3 守卫、错误与 blame
 
@@ -102,42 +101,20 @@ callback 库需求。届时作为独立提案处理，不在本设计内。
   动态调用方**（包含调用位置与期望/实际类型）；
 - core 内部错误（除零、越界、模式失败）按 core 位置传播，动态侧看到
   的是 Oort 错误，不是宿主异常；
-- 静态返回 → 动态装箱是安全的，不需要运行时类型检查；
+- 返回时仍按签名检查，防止不同后端产生不一致结果；
 - 不允许隐式数值转换；`Int → Int<N>` 必须显式检查收窄；
-- 错误信息不泄漏宿主对象/路径。
+- 参数错误以 Oort 类型名和源码位置描述。
 
 ### 4.4 回调与迭代器
 
-初始只支持 object → core 的**直接调用**。需要遍历时：
-
-- core 导出 iterator/handle（不透明值），object 调用 `next`/`step`；
-- 或 core 提供接受集合的批量函数（`sort(xs)` 而不是 `sort(xs, key=f)`）；
-- 动态函数值不能作为参数进入 core（编译/链接期报错）。
+跨方言遍历先使用批处理函数。动态函数不能作为回调进入 core。
+若将来提供迭代器句柄，需先定义谁持有迭代状态、何时释放以及迭代中途报错后的行为。
 
 ## 5. 模块与导入
 
-跨方言导入需要一个明确的边界加载流程（示意）：
-
-```oort
-#lang oort-object
-from "./mathlib" import add, Vector
-print(add(1, 2))
-```
-
-其中 `mathlib.ort` 是 `#lang oort-core`。加载器：
-
-1. 读取目标模块的方言标记；
-2. core 模块编译为 typed 字节码（或加载预编译 `.obc`），构建导出表；
-3. 为每个导出函数生成动态侧 **boundary stub**（做参数检查/复制/装箱）；
-4. 类型/类导出为不透明句柄与构造器/方法桩；
-5. 动态模块只看到 stub，core 模块不能反向导入动态模块。
-
-约束：
-
-- 允许 object 导入 core，拒绝 core 导入 object（编译期诊断）；
-- 导出表区分值导出与类型导出（core 检查器已有类似结构）；
-- 名称冲突/重导出规则沿用现有模块系统；
-- 预编译 `.obc` 需携带方言/版本信息，加载时校验。
+沿用已有模块缓存与名称解析规则。只公开根模块导出的函数，避免把链接依赖的内部符号
+变成动态侧 API。加载器在初始化成功后一次性发布绑定，避免暴露部分初始化的模块。
+类、接口或直接导入预编译文件需要另外定义可见性与生命周期。
 
 ## 6. 实现路线与性能
 
@@ -148,14 +125,9 @@ print(add(1, 2))
 | **C. 原生 core 库 + C ABI** | core 编译为原生库，Python 调用 | 库性能最好；接近 CPython 扩展 | 需要 C ABI、所有权/生命周期、平台矩阵 |
 | **D. Python typed VM sidecar** | boxed typed VM 作为库 | 语义原型最快 | 无性能收益 |
 
-**建议顺序**：
+B1 采用 D，B3 采用 B。A 取决于 Rust 动态 VM 的成熟度，C 涉及独立的 C ABI 设计。
 
-1. **设计（本文）**；
-2. **语义原型**：D 或 B，验证导入、守卫、错误/blame 与库 API 体验，不设性能门禁；
-3. **性能实现**：Rust VM v2/阶段 A 定型后，在 B/C/A 中选择；
-4. **C FFI**：与性能实现并行或稍后，单独 profile。
-
-### 6.1 性能量级（待实测）
+### 6.1 初期量级估计（非实测）
 
 | 路径 | 单次调用开销量级 | 适用 |
 |---|---|---|
@@ -205,116 +177,24 @@ C FFI **不在本设计的第一阶段实现**；先做内部边界，验证模�
 
 ### 8.1 B1 语义原型（2026-11-23，已实现）
 
-B1 只做 Python 侧语义验证，不做性能门禁：
-
-- **方向**：只允许 `oort-object` 模块导入 `oort-core` 模块；core→object 仍在
-  核心检查器与模块加载器两处拒绝；
-- **执行**：导入的 core 模块经 `lower_typed_module` + `compile_typed_module`
-  编译，由 `TypedCodeVM` 执行模块 main，然后把顶层函数包装为动态侧 callable；
-- **边界桩**：`TypedBoundaryFunction` 按 `param_types` 递归守卫参数（含嵌套
-  List/Tuple/Set/Dict），容器跨边界深拷贝；返回容器同样拷贝；标量/String
-  共享不可变值；
-- **值映射**：当前 typed 子集（Int/Float/Bool/String/Unit/List/Tuple/Set/Dict）
-  可用；Unit ↔ `null`；ADT 按 `(origin, name, args)` 名义身份守卫并复制；
-  对象侧只能持有/打印/回传 ADT，不能构造或模式匹配；类、接口、函数值、
-  迭代器显式拒绝；
-- **错误**：守卫失败归责动态调用方，错误包含 core 函数名、参数位置与期望/实际
-  类型；core 内部错误沿用 core 源码位置；
-- **限制**：只导出顶层函数；支持 core 库继续导入 core 依赖。类/接口、回调、C FFI
-  均未开放；每个 core 模块一个 `TypedCodeVM` 实例，模块只执行一次；不同 core
-  模块的同名 ADT 通过模块 origin 区分；
-- **入口**：默认 `-t vm` 与回退 `-t eval` 的 object 入口都可用；验收示例
-  `examples/09_boundary/09_00_object_calls_core.ort`（配套 `core_lib.ort`）；
-  测试覆盖 `from` 导入、模块属性导入、嵌套 core 调用、Unit 返回、容器复制、
-  ADT 跨模块 origin 与守卫失败。
-
-实现入口：`src/oort_lang/bytecode/typed_boundary.py`、`runtime/modules.py`
-的 object→core 分支，以及 `driver/compiler.py` 的回调接线。诊断基准
-`benchmarks/boundary_run.py` 对比动态库、core Python typed VM、core Rust
-typed VM 与 B1 边界；该基准只用于研究诊断，不设门禁。B1 仍不承诺 ABI；
-Rust 侧边界与性能对比见 §8.3。
+B1 选择 Python typed VM，先用同一进程中的两种解释路径验证导入方向、值复制与错误归属。
+用动态侧可调用对象包装导出函数，可以保留原有模块缓存和调用约定。
+现行规则见 [Spec 07](../spec/07-modules.md#跨方言函数调用)。
 
 ### 8.2 Rust 宿主调用
 
-`rust/oort-vm` 同时构建 `oort_vm` 库和 `oort-vm` 命令行工具。宿主可以直接链接
-这个本地 crate，加载预编译的 oort-core 模块。调用时无需启动 Python 或创建子进程。
-此处的宿主直接使用 Rust 值。动态方言入口仍在 Python 侧，使用下节的独立适配器。
-
-在仓库根目录运行以下命令。样例从 Rust 传入 81 组阈值输入，并逐一验证十二个月的
-4096 种开关组合，包括跨年、全开与全关。
-
-```bash
-cargo build --manifest-path rust/Cargo.toml --release
-uv run --frozen python scripts/compile_obc.py --bundle rust/oort-vm/examples/rules.ort -o rust/target/rules.obc
-cargo run --manifest-path rust/Cargo.toml --release --example embed -- rust/target/rules.obc
-```
-
-宿主可以先用 `module.exports()` 查看名称、签名和 ABI hash。下面的函数接受完整的
-[v8 bundle](19-typed-module-abi.md) 字节，按名称和预期签名绑定一次。
-
-```rust
-use oort_vm::{Module, Signature, Type, Value};
-
-fn classify(bytes: &[u8]) -> Result<(), oort_vm::Error> {
-    let module = Module::load(bytes)?;
-    let mut instance = module.instantiate()?;
-    let classify = instance.bind("classify", &Signature {
-        params: vec![Type::Float, Type::Float],
-        result: Type::Int,
-    })?;
-    for t in [15.0, 18.0] {
-        let result = instance.call(&classify, &[Value::Float(t), Value::Float(0.7)])?;
-        println!("{result:?}");
-    }
-    Ok(())
-}
-```
-
-- **生命周期**。同一线程内共享只读代码。每个实例独立执行一次顶层初始化，失败时
-  不返回实例。函数句柄只对绑定它的实例有效，释放实例后失效。资源随 Rust 值离开作用域释放。
-- **值**。支持 Unit、Bool、任意精度 Int（`BigInt`）、Float、String，以及递归组合的
-  List 和 Tuple。参数和结果按值复制。签名含其他类型时，绑定返回 `UnsupportedType`。
-- **错误**。`ErrorKind` 区分加载、初始化、绑定、参数、执行和结果错误。嵌套参数
-  错误带有 `arg[0][2]` 这类路径，能定位到函数时附源码位置。调用失败后可以继续调用，
-  已执行的全局写入不会回滚。
-- **适用范围**。仅加载可信编译产物。嵌入模式不提供 `print`，请让模块通过返回值交付结果。
-  当前没有完整的字节码安全验证、执行预算或内存限额，Rust API 仍处于实验阶段。
+Rust 宿主直接绑定可信 bundle 的根模块函数，类型签名和实例归属在边界校验。
+显式持有实例允许宿主复用初始化结果，同时隔离可变状态。公共宿主接口只开放可以明确复制的值。
+[宿主示例与生命周期](../implementation/10-typed-backend.md#rust-宿主调用)说明如何加载、绑定和重复调用。
 
 ### 8.3 B3 进程内 Rust 边界
 
-对象侧 `-t vm` 和 `-t eval` 共用同一个导入入口。Python 编译器把链接后的程序编码成
-内存中的 v8 bundle，可选扩展 `_oort_boundary` 用 `Module::load` 校验导出表，
-每个导入模块创建一个独立的 Rust typed VM。初始化成功后才把根模块导出绑定到动态环境。
-每次调用都复用同一实例和已解析的函数，经过与 Rust 宿主相同的 VM 调用入口。
+B3 选择方案 B。复用 Rust 的模块加载和函数执行入口，在 Python 保留调用点检查，
+可以沿用 B1 的错误归属。内部适配器还需处理 Set、Dict、ADT 和动态侧输出流，
+因此它与直接使用 Rust 值的宿主 API 分开维护。
 
-在仓库根目录用当前 Python 构建扩展。以下为 PowerShell 示例。
-
-```powershell
-uv run --frozen python scripts/build_rust_boundary.py
-$env:PYTHONPATH = (Resolve-Path rust/target/python).Path
-$env:OORT_CORE_VM = "rust"
-uv run --frozen python -m pytest tests/integration/test_boundary.py -q
-uv run --frozen python benchmarks/boundary_run.py --b3 --check --repeat 5
-```
-
-构建结果留在 `rust/target/python`。更换 Python 版本或更新 Rust 代码后需重新构建。
-常规 Python 安装无需 Rust。`OORT_CORE_VM` 只影响 object 导入的 core 模块。
-
-| 设置 | 行为 |
-|---|---|
-| `auto`（默认） | 找到扩展即使用 Rust。仅在没有安装扩展时选择 Python |
-| `rust` | 强制使用扩展，缺失或加载失败时报告错误 |
-| `python` | 强制使用 Python typed VM 作对照 |
-
-- **守卫与复制**。Python 桩检查参数和返回值。适配器在转换时递归复制 List、Tuple、
-  Set、Dict 和 ADT，任意精度 Int 保持精度。ADT 类型通过 proto 类型槽与前端的
-  `adt_runtime_name` 对应，保留模块来源和泛型实参。对象侧只能持有并回传 ADT。
-- **错误与输出**。参数错误指向动态调用点，core 执行错误按模块 id 和行列映射回源码。
-  动态方言的 `print` 走 Python 输出流。纯 Rust 宿主仍禁用内置 `print`。
-  初始化或执行失败不会切换到另一个 VM 重试，避免重复副作用。
-- **验收范围**。`--b3 --check` 要求热调用下整数加法和窗口计算都快于同机 B1。
-  列表往返单列，观察只复制数据时的成本。该本地检查不代表全量业务性能，
-  也没有覆盖 Python 扩展的跨平台分发。
+这条路径减少了解释执行成本，同时保留逐项检查与复制。小函数、计算密集型函数和列表往返
+需要分别计时。构建、后端选择与复测方法见[实现笔记](../implementation/10-typed-backend.md#b3-进程内-rust-边界)。
 
 ## 9. 开放问题
 
@@ -324,15 +204,9 @@ uv run --frozen python benchmarks/boundary_run.py --b3 --check --repeat 5
 4. 导出函数值/方法引用如何表示与调用？
 5. 边界 stub 的缓存/懒加载与模块循环导入规则？
 6. `Int<N>` 与 C 整数的显式转换语法/API？
-7. 性能实现选 B 还是 C？取决于 Rust VM v2 是否成为主后端。
+7. 统一运行时能否降低 B3 的容器搬运成本，同时保持现有别名语义？
 8. C FFI 的回调/线程/GC pinning 规则。
 
-## 10. 优先级建议
+## 10. 后续评估
 
-- **设计现在做**（低成本、影响 ABI/模块/typed IR）；
-- **语义原型在 S2/S3 之后**（core 需要集合/字符串库能力）；
-- **性能实现等 Rust VM v2/阶段 A 定型**；
-- **C FFI 不阻塞脚本+库体验**，在内部边界验证后评估。
-
-不把本工作排在 S2/S3 之前，避免拖慢 typed 语言覆盖；也不要拖到所有
-类型特性完成之后，因为它会影响模块加载、值复制和 ABI 设计。
+先分别测量调用、计算与容器复制，再评估批量接口或只读视图。C FFI 另行设计。

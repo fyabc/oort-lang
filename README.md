@@ -9,7 +9,7 @@
 ## 简介
 
 Oort 是一门用于**编译原理与编程语言设计学习**的玩具语言。编译前端使用 Python。
-实验性的 [Rust VM 库](docs/design/17-boundary-ffi.md#82-rust-宿主调用) 支持从宿主重复调用预编译的 Oort 函数。
+实验性的 [Rust VM 库](docs/implementation/10-typed-backend.md#rust-宿主调用) 支持从宿主重复调用预编译的 Oort 函数。
 
 Oort 的命名来自天文学中的“[奥尔特云](https://en.wikipedia.org/wiki/Oort_cloud)”，
 相关工具链的命名也会使用天文学词汇。
@@ -24,8 +24,8 @@ Oort 的命名来自天文学中的“[奥尔特云](https://en.wikipedia.org/wi
 [规范：实现状态](docs/spec/06-conformance.md)。
 
 开发以**方言垂直切片**为主轴：`oort-object` 动态方言的 v1 已完成；
-`oort-core` 已落地薄探针（`#lang oort-core`，Int/Float/Bool/String/Unit 与
-函数、独立静态检查器、跨方言导入拒绝）；共享 HIR/字节码/VM 已接通。详见
+`oort-core` 提供独立静态检查器和类型化后端。动态脚本可以
+[调用 core 库的导出函数](docs/spec/07-modules.md#跨方言函数调用)，反向导入仍被拒绝。详见
 [路线图](docs/roadmap.md) 与
 [OP 0001 §5](docs/proposals/0001-feature-layers-and-dialects.md#5-开发模型共享骨架--方言垂直切片2026-11-18-已接受)。
 
@@ -54,7 +54,7 @@ Oort 的命名来自天文学中的“[奥尔特云](https://en.wikipedia.org/wi
   规范路径缓存、循环诊断、`-I/--module-path` 搜索路径
 - REPL（多行输入；Ctrl-C 取消输入或中断执行；Unix Ctrl-D、Windows Ctrl-Z+Enter、
   `exit` / `quit` 或管道 EOF 正常退出）
-- `oort-core` 薄探针：`#lang oort-core`、Int/Float/Bool/String/Unit、List/Tuple/Dict/Set、循环、静态类/槽、标注必填的函数、
+- `oort-core` 薄探针：`#lang oort-core`、Int/Float/Bool/String/Unit、List/Tuple/Dict/Set、循环、静态类/槽、泛型函数与返回类型推断、
   `if`/`return`、ADT（`enum`，单态与泛型 `enum E[T]`，含 `[out T]`/`[in T]`
   声明处变型）、内建 `Option`/`Result`、完整模式匹配（字面量/元组/或/守卫、
   嵌套穷尽性）、ADT 结构相等与静态类身份相等、函数类型/lambda/高阶函数、独立
@@ -202,7 +202,7 @@ benchmarks/           # 性能基线
 
 ## 参与贡献
 
-- [CONTRIBUTING.md](CONTRIBUTING.md) — 开发环境、测试与提案流程
+- [CONTRIBUTING.md](CONTRIBUTING.md) — 开发环境、测试、提案流程与[文档维护规则](CONTRIBUTING.md#文档维护规则)
 - [CHANGELOG.md](CHANGELOG.md) — 变更记录
 - [SECURITY.md](SECURITY.md) — 漏洞报告方式
 

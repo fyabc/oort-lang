@@ -109,6 +109,7 @@ nav:
       - OP 0030 编译缓存: proposals/0030-compilation-cache.md
       - OP 0031 core 集合表面: proposals/0031-core-collection-surface.md
       - OP 0032 core 排序: proposals/0032-core-ordering-and-sorting.md
+      - OP 0033 泛型函数: proposals/0033-generic-functions.md
   - 设计:
       - 设计索引: design/00-INDEX.md
       - 运行时值表示: design/01-runtime-value-representation.md
@@ -142,5 +143,6 @@ nav:
       - 扩展方法: implementation/07-extensions.md
       - 相等性: implementation/08-equality.md
       - oort-core 类型检查器: implementation/09-core-typechecker.md
+      - 类型化后端与跨方言调用: implementation/10-typed-backend.md
   - 发布流程: releasing.md
   - 路线图: roadmap.md

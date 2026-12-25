@@ -92,11 +92,27 @@ oort --module-path ./libs main.ort
 - `oort-core` 模块可以导入其他 `oort-core` 模块；导出接口由静态检查器
   读取，支持 `import "m"` / `from "m" import ...` 与再导出。详见
   [11-core-probe.md](11-core-probe.md)。
-- **object → core 导入已允许**：动态模块可以导入 core 库并调用其导出函数；
-  边界按 [OP 0028](../proposals/0028-object-core-boundary.md) 做守卫、复制
-  和错误归责。反向（core → object）仍拒绝。
+- `oort-object` 可以导入 `oort-core` 的导出函数，反向导入被拒绝。
 - 原生模块（`io`/`math`/`os`/`string`）仍只对 `oort-object` 可用；
   core 导入 native 模块会报错。
+
+### 跨方言函数调用
+
+动态模块可以使用 `from "./lib" import add` 或 `import "./lib"` 后调用 `lib.add`。
+库内部可以继续导入其他 core 模块。动态侧只获得该库导出的函数，依赖库的内部函数
+不会自动成为它的导出。模块初始化成功后才发布函数，重复导入复用已初始化的模块。
+
+- 调用时检查参数个数及类型。`Int`、`Float`、`Bool` 和 `String` 分别匹配，
+  不做隐式数值转换。`Unit` 结果在动态侧表现为 `null`。
+- `List`、`Tuple`、`Set` 和 `Dict` 递归检查并按值复制。任一侧修改容器都不会改变另一侧的原值。
+- 动态侧可以持有、打印和回传 core 返回的 ADT。回传时核对声明模块、类型名与类型实参，
+  复制载荷。不同模块中同名的 ADT 不能互换。
+- 该导入路径拒绝库中的顶层 `val`/`var`、类和接口声明。动态函数不能作为回调传入 core。
+- 参数检查失败时定位到动态调用点，报告函数名和不匹配的参数。函数体中的错误定位到
+  core 源码。切换执行后端不改变这些规则。
+
+设计动机见 [OP 0028](../proposals/0028-object-core-boundary.md)，后端选择与复测见
+[类型化后端实现笔记](../implementation/10-typed-backend.md)。
 
 ## 导入错误
 

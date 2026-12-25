@@ -231,7 +231,7 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
   payload 元数），命中后以绑定值为实参调 arm 闭包；全失配抛
   `OortRuntimeError("No match arm matched value ...")`。
 - **模块**：每模块独立全局环境；`IMPORT` 经共享 ModuleLoader（路径解析、缓存、循环
-  检测）；object → core 走 B1 边界（OP 0028），core → object 仍拒绝；两种形式都
+  检测）；object → core 走[单向函数边界](07-modules.md#跨方言函数调用)，core → object 仍拒绝；两种形式都
   激活被导入模块的顶层扩展。
 - **错误位置**：运行期错误位置 = 当前 pc 的 `positions[pc]`；调用绑定错误优先用调用
   点位置，回退 `proto.positions[0]`，再回退 `<bytecode>` 1:0。
@@ -257,7 +257,7 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
 |------|------|
 | 调用侧展开 | `f(*args)`、`f(**kw)` |
 | match arm 内控制流 | arm 内 `return`/`break`/`continue` |
-| 泛型 | 泛型函数/类/方法/lambda/扩展 |
+| 泛型 | 泛型类、方法、lambda、扩展。顶层泛型函数在动态路径擦除类型参数 |
 | 嵌套构造 | 嵌套 import、嵌套 class、表达式位置嵌套 def |
 | 声明 | 多目标声明、无初始化器声明、多目标 slot |
 | 赋值 | 属性/元组赋值目标、赋 immutable 绑定、未知复合赋值运算符 |
