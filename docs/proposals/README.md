@@ -55,6 +55,7 @@
 | [0031](0031-core-collection-surface.md) | `oort-core` 集合表面（成员、下标写入、切片、集合代数、子集比较） | Implemented |
 | [0032](0032-core-ordering-and-sorting.md) | `oort-core` 可排序契约、List 拼接/字典序与 `sorted` | Implemented（C5a–C5d） |
 | [0033](0033-generic-functions.md) | `oort-core` 泛型函数、类型实参推断与单态化 | Implemented（B6a / B6b） |
+| [0034](0034-container-contracts.md) | 两种方言共享可变容器的类型契约 | Accepted（待实现） |
 
 ## 流程
 
@@ -114,6 +115,7 @@
 | 2026-11-23 | Dict 插入顺序仅作为实现特性，不是语言保证；Set 顺序未定义 | [spec 09](../spec/09-iterators.md) |
 | 2026-12-25 | B7/B8 静态类与接口接入 typed 后端，增加步长切片、List 切片赋值和稳定键排序。单模块 v14 / artifact v15 / bundle v7 | [design 15](../design/15-typed-ir.md) |
 | 2026-12-25 | 核对 object → core 的单向函数调用范围，B1 与 B3 遵守同一语言契约。反向调用、类和 C FFI 仍在范围外 | [OP 0028](0028-object-core-boundary.md)（Implemented），[Spec 07](../spec/07-modules.md#跨方言函数调用) |
+| 2026-12-26 | 固定类型容器与受检视图共同保留别名，同次调用冲突在入栈前拒绝，可写集合不变型。实施后替换 OP 0028 的容器复制规则 | [OP 0034](0034-container-contracts.md)（Accepted），[OP 0028](0028-object-core-boundary.md) |
 
 ## 设计原则（所有提案必须满足）
 

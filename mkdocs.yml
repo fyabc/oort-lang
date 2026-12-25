@@ -110,6 +110,7 @@ nav:
       - OP 0031 core 集合表面: proposals/0031-core-collection-surface.md
       - OP 0032 core 排序: proposals/0032-core-ordering-and-sorting.md
       - OP 0033 泛型函数: proposals/0033-generic-functions.md
+      - OP 0034 共享可变容器的类型契约: proposals/0034-container-contracts.md
   - 设计:
       - 设计索引: design/00-INDEX.md
       - 运行时值表示: design/01-runtime-value-representation.md
@@ -132,6 +133,7 @@ nav:
       - 类型化 ADT（S4）: design/18-typed-adt.md
       - 类型化模块 ABI: design/19-typed-module-abi.md
       - Python typed VM 退役条件: design/20-typed-vm-retirement.md
+      - 两种方言共享 Rust 运行时: design/21-shared-runtime.md
   - 实现:
       - 实现笔记: implementation/index.md
       - 参考资料: implementation/00-references.md

@@ -111,7 +111,8 @@ oort --module-path ./libs main.ort
 - 参数检查失败时定位到动态调用点，报告函数名和不匹配的参数。函数体中的错误定位到
   core 源码。切换执行后端不改变这些规则。
 
-设计动机见 [OP 0028](../proposals/0028-object-core-boundary.md)，后端选择与复测见
+[OP 0034](../proposals/0034-container-contracts.md) 已接受跨方言共享可变容器的设计，尚未替换上述复制规则。
+现行设计动机见 [OP 0028](../proposals/0028-object-core-boundary.md)，后端选择与复测见
 [类型化后端实现笔记](../implementation/10-typed-backend.md)。
 
 ## 导入错误

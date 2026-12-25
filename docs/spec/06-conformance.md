@@ -67,7 +67,8 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 ## 解析但被忽略（仅 `oort-object`）
 
 - **类型标注**（`val x: Int`、`-> Int`、形参类型）会被解析和保存到 AST，
-  但动态解释器不检查、不强制。完整类型系统见
+  当前动态解释器不检查、不强制。新建容器的标注约束见待实现的
+  [OP 0034](../proposals/0034-container-contracts.md)。完整类型系统见
   [proposal 0005](../proposals/0005-type-system.md)。
 - 在 `oort-core` 薄探针中，`Int`/`Float`/`Bool`/`String`/`Unit`、集合、单态/泛型 enum 与函数类型标注
   会被独立检查器检查；见 [11-core-probe.md](11-core-probe.md)。

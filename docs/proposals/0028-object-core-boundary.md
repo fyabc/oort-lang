@@ -5,6 +5,8 @@
 - **创建日期**：2026-11-23
 - **相关**：[OP 0001](0001-feature-layers-and-dialects.md)、[OP 0006](0006-modules-and-imports.md)、[OP 0017](0017-oort-core-thin-probe.md)、[design 17](../design/17-boundary-ffi.md)
 
+> 后续变更见 [OP 0034](0034-container-contracts.md)（已接受，待实现）。下文的容器复制规则仍适用于当前 B1 / B3。
+
 ## 摘要
 
 允许 `oort-object` 模块导入并调用 `oort-core` 库，同时继续拒绝

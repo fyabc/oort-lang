@@ -483,12 +483,15 @@ def at_origin(p: Tuple[Int, Int]) -> Bool {
   `Expected 'in' or 'out' before type parameter ...`。上界 `T: Bound` 与类型参数
   默认值显式拒绝（见 [OP 0022](../proposals/0022-generic-adts.md)）。
 - **变型检查**：声明处按使用位置检查。payload 是构造器产出的数据，起始为
-  协变位置；函数参数翻转极性；内建集合（`List`/`Set`/`Dict`/`Tuple`，不可变）
+  协变位置；函数参数翻转极性；当前检查器对 `List`、`Set`、`Dict`、`Tuple` 的类型实参
   保持协变；嵌套 ADT 按其实参的声明变型复合，不变型实参使出现位置变为不变。
   `out T` 只能出现在协变位置，`in T` 只能逆变；违反时定位到字段：
   `Type parameter 'T' is declared covariant ('out') but appears in a
   contravariant position in constructor 'B'.` 类单继承落地后，变型关系在
   类与接口实参之间可观察。
+- **已知缺口**。当前检查器也允许把 `List[Dog]` 赋给 `List[Animal]`（`Dog` 继承 `Animal`）。
+  通过后者写入其他子类会破坏原列表的类型保证。可写集合的不变型修正见
+  [OP 0034](../proposals/0034-container-contracts.md)（待实现）。
 - **类型应用**：`Option[Int]`、`Pair[Int, String]`，可嵌套（`Option[List[Int]]`）；
   实参个数必须匹配；裸 `Option` 报“requires N type argument(s)”；单态 enum
   不接受实参。

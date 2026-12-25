@@ -3,6 +3,8 @@
 > **状态**。`oort-object → oort-core` 导入支持 Python 参考实现与可选 Rust typed VM。
 > B3 的选型见 §8.3，构建步骤见[实现笔记](../implementation/10-typed-backend.md)。ADT 可以持有和回传，反向调用、类和 C FFI 尚未开放。
 >
+> 本文记录 B1 / B3 的复制方案。[OP 0034](../proposals/0034-container-contracts.md) 已确定后续语言内部的共享规则，尚未实施。宿主接口仍按各自契约传值。
+>
 > 关联：[OP 0028](../proposals/0028-object-core-boundary.md)、
 > [design 02](02-bytecode-vm-design.md) 的边界调用指令、
 > [design 03](03-type-system-design.md) 的渐进类型边界、
@@ -126,6 +128,8 @@ callback 库需求。届时作为独立提案处理，不在本设计内。
 | **D. Python typed VM sidecar** | boxed typed VM 作为库 | 语义原型最快 | 无性能收益 |
 
 B1 采用 D，B3 采用 B。A 取决于 Rust 动态 VM 的成熟度，C 涉及独立的 C ABI 设计。
+方案 A 的分堆与共享堆取舍、调用约定和引用环实测见 [Design 21](21-shared-runtime.md)。
+下表是采用旧复制规则时的性能预估。共享方案需另测预检、视图访问和别名追踪的成本。
 
 ### 6.1 初期量级估计（非实测）
 
@@ -204,14 +208,14 @@ B3 选择方案 B。复用 Rust 的模块加载和函数执行入口，在 Pytho
 ## 9. 开放问题
 
 1. 反向调用（core→object）何时解禁？是否等 `Dynamic`/契约设计？
-2. 集合边界复制 vs 共享：是否在统一运行时后改为零拷贝/COW？
+2. 集合共享的语义已由 OP 0034 确定。B3 过渡期如何让两端直接读写同一对象，仍需验证。
 3. 类/ADT 从动态侧如何暴露：不透明句柄、访问器、还是包装类？
 4. 导出函数值/方法引用如何表示与调用？
 5. 边界 stub 的缓存/懒加载与模块循环导入规则？
 6. `Int<N>` 与 C 整数的显式转换语法/API？
-7. 统一运行时能否降低 B3 的容器搬运成本，同时保持现有别名语义？
+7. 统一运行时的别名预检和视图访问成本，与当前 B3 的逐项复制相比如何？
 8. C FFI 的回调/线程/GC pinning 规则。
 
 ## 10. 后续评估
 
-先分别测量调用、计算与容器复制，再评估批量接口或只读视图。C FFI 另行设计。
+以现有调用、计算与容器复制的测量为基线，按 [Design 21](21-shared-runtime.md) 验证共享方案。C FFI 另行设计。
