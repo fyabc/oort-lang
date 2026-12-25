@@ -1,137 +1,29 @@
-"""Generate bounded programs, compare Python and Rust, shrink and replay differences."""
+"""Check bounded programs against a semantic model, shrink and replay differences."""
 
 import argparse
+import json
 import random
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 
 import hypothesis
 from hypothesis import Phase, find, settings
-from hypothesis import strategies as st
 from hypothesis.errors import NoSuchExample
 
 from scripts.rust_vm_check import DEFAULT_RUST_BIN, ROOT
+from tests.property.vm_cases import FAMILIES, Outcome, programs
 from tests.property.vm_oracle import compare
-
-SMALL = st.integers(-20, 20)
-INT = st.one_of(SMALL, st.sampled_from([2**53 + 1, 2**63, -(2**63), 2**80 + 7]))
-NONZERO = st.one_of(st.integers(1, 8), st.integers(-8, -1))
-LIST = st.lists(INT, min_size=1, max_size=6)
-BOUND = st.one_of(st.just(""), INT.map(str))
-
-
-def combine(children):
-    return st.one_of(
-        st.builds(lambda a, op, b: f"({a} {op} {b})", children, st.sampled_from("+-*"), children),
-        st.builds(
-            lambda a, op, b: f"({a} {op} {b})", children, st.sampled_from(["//", "%"]), NONZERO
-        ),
-    )
-
-
-EXPR = st.recursive(st.one_of(st.just("x"), INT.map(str)), combine, max_leaves=6)
-
-
-@st.composite
-def arithmetic(draw):
-    a, b = draw(EXPR), draw(EXPR)
-    return f"val x = {draw(INT)}\nval y = {a}\nprint(y, y < x)\nif y < x {{ {b} }} else {{ y + x }}"
-
-
-@st.composite
-def floats(draw):
-    a = draw(st.integers(-100, 100)) / 10
-    b = draw(NONZERO) / 10
-    return f"val a = {a}\nval b = {b}\nprint(a // b)\na % b"
-
-
-@st.composite
-def slices(draw):
-    start, stop = draw(BOUND), draw(BOUND)
-    step = draw(st.one_of(NONZERO, st.sampled_from([2**80, -(2**80)])))
-    text = draw(st.text(alphabet="a中β🌕", min_size=1, max_size=6))
-    span = f"{start}:{stop}:{step}"
-    return f"""val xs = {draw(LIST)}
-val alias = xs
-print(xs[{span}], "{text}"[{span}])
-xs[{start}:{stop}] = alias[{span}]
-print(alias)
-len(xs)"""
-
-
-@st.composite
-def closures(draw):
-    reverse = draw(st.sampled_from(["false", "true"]))
-    return f"""def run(xs: List[Int]) -> Int {{
-    var count = 0
-    val key = do(x: Int) -> Int {{ count = count + 1; x % {draw(NONZERO)} }}
-    print(sorted(xs, key, {reverse}), xs)
-    count
-}}
-run({draw(LIST)})"""
-
-
-@st.composite
-def patterns(draw):
-    return f"""enum Item {{ Entry(x: Int), Empty }}
-def id[T](x: T) -> T {{ x }}
-def run(xs: List[Int]) -> Int {{
-    var total = 0
-    for i in xs {{
-        val item = if i < {draw(SMALL)} {{ Empty }} else {{ Entry(id(i)) }}
-        total = total + match item {{ Entry(x) => x, Empty => {draw(SMALL)} }}
-    }}
-    total
-}}
-run({draw(LIST)})"""
-
-
-@st.composite
-def index_error(draw, write):
-    xs = draw(LIST)
-    i = draw(st.one_of(st.integers(len(xs), 10), st.integers(-10, -len(xs) - 1), st.just(2**80)))
-    action = f"xs[{i}]" + (f" = {draw(SMALL)}" if write else "")
-    return f"val xs = {xs}\nprint(xs)\n{action}"
-
-
-@st.composite
-def division_error(draw, typed):
-    arg = "n: Int" if typed else "n"
-    result = " -> Int" if typed else ""
-    op = draw(st.sampled_from(["//", "%"]))
-    return f"def bad({arg}){result} {{ {draw(INT)} {op} (n - n) }}\nprint(1)\nbad({draw(INT)})"
-
-
-# Each family gets its own budget, including each kind of intentional runtime error.
-FAMILIES = {
-    "arithmetic": (arithmetic(), None),
-    "floats": (floats(), None),
-    "slices": (slices(), None),
-    "closures": (closures(), None),
-    "patterns": (patterns(), None),
-    "read": (index_error(False), "index"),
-    "write": (index_error(True), "index"),
-    "division": (division_error(True), "zero"),
-    "step": (LIST.map(lambda xs: f"val step = 0\nval xs = {xs}\nprint(xs)\nxs[::step]"), "step"),
-    "length": (LIST.map(lambda xs: f"val xs = {xs}\nprint(xs)\nxs[::2] = []"), "length"),
-    "key": (INT.map(lambda i: f"val d = {{: {i}: 1 :}}\nprint(len(d))\nd[{i + 1}]"), "key"),
-    "dynamic-arithmetic": (arithmetic(), None),
-    "dynamic-floats": (floats(), None),
-    "dynamic-division": (division_error(False), "zero"),
-}
 
 
 def search(name, args, obc):
-    bodies, expected = FAMILIES[name]
-    dialect = "object" if name.startswith("dynamic-") else "core"
-    programs = bodies.map(lambda body: f"#lang oort-{dialect}\n{body}\n")
     first = None
     attempts = 0
 
-    def fails(source):
+    def fails(case):
         nonlocal first, attempts
         attempts += 1
-        failure = compare(source, expected, args.rust_bin, obc)
+        failure = compare(case.source, case.expected, args.rust_bin, obc, rust_only=args.rust_only)
         if failure is None:
             return False
         # Don't replace a wrong result with a compiler rejection while shrinking.
@@ -141,7 +33,7 @@ def search(name, args, obc):
 
     try:
         reduced = find(
-            programs,
+            programs(name),
             fails,
             random=random.Random(f"{args.seed}/{name}"),
             settings=settings(
@@ -154,18 +46,28 @@ def search(name, args, obc):
     except NoSuchExample:
         print(f"  {name}: {attempts} OK", flush=True)
         return True
-    failure = compare(reduced, expected, args.rust_bin, obc)
+    failure = compare(
+        reduced.source, reduced.expected, args.rust_bin, obc, rust_only=args.rust_only
+    )
     args.output.mkdir(parents=True, exist_ok=True)
     path = args.output / f"{name}-{args.seed}.ort"
-    path.write_text(reduced, encoding="utf-8")
-    print(f"  {name} FAIL ({first}) after {attempts} checks\n{reduced}", flush=True)
+    path.write_text(reduced.source, encoding="utf-8")
+    path.with_suffix(".expected.json").write_text(
+        json.dumps(asdict(reduced), ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    print(f"  {name} FAIL ({first}) after {attempts} checks\n{reduced.source}", flush=True)
     print(failure[1] if failure else "failure not reproduced on final run")
-    print(f'Replay with --replay "{path}"' + (f" --expect {expected}" if expected else ""))
+    print(f'Replay with --replay "{path}"' + (" --rust-only" if args.rust_only else ""))
     return False
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--rust-only",
+        action="store_true",
+        help="check Rust against the model without running Python VMs",
+    )
     parser.add_argument("--rust-bin", type=Path, default=DEFAULT_RUST_BIN)
     parser.add_argument("--family", choices=FAMILIES, action="append")
     parser.add_argument("--examples", type=int, default=20, help="per family")
@@ -181,9 +83,22 @@ def main(argv=None):
     with tempfile.TemporaryDirectory() as root:
         obc = Path(root) / "case.obc"
         if args.replay:
-            failure = compare(
-                args.replay.read_text(encoding="utf-8"), args.expect, args.rust_bin, obc
-            )
+            source = args.replay.read_text(encoding="utf-8")
+            sidecar = args.replay.with_suffix(".expected.json")
+            expected = args.expect
+            if sidecar.exists():
+                data = json.loads(sidecar.read_text(encoding="utf-8"))
+                if data["source"] != source:
+                    parser.error("source differs from saved model prediction")
+                prediction = data["expected"]
+                if prediction["site"] is not None:
+                    prediction["site"] = tuple(prediction["site"])
+                expected = Outcome(**prediction)
+                if args.expect and args.expect != expected.error:
+                    parser.error("--expect conflicts with saved model prediction")
+            elif args.rust_only:
+                parser.error("--rust-only replay needs an adjacent .expected.json")
+            failure = compare(source, expected, args.rust_bin, obc, rust_only=args.rust_only)
             print("\n".join(failure) if failure else "Replay OK")
             return int(failure is not None)
         print(f"Hypothesis {hypothesis.__version__}, seed={args.seed}, examples={args.examples}")

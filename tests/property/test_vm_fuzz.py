@@ -51,8 +51,8 @@ def test_timeout_is_a_failure(monkeypatch):
 def test_shrink_save_and_replay(tmp_path, monkeypatch):
     seen = []
 
-    def mismatch(source, expected, binary, obc):
-        seen.append((source, expected))
+    def mismatch(source, expected, binary, obc, *, rust_only):
+        seen.append((source, expected, rust_only))
         return "error position", "injected difference"
 
     monkeypatch.setattr(vm_fuzz, "compare", mismatch)
@@ -61,9 +61,52 @@ def test_shrink_save_and_replay(tmp_path, monkeypatch):
     path = tmp_path / "write-7.ort"
     source = path.read_text(encoding="utf-8")
     assert source.startswith("#lang oort-core\n")
-    assert seen[-1] == (source, "index")
+    xs = source.splitlines()[1].removeprefix("val xs = ")
+    expected = Outcome(f"{xs}\n", error="index", site=(4, 1))
+    assert seen[-1] == (source, expected, False)
     seen.clear()
-    assert vm_fuzz.main([*args, "--replay", str(path), "--expect", "index"]) == 1
-    assert seen == [(source, "index")]
-    monkeypatch.setattr(vm_fuzz, "compare", lambda *args: None)
-    assert vm_fuzz.main([*args, "--replay", str(path), "--expect", "index"]) == 0
+    replay = [*args, "--replay", str(path)]
+    assert vm_fuzz.main([*replay, "--rust-only"]) == 1
+    assert seen == [(source, expected, True)]
+    with pytest.raises(SystemExit):
+        vm_fuzz.main([*replay, "--expect", "key"])
+    path.write_text(source + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        vm_fuzz.main(replay)
+    path.with_suffix(".expected.json").unlink()
+    with pytest.raises(SystemExit):
+        vm_fuzz.main([*replay, "--rust-only"])
+    assert vm_fuzz.main([*replay, "--expect", "index"]) == 1
+    assert seen[-1] == (source + "\n", "index", False)
+    monkeypatch.setattr(vm_fuzz, "compare", lambda *args, **kwargs: None)
+    assert vm_fuzz.main([*replay, "--expect", "index"]) == 0
+
+
+@pytest.mark.parametrize(
+    ("expected", "wrong", "reason"),
+    [
+        (Outcome("", "2"), Outcome("", "null"), "return value"),
+        (Outcome("-0.0\n", "-0.0"), Outcome("0.0\n", "-0.0"), "stdout"),
+        (
+            Outcome("1\n", error="zero", site=(2, 26)),
+            Outcome("1\n", error="zero", site=(2, 25)),
+            "error position",
+        ),
+    ],
+)
+def test_both_vms_can_be_wrong(monkeypatch, expected, wrong, reason):
+    monkeypatch.setattr(vm_oracle, "compile_to_linked_bundle", lambda *_: None)
+    monkeypatch.setattr(vm_oracle, "python_run", lambda *_: wrong)
+    monkeypatch.setattr(vm_oracle, "rust_run", lambda *_: wrong)
+    failure = vm_oracle.compare("#lang oort-core\n", expected, None, None)
+    assert failure[0] == f"Rust: {reason}, Python: {reason}"
+    monkeypatch.setattr(vm_oracle, "python_run", lambda *_: pytest.fail("ran Python VM"))
+    failure = vm_oracle.compare("#lang oort-core\n", expected, None, None, rust_only=True)
+    assert failure[0] == f"Rust: {reason}"
+
+
+def test_expression_model():
+    from tests.property.vm_cases import expression
+
+    assert expression((("x", "-", 4), "//", 2), 1) == ("((x - 4) // 2)", -2)
+    assert expression(("x", "%", -3), 5) == ("(x % -3)", -1)

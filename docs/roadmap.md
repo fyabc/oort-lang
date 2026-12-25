@@ -170,8 +170,9 @@ typed 后端已支持[泛型函数单态化](proposals/0033-generic-functions.md
 typed IR → Cranelift（先）/ LLVM（后）：逃逸分析拆箱、自递归尾调用、常量折叠与
 循环不变量提升。目标进入 Ruby/Lua 区间；动态方言 JIT 在这一步之后再评估。
 
-三段均以语义不变为前提：任何优化都不得改变可观察行为，Rust 后端与 Python VM
-的差分测试持续作为门禁。详细执行清单与未合并工作维护在私有台账。
+三段均以语义不变为前提。Rust 后端与 Python VM 持续做差分测试，同时用独立模型和
+手写预期验证可观察行为。移除 Python typed VM 前须满足[独立验证与迁移条件](design/20-typed-vm-retirement.md)。
+详细执行清单与未合并工作维护在私有台账。
 
 ## 工作如何跟踪
 

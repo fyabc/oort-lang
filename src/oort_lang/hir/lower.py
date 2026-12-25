@@ -115,6 +115,7 @@ class _FunctionState:
 class HirLowerer:
     def __init__(self):
         self.module: nodes.ModuleNode | None = None
+        self.discard_main_result = False  # An erased declaration can end the module.
         self._function_slots: dict[int, HirFunction] = {}
         self._next_function_index: int = 0
         self._states: list[_FunctionState] = []
@@ -359,7 +360,7 @@ class HirLowerer:
                     last = None
                     continue
                 last = self._lower_stmt(stmt)
-            if last is None:
+            if last is None or self.discard_main_result:
                 last = self._const(None, constants_source(statements))
             self._emit(Return(self._position_of(statements), last))
             return HirFunction(

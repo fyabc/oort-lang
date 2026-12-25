@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from ..hir.typed_link import TypedUnit
 
 _CACHE_SCHEMA = "oort-cache-v1"
-_CODEGEN_OPTIONS = ""  # reserved for target/optimization flags
+_CODEGEN_OPTIONS = "generic-declaration-order-v1"  # Invalidate stale main return values.
 _LOCK_STALE_SECONDS = 60.0
 _LOCK_WAIT_SECONDS = 30.0
 _LOCK_POLL_SECONDS = 0.01

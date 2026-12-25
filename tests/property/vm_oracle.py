@@ -1,28 +1,19 @@
-"""Compare two decoders and VMs on the very same compiler-produced bytes."""
+"""Check VM observations against a prediction or replay a legacy VM pair."""
 
 import contextlib
 import io
 import re
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 
-from oort_lang.bytecode import TypedCodeVM, read_linked_bundle
+from oort_lang.bytecode import read_linked_bundle
 from oort_lang.bytecode.serialize import read_obc
 from oort_lang.diagnostics.error_handler import CompilerErrorHandler
 from oort_lang.diagnostics.runtime_errors import OortRuntimeError
 from oort_lang.runtime.bytecode_vm import BytecodeVM
 from oort_lang.runtime.interpreter import ASTInterpreter
 from scripts.rust_vm_check import compile_to_linked_bundle, compile_to_obc
-
-
-@dataclass(frozen=True)
-class Outcome:
-    stdout: str
-    value: str | None = None
-    error: str | None = None
-    site: tuple[int, int] | None = None
-    detail: str = ""
+from tests.property.vm_cases import Outcome
 
 
 def category(message: str, cause: BaseException | None = None) -> str:
@@ -50,6 +41,8 @@ def category(message: str, cause: BaseException | None = None) -> str:
 
 
 def python_run(obc: Path, typed: bool) -> Outcome:
+    from oort_lang.bytecode import TypedCodeVM
+
     buf = io.StringIO()
     interpreter = ASTInterpreter(CompilerErrorHandler())
     try:
@@ -71,10 +64,11 @@ def python_run(obc: Path, typed: bool) -> Outcome:
         return Outcome(buf.getvalue(), error=f"python-{type(exc).__name__}", detail=repr(exc))
 
 
-def rust_run(binary: Path, obc: Path) -> Outcome:
+def rust_run(binary: Path, obc: Path, *, link_deps: list[Path] | None = None) -> Outcome:
+    command = [binary, obc] if link_deps is None else [binary, "--link", obc, *link_deps]
     try:
         proc = subprocess.run(
-            [binary, obc], capture_output=True, encoding="utf-8", timeout=5, check=False
+            command, capture_output=True, encoding="utf-8", timeout=5, check=False
         )
     except subprocess.TimeoutExpired:
         return Outcome("", error="timeout")
@@ -95,28 +89,45 @@ def rust_run(binary: Path, obc: Path) -> Outcome:
     return Outcome(proc.stdout, error=f"rust-exit-{proc.returncode}", detail=proc.stderr)
 
 
-def difference(py: Outcome, rs: Outcome, expected: str | None) -> str | None:
-    if py.error != expected or rs.error != expected:
-        return f"expected {expected}, python={py.error}, rust={rs.error}"
-    if py.stdout != rs.stdout:
+def difference(left: Outcome, right: Outcome, expected: str | None) -> str | None:
+    if left.error != expected or right.error != expected:
+        return f"expected {expected}, got {left.error} and {right.error}"
+    if left.stdout != right.stdout:
         return "stdout"
     if expected is None:
-        if py.value != rs.value:
+        if left.value != right.value:
             return "return value"
-    elif py.site is None or py.site != rs.site:
+    elif left.site is None or left.site != right.site:
         return "error position"
     return None
 
 
-def compare(source: str, expected: str | None, binary: Path, obc: Path) -> tuple[str, str] | None:
+def compare(
+    source: str, expected: Outcome | str | None, binary: Path, obc: Path, *, rust_only: bool = False
+) -> tuple[str, str] | None:
     typed = source.startswith("#lang oort-core\n")
+    if rust_only and not isinstance(expected, Outcome):
+        raise ValueError("Rust-only checks require a model prediction")
     try:
         (compile_to_linked_bundle if typed else compile_to_obc)(source, obc)
     except (Exception, SystemExit) as exc:
         return f"compile-{type(exc).__name__}", repr(exc)
-    py = python_run(obc, typed)
     rs = rust_run(binary, obc)
-    reason = difference(py, rs, expected)
-    if reason:
-        return reason, f"Python: {py!r}\nRust:   {rs!r}"
+    if not isinstance(expected, Outcome):
+        # Standalone .ort replay from before predictions were saved.
+        py = python_run(obc, typed)
+        reason = difference(py, rs, expected)
+        return (reason, f"Python: {py!r}\nRust:   {rs!r}") if reason else None
+
+    actual = {"Rust": rs}
+    if not rust_only:
+        actual["Python"] = python_run(obc, typed)
+    failures = []
+    for backend, result in actual.items():
+        reason = difference(expected, result, expected.error)
+        if reason:
+            failures.append(f"{backend}: {reason}")
+    if failures:
+        details = [f"Model: {expected!r}", *(f"{k}: {v!r}" for k, v in actual.items())]
+        return ", ".join(failures), "\n".join(details)
     return None

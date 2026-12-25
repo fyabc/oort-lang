@@ -2157,6 +2157,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
             if any(param.name not in bindings for param in scheme.params):
                 return None
             self.expect(expected, substitute(body, bindings), node, message)
+            node.metadata["generic_args"] = tuple(bindings[param.name] for param in scheme.params)
             return self._record(node, expected)
         return None
 

@@ -57,6 +57,8 @@ class TypedUnit:
     constructors: set[str]
     adts: set[str]
     imports: tuple[TypedImportRef, ...] = ()
+    # Source names erased by monomorphization, for diagnostics only.
+    generic_functions: frozenset[str] = frozenset()
 
 
 def _module_id(path: Path | None, root_dir: Path | None) -> str:
@@ -195,6 +197,12 @@ def load_typed_units(
                 imports.append(TypedImportRef(dependency.module_id, "module", alias))
                 continue
             for source_name, local_alias in stmt.names.items():
+                if source_name in dependency.generic_functions:
+                    raise UnsupportedSyntax(
+                        f"Typed HIR backend does not support importing generic function "
+                        f"'{source_name}' from '{dependency.module_id}'.",
+                        stmt.position,
+                    )
                 if source_name in dependency.functions:
                     symbols[local_alias or source_name] = dep_symbols[source_name]
                     imports.append(TypedImportRef(dependency.module_id, "function", source_name))
@@ -220,6 +228,11 @@ def load_typed_units(
         for stmt in ast.body.statements:
             if isinstance(stmt, nodes.ClassDef):
                 class_modules[stmt.metadata["class_type"].origin] = module_id
+        generic_functions = frozenset(
+            stmt.name
+            for stmt in ast.body.statements
+            if isinstance(stmt, nodes.FunctionDef) and stmt.type_params
+        )
         module = lower_typed_module(
             ast,
             module_functions,
@@ -250,6 +263,7 @@ def load_typed_units(
             constructors,
             adts,
             tuple(dict.fromkeys(imports)),
+            generic_functions,
         )
         if path is not None:
             active.discard(path)

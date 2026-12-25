@@ -40,13 +40,13 @@ from ..runtime.objects import (
 from ..runtime.type_system import OortType
 from ..source.source_position import SourcePosition
 from .typed_artifact import encode_linked_bundle
-from .typed_vm import TypedCodeVM
 
 if TYPE_CHECKING:
     from ..runtime.environment import Environment
     from ..runtime.interpreter import ASTInterpreter
     from ..runtime.native import NativeContext
     from .typed_compile import TypedProgram, TypedProto
+    from .typed_vm import TypedCodeVM
 
 _BOUNDARY_POSITION = SourcePosition.from_location(1, 0, "", filename="<boundary>")
 
@@ -233,7 +233,8 @@ class TypedBoundaryFunction(OortNativeFunction):
         for index, (ty, arg) in enumerate(zip(self.expected, arguments, strict=True)):
             _guard(ty, arg, f"'{self.proto.name}' argument {index}", position)
 
-        if isinstance(self.callee, TypedCodeVM):
+        # Native exports are callables. Only the Python fallback has a VM to invoke.
+        if not callable(self.callee):
             copied = [_copy_value(arg) for arg in arguments]
             result = self.callee.invoke(self.proto, copied, position)
         else:
@@ -246,7 +247,7 @@ class TypedBoundaryFunction(OortNativeFunction):
 
         return_type = self.proto.types[self.proto.ret_type]
         _guard(return_type, result, f"'{self.proto.name}' return value", position)
-        return _copy_value(result) if isinstance(self.callee, TypedCodeVM) else result
+        return result if callable(self.callee) else _copy_value(result)
 
 
 def execute_core_module(
@@ -260,6 +261,8 @@ def execute_core_module(
         native = _rust_exports(program)
         vm = None
         if native is None:
+            from .typed_vm import TypedCodeVM
+
             vm = TypedCodeVM(interpreter)
             vm.run(program)
         protos = {proto.name: proto for proto in program.functions}

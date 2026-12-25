@@ -117,6 +117,12 @@ jobs:
           OORT_CORE_VM=python uv run --frozen python -m pytest tests/integration/test_boundary.py -q
           OORT_CORE_VM=rust uv run --frozen python -m pytest tests/integration/test_boundary.py -q
 
+      - name: Verify Rust semantics without the Python typed VM
+        env:
+          PYTHONPATH: ${{ github.workspace }}/rust/target/python
+          OORT_CORE_VM: rust
+        run: uv run --frozen --with hypothesis python -m pytest tests/property/test_rust_semantics.py -q -m ""
+
   slow:
     name: Slow tests
     runs-on: ubuntu-latest

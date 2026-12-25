@@ -35,7 +35,6 @@ from oort_lang.bytecode import (
     write_typed_obc,
 )
 from oort_lang.bytecode.serialize import write_obc
-from oort_lang.bytecode.typed_vm import TypedCodeVM
 from oort_lang.diagnostics.error_handler import CompilerErrorHandler
 from oort_lang.diagnostics.runtime_errors import OortRuntimeError
 from oort_lang.hir import lower_module, lower_typed_module
@@ -781,12 +780,7 @@ print(lib_lambda(), main_lambda())
 
 def python_typed_stdout(source: str) -> str:
     typed = lower_typed_module(build_ast(source))
-    program = compile_typed_module(typed)
-    interpreter = ASTInterpreter(CompilerErrorHandler())
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf), interpreter.runtime.activate():
-        TypedCodeVM(interpreter).run(program)
-    return buf.getvalue()
+    return python_program_stdout(compile_typed_module(typed))
 
 
 def compile_to_typed_obc(source: str, path: Path) -> None:
@@ -810,6 +804,8 @@ def compile_to_linked_bundle(source: str, path: Path) -> None:
 
 
 def python_program_stdout(program) -> str:
+    from oort_lang.bytecode.typed_vm import TypedCodeVM
+
     interpreter = ASTInterpreter(CompilerErrorHandler())
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf), interpreter.runtime.activate():
@@ -983,6 +979,8 @@ def python_error(source: str, *, typed: bool):
 
     interpreter = ASTInterpreter(CompilerErrorHandler())
     if typed:
+        from oort_lang.bytecode.typed_vm import TypedCodeVM
+
         program = compile_typed_module(lower_typed_module(build_ast(source)))
         vm = TypedCodeVM(interpreter)
     else:

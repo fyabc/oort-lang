@@ -9,7 +9,7 @@
 - **implementation**：编译器与运行时的现行实现、构建和调试方法。
 
 [文档维护规则](https://github.com/fyabc/oort-lang/blob/main/CONTRIBUTING.md#文档维护规则)
-说明哪些改动需要更新哪些页面。阅读 15、17、18、19 时，当前代码路径统一查
+说明哪些改动需要更新哪些页面。阅读 15、17、18、19、20 时，当前代码路径统一查
 [类型化后端实现笔记](../implementation/10-typed-backend.md)。
 
 | 文档 | 主题 |
@@ -33,6 +33,7 @@
 | [17-boundary-ffi.md](17-boundary-ffi.md) | 跨方言边界与 FFI：object→core 调用、值/守卫/blame、B1 与 B3 的选型、C FFI 预研 |
 | [18-typed-adt.md](18-typed-adt.md) | typed ADT（S4）：名义类型、构造器、match、布局、泛型阶段与序列化取舍 |
 | [19-typed-module-abi.md](19-typed-module-abi.md) | typed module ABI：artifact、export/import、符号重定位、loader 与 P1c 阶段记录 |
+| [20-typed-vm-retirement.md](20-typed-vm-retirement.md) | Python typed VM 退役条件、独立语义验证与迁移顺序 |
 
 ## 使用注意
 

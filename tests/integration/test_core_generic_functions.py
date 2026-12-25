@@ -160,3 +160,36 @@ def test_shared_instantiations_are_deduplicated():
     assert not any(function.hir.name == "id" for function in typed.functions), (
         "the generic declaration itself must not lower"
     )
+
+
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_generic_specializations_preserve_main_value(target):
+    compiler = get_compiler(["-t", target, "NOT_EXIST"])
+    assert compiler.run_string("#lang oort-core\ndef id[T](x: T) -> T { x }\nid(2)\n") == 2
+
+
+@pytest.mark.parametrize("target", ["vm", "tvm"])
+def test_erased_generic_declaration_has_unit_result(target):
+    compiler = get_compiler(["-t", target, "NOT_EXIST"])
+    assert compiler.run_string("#lang oort-core\n2\ndef id[T](x: T) -> T { x }\n") is None
+
+
+def test_typed_generic_value_diagnostic(caplog):
+    compiler = get_compiler("NOT_EXIST -t tvm")
+    with pytest.raises(CompilerError):
+        compiler.run_string(
+            "#lang oort-core\ndef id[T](x: T) -> T { x }\nval f: (Int) -> Int = id\nf(5)\n"
+        )
+    assert "does not support using generic function 'id' as a value" in caplog.text
+
+
+def test_typed_generic_import_diagnostic(tmp_path, caplog):
+    (tmp_path / "lib.ort").write_text(
+        "#lang oort-core\ndef id[T](x: T) -> T { x }\n", encoding="utf-8"
+    )
+    main = tmp_path / "main.ort"
+    main.write_text('#lang oort-core\nfrom "./lib" import id\nid(2)\n', encoding="utf-8")
+    compiler = get_compiler(["-t", "tvm", "NOT_EXIST", str(main)])
+    with pytest.raises(CompilerError):
+        compiler.run_file(main)
+    assert "does not support importing generic function 'id'" in caplog.text

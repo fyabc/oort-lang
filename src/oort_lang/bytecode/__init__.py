@@ -2,6 +2,8 @@
 
 """Shared 32-bit bytecode: code objects, compiler, opcodes and disassembler."""
 
+from typing import TYPE_CHECKING
+
 from .code import (
     BytecodeModule,
     CallSpec,
@@ -45,7 +47,19 @@ from .typed_compile import TypedProgram, TypedProto, compile_typed_module
 from .typed_disasm import disassemble_typed_program
 from .typed_opcodes import TypedOp
 from .typed_serialize import read_typed_obc, write_typed_obc
-from .typed_vm import TypedCodeFunction, TypedCodeVM
+
+if TYPE_CHECKING:
+    from .typed_vm import TypedCodeFunction, TypedCodeVM
+
+
+def __getattr__(name: str):
+    # Compiling or reading a bundle must not require the Python typed VM.
+    if name in {"TypedCodeFunction", "TypedCodeVM"}:
+        from . import typed_vm
+
+        return getattr(typed_vm, name)
+    raise AttributeError(name)
+
 
 __all__ = [
     "BINARY_OPCODES",

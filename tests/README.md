@@ -34,21 +34,24 @@ CI 有独立的 `Slow tests` job。新增超过约 5 秒的测试时使用该标
 ```bash
 cargo build --manifest-path rust/Cargo.toml --locked --release --bin oort-vm
 uv run --frozen --with hypothesis python -m tests.property.vm_fuzz --seed 20261226 --examples 6
+uv run --frozen --with hypothesis python -m tests.property.vm_fuzz --rust-only --seed 81357 --examples 32
 uv run --frozen --with hypothesis python -m tests.property.vm_fuzz --family slices --family write --seed 17 --examples 100
 ```
 
-`--examples` 是每组的生成预算。每组由种子和组名独立确定随机序列，关闭本地样例数据库。
+`--examples` 是每组的生成预算。[搜索脚本](property/vm_fuzz.py)按种子和组名分别初始化随机序列，关闭本地样例数据库。
 Hypothesis 版本会影响生成和缩减过程，日志首行记录版本。换版本时优先用保存的源文件复现。
 
-- [生成器](property/vm_fuzz.py)限制表达式规模、列表长度和循环次数。动态与类型化路径都覆盖
+- [生成器与预期模型](property/vm_cases.py)限制表达式规模、列表长度和循环次数。动态与类型化路径都覆盖
   整数表达式、条件分支、浮点整除与取模、函数内除零。类型化路径另测 Unicode 和列表切片、
   别名写入、闭包排序、泛型与 ADT 匹配、越界读写、缺键、零步长和扩展切片长度不匹配。
-- [比较逻辑](property/vm_oracle.py)对每份源码编译一次。Python 和 Rust 分别读取同一份
-  动态字节码或已链接的 typed bundle。成功时比较标准输出与最终值的显示文本，失败时
+- [比较逻辑](property/vm_oracle.py)对每份源码编译一次。模型在编译前从原始数据算出预期，
+  Python 和 Rust 分别读取同一份动态字节码或 typed bundle，各自与预期比较。
+  `--rust-only` 跳过两个 Python VM，仍使用 Python 前端。成功时比较标准输出与最终值的显示文本，失败时
   比较错误前的输出、预期错误类别和最内层行列。两个后端意外地同时成功或同时报错也算失败。
   编译拒绝、宿主异常、Rust 异常退出或超时都会使测试失败。
 - 每组发现差异后，Hypothesis 在该组生成规则内缩小输入，保留同类差异。命令打印源码、
-  两端结果和回放参数，默认写入 `rust/target/fuzz/<组名>-<种子>.ort`，可用 `--output`
+  预期、实测结果和回放参数。默认保存 `rust/target/fuzz/<组名>-<种子>.ort`
+  和同名的 `.expected.json`（含源码副本和预期），可用 `--output`
   换目录。任一组失败时命令返回非零。将修复后的反例加入 `scripts/rust_vm_check.py`
   或相应的回归测试，避免依赖某个版本的随机序列。
 
@@ -56,11 +59,20 @@ Hypothesis 版本会影响生成和缩减过程，日志首行记录版本。换
 回放只用于可信的、会终止的单文件程序。Python 参照 VM 在进程内执行，Rust 子进程限时 5 秒。
 
 ```bash
-uv run --frozen --with hypothesis python -m tests.property.vm_fuzz --replay rust/target/fuzz/write-17.ort --expect index
+uv run --frozen --with hypothesis python -m tests.property.vm_fuzz --replay rust/target/fuzz/write-17.ort --rust-only
 ```
 
-正常程序回放时省略 `--expect`。出错程序按日志传入 `zero`、`index`、`key`、`step` 或
-`length`。共享前端与编译器产生的相同错误可能逃过对拍，语言规范测试仍须保留。
+回放会核对源码与保存的副本。只有旧版单独的 `.ort` 时，省略 `--rust-only` 走双端对拍，
+出错程序另传 `--expect` 和 `zero`、`index`、`key`、`step` 或 `length`。
+
+[独立验证](property/test_rust_semantics.py)还检查五组多模块程序的手写预期，并在新进程
+禁止导入 Python typed VM。构建 release CLI 后运行下列命令，`-m ""` 包含慢测试。
+跨方言一项还需要可加载的 PyO3 扩展和 `OORT_CORE_VM=rust`。覆盖边界见
+[退役条件](../docs/design/20-typed-vm-retirement.md)。
+
+```bash
+uv run --frozen --with hypothesis python -m pytest tests/property/test_rust_semantics.py -q -m ""
+```
 
 ## 编写约定
 

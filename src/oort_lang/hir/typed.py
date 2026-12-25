@@ -1374,7 +1374,7 @@ def _monomorphize_generics(module: nodes.ModuleNode, salt: str = "") -> None:
         return
 
     memo: dict[tuple[str, tuple[str, ...]], str] = {}
-    added: list[nodes.FunctionDef] = []
+    instances: dict[str, list[nodes.FunctionDef]] = {name: [] for name in declarations}
 
     def instantiate(decl: nodes.FunctionDef, args: tuple) -> str:
         base = decl.name
@@ -1399,7 +1399,7 @@ def _monomorphize_generics(module: nodes.ModuleNode, salt: str = "") -> None:
             clone.metadata["type_obj"] = signature
             clone.metadata["type"] = describe_type(signature)
         _substitute_metadata(clone, bindings)
-        added.append(clone)
+        instances[base].append(clone)
         # The copy's body may call the same (or other) generics; its recorded
         # instantiations were substituted alongside the metadata above.
         walk_calls(clone)
@@ -1407,6 +1407,13 @@ def _monomorphize_generics(module: nodes.ModuleNode, salt: str = "") -> None:
 
     def walk_calls(root: nodes.ASTNode) -> None:
         """Redirect generic calls under ``root`` to instantiations."""
+
+        if (
+            isinstance(root, nodes.Name)
+            and root.id in declarations
+            and "generic_args" in root.metadata
+        ):
+            _reject(root, f"using generic function '{root.id}' as a value")
 
         if (
             isinstance(root, nodes.Call)
@@ -1436,13 +1443,19 @@ def _monomorphize_generics(module: nodes.ModuleNode, salt: str = "") -> None:
         for child in root.children():
             _substitute_metadata(child, bindings)
 
-    kept: list[nodes.ASTNode] = []
+    for stmt in module.body.statements:
+        if not (isinstance(stmt, nodes.FunctionDef) and stmt.type_params):
+            walk_calls(stmt)
+
+    # A declaration resets the main result to Unit. Appending specializations
+    # after a trailing expression would silently discard that expression.
+    rewritten: list[nodes.ASTNode] = []
     for stmt in module.body.statements:
         if isinstance(stmt, nodes.FunctionDef) and stmt.type_params:
-            continue  # Replaced by its instantiations.
-        walk_calls(stmt)
-        kept.append(stmt)
-    module.body.statements = [*kept, *added]
+            rewritten.extend(instances[stmt.name])
+        else:
+            rewritten.append(stmt)
+    module.body.statements = rewritten
 
 
 def _main_return_type(
@@ -1517,6 +1530,9 @@ def lower_typed_module(
     """
 
     module = _user_module(module)
+    # Even an unused generic (erased entirely) ends the module with Unit.
+    last = module.body.statements[-1] if module.body.statements else None
+    ends_in_generic = isinstance(last, nodes.FunctionDef) and bool(last.type_params)
     _monomorphize_generics(module, salt=instantiation_salt)
     global_types = _validate_module(
         module, allow_top_level=allow_top_level, reject_reason=top_level_reject_reason
@@ -1537,6 +1553,7 @@ def lower_typed_module(
     for stmt in module.body.statements:
         if isinstance(stmt, nodes.ClassDef):
             lowerer.symbols[stmt.name] = f"<class:{instantiation_salt}:{stmt.name}>"
+    lowerer.discard_main_result = ends_in_generic
     hir = lowerer.lower(module)
 
     typed_functions: list[TypedFunction] = []
