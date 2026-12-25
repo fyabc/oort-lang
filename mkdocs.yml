@@ -136,6 +136,7 @@ nav:
       - 两种方言共享 Rust 运行时: design/21-shared-runtime.md
   - 实现:
       - 实现笔记: implementation/index.md
+      - 从源码到 Rust VM: implementation/11-execution-map.md
       - 参考资料: implementation/00-references.md
       - 语法设计: implementation/01-syntax-design.md
       - 解析器: implementation/02-parser.md

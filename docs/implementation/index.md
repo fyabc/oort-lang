@@ -7,6 +7,7 @@
 
 | 文档 | 内容 |
 |------|------|
+| [11-execution-map.md](11-execution-map.md) | **从这里开始**。按执行入口定位代码，跟踪列表写入和闭包计数器 |
 | [00-references.md](00-references.md) | 参考资料与阅读清单 |
 | [01-syntax-design.md](01-syntax-design.md) | 语法设计：字面量、声明、函数、闭包 |
 | [02-parser.md](02-parser.md) | ANTLR 词法/语法 + Pratt 表达式解析，错误报告 |

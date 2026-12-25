@@ -13,10 +13,10 @@ source
        oort-object -> Pass1Analyzer
        oort-core   -> CoreAnalyzer(Pass1 + CoreTypeChecker)
   -> semantic_analyze()                 # 诊断统一上报
-  -> ModuleLoader.execute_entry()       # 复用树遍历解释器
+  -> 按目标选择树遍历、动态字节码或 typed 路径
 ```
 
-`Compiler._run_input`、`compile_unit_details` 与 `ReplSession._submit` 都走
+检查后的分流见[执行地图](11-execution-map.md)。`Compiler._run_input`、`compile_unit_details` 与 `ReplSession._submit` 都走
 `make_semantic_analyzer`，不再各自构造 `Pass1Analyzer`。
 
 ## 分析器
