@@ -47,7 +47,9 @@ from oort_lang.bytecode import compile_typed_module, write_typed_obc
 from oort_lang.hir import lower_typed_module
 from tests.helpers import build_ast, get_compiler
 
-DEFAULT_RUST_BIN = ROOT / "rust" / "target" / "release" / "oort-vm.exe"
+DEFAULT_RUST_BIN = (
+    ROOT / "rust" / "target" / "release" / ("oort-vm.exe" if sys.platform == "win32" else "oort-vm")
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -402,6 +404,43 @@ def _embedding(repeat: int) -> dict[str, float]:
     return {k: statistics.median(v) for k, v in samples.items()}
 
 
+def _echo_probes(env, interpreter, inputs, repeat):
+    """Measure the shared guards and one-way conversions on validated data."""
+    from oort_lang.bytecode.typed_boundary import _BOUNDARY_POSITION, _copy_value, _guard
+    from oort_lang.bytecode.typed_vm import TypedCodeVM
+
+    echo = env.values["echo"].value
+    result = echo(interpreter, inputs)
+    env.values["save"].value(interpreter, inputs)
+
+    def guards():
+        _guard(echo.expected[0], inputs[0], "'echo' argument 0", _BOUNDARY_POSITION)
+        _guard(
+            echo.proto.types[echo.proto.ret_type], result, "'echo' return value", _BOUNDARY_POSITION
+        )
+
+    def without_guards(name, args):
+        fn = env.values[name].value
+        if isinstance(fn.callee, TypedCodeVM):
+            copied = [_copy_value(v) for v in args]
+            return _copy_value(fn.callee.invoke(fn.proto, copied, _BOUNDARY_POSITION))
+        return fn.callee(args)
+
+    probes = {"echo_guards": guards}
+    for name, args, expected in [
+        ("consume", tuple(inputs), len(inputs[0].value)),
+        ("emit", (), inputs[0].host_value),
+        ("echo", tuple(inputs), inputs[0].host_value),
+    ]:
+        if without_guards(name, args).host_value != expected:
+            raise RuntimeError(f"incorrect conversion probe: {name}")
+        probes[f"{name}_unguarded"] = lambda name=name, args=args: without_guards(name, args)
+    return {
+        name: statistics.median(timeit.repeat(op, repeat=repeat, number=30)) * 1e6 / 30
+        for name, op in probes.items()
+    }
+
+
 def _boundary_comparison(repeat: int) -> dict[str, dict[str, float]]:
     """Time identical object-side calls after both backends are initialized."""
     from oort_lang.bytecode import read_linked_bundle
@@ -416,7 +455,13 @@ def _boundary_comparison(repeat: int) -> dict[str, dict[str, float]]:
         source = Path(temp) / "rules.ort"
         source.write_text(
             (ROOT / "rust/oort-vm/examples/rules.ort").read_text(encoding="utf-8")
-            + "\ndef add(a: Int, b: Int) -> Int { a + b }\n",
+            + """
+def add(a: Int, b: Int) -> Int { a + b }
+var saved: List[Float] = [0.0]
+def save(xs: List[Float]) -> Unit { saved = xs }
+def consume(xs: List[Float]) -> Int { len(xs) }
+def emit() -> List[Float] { saved }
+""",
             encoding="utf-8",
         )
         bundle = source.with_suffix(".obc")
@@ -436,7 +481,7 @@ def _boundary_comparison(repeat: int) -> dict[str, dict[str, float]]:
         interpreter = ASTInterpreter(CompilerErrorHandler())
         env = Environment()
         with interpreter.runtime.activate(), patch.dict(os.environ, OORT_CORE_VM=backend):
-            execute_core_module(env, interpreter, program, tuple(cases))
+            execute_core_module(env, interpreter, program, (*cases, "save", "consume", "emit"))
             for name, (args, expected, n) in cases.items():
                 fn = env.values[name].value
                 inputs = [wrap_value(arg) for arg in args]
@@ -448,6 +493,9 @@ def _boundary_comparison(repeat: int) -> dict[str, dict[str, float]]:
                 )
                 samples = timer.repeat(repeat, n)
                 rows[name][backend] = statistics.median(samples) * 1e6 / n
+            probes = _echo_probes(env, interpreter, [wrap_value(data)], repeat)
+            for name, us in probes.items():
+                rows.setdefault(name, {})[backend] = us
     return rows
 
 

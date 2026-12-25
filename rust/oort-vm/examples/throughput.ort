@@ -1,0 +1,130 @@
+#lang oort-core
+
+from "./rules" import classify
+
+def constant(t: Float, r: Float) -> Int { 1 }
+
+def ingest(ts: List[Float], rs: List[Float]) -> Int { len(ts) + len(rs) }
+
+def batch(ts: List[Float], rs: List[Float]) -> Int {
+    val n = len(ts)
+    var i = 0
+    var total = 0
+    while i < n {
+        total = total + classify(ts[i], rs[i])
+        i = i + 1
+    }
+    total
+}
+
+var temps: List[Float] = [0.0]
+var ratios: List[Float] = [0.0]
+
+def preload(ts: List[Float], rs: List[Float]) -> Unit {
+    temps = ts
+    ratios = rs
+}
+
+def resident() -> Int { batch(temps, ratios) }
+
+# Preserve the traversal and accumulation but replace classify with one comparison.
+def scan() -> Int {
+    val ts = temps
+    val rs = ratios
+    val n = len(ts)
+    var i = 0
+    var total = 0
+    while i < n {
+        total = total + if ts[i] < rs[i] { 1 } else { 0 }
+        i = i + 1
+    }
+    total
+}
+
+# All kernels compute 1 + ... + n. Keep calls inside the VM.
+def integers(n: Int) -> Int {
+    var i = 0
+    var total = 0
+    while i < n {
+        total = total + (i + 1)
+        i = i + 1
+    }
+    total
+}
+
+def floats(n: Float) -> Float {
+    var i = 0.0
+    var total = 0.0
+    while i < n {
+        total = total + (i + 1.0)
+        i = i + 1.0
+    }
+    total
+}
+
+def inc(i: Int) -> Int { i + 1 }
+
+def plain(n: Int) -> Int {
+    var i = 0
+    var total = 0
+    while i < n {
+        total = total + inc(i)
+        i = i + 1
+    }
+    total
+}
+
+def descend(i: Int, depth: Int) -> Int {
+    if depth == 0 { i + 1 } else { descend(i, depth - 1) }
+}
+
+def recursive(n: Int) -> Int {
+    var i = 0
+    var total = 0
+    while i < n {
+        total = total + descend(i, 3)
+        i = i + 1
+    }
+    total
+}
+
+def closure(n: Int) -> Int {
+    val step = 1
+    val add = do(x: Int) -> Int { x + step }
+    var i = 0
+    var total = 0
+    while i < n {
+        total = total + add(i)
+        i = i + 1
+    }
+    total
+}
+
+class Adder {
+    val step: Int = 1
+    def add(i: Int) -> Int { i + this.step }
+}
+
+def method(n: Int) -> Int {
+    val a = Adder()
+    var i = 0
+    var total = 0
+    while i < n {
+        total = total + a.add(i)
+        i = i + 1
+    }
+    total
+}
+
+enum Item { Entry(x: Int) }
+
+def adt(n: Int) -> Int {
+    var i = 0
+    var total = 0
+    while i < n {
+        val item = Entry(i)
+        total = total + match item { Entry(x) => x + 1 }
+        i = i + 1
+    }
+    total
+}

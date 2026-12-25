@@ -78,7 +78,8 @@ make 等价目标：`benchmark-json`、`benchmark-reference-json`、
 `benchmark-report`、`benchmark-report-check`。生成器只读取 JSON；只有
 `history.json` 的历史里程碑元数据是人工维护的。
 
-类型化路径（M2–M4）单独生成，追加/替换 RESULTS 第 6 节；该节不进入门禁：
+类型化路径单独生成，追加或替换 RESULTS 第 6 节。已退役的 M2 解释器只在读取
+包含该项的历史数据时展示。该节不进入门禁。
 
 ```bash
 uv run python benchmarks/typed_run.py --repeat 5 --json > typed.json
@@ -110,6 +111,38 @@ uv run --frozen python benchmarks/boundary_run.py --embed --repeat 5 --json
 `echo_empty`、`echo_12` 和 `echo_1024` 对比不同长度浮点列表的往返开销，
 包含调度、类型检查和双向复制。与上面的端到端数据分开解读。
 
+### 类型化 VM 吞吐与堆分配
+
+从仓库根目录构建两个独立的 release 程序，确保计时期间没有分配计数器。
+每次修改 Rust VM 后重新构建。Python 驱动每次从源码编译两个临时 bundle。
+
+```bash
+cargo build --manifest-path rust/Cargo.toml --locked --release --example typed_perf --example typed_heap
+uv run --frozen python benchmarks/throughput.py --rows 200000 --repeat 5
+```
+
+加 `--json` 可保存每轮纳秒数、每条记录的中位耗时、校验和及分配数据。仅作本地诊断，
+不向 CI 引入计时门禁。每个算例先预热一次，整轮计时一次，排除编译、加载、绑定、
+输入构造和进程启动。每轮必须通过结果校验，缺行、重复行或校验和不符都会使脚本失败。
+
+| 分类算例 | 计时范围 |
+|---|---|
+| `python.scalar` / `vm.scalar` | 宿主遍历预构造的参数对，逐条调用 `classify` 并累加返回值 |
+| `python.batch` / `vm.batch` | 一次传入两个等长浮点列表，函数内用下标遍历并累加。VM 包含输入复制 |
+| `vm.resident` | 事先将相同两列存入 VM 全局槽，计时调用同一个批量函数 |
+| `vm.constant` / `vm.ingest` | 逐条调用常量函数，或整批传入两列只取长度。两者仍含调用及返回开销 |
+| `vm.scan` | 遍历已预载的两列，每行只比较两个浮点数并累加判断结果 |
+| `native.classify` | 原生 Rust 在两列切片上调用相同的分类规则并求和 |
+
+[其他算例](../rust/oort-vm/examples/throughput.ort)在一次调用内计算 1 到 n 的和，
+区分整数、浮点、普通函数、固定深度递归、捕获闭包、方法和单构造器 ADT。
+Python 用带槽的数据类和模式匹配模拟 ADT。原生 Rust 使用机器整数，允许编译器内联
+和消除临时对象，循环用 `black_box` 防止求和被整个折叠。只比较这里的有界输入。
+
+`typed_heap` 预热后另跑一轮，统计 Rust 全局分配器的成功分配和重分配次数，
+以及相对调用前的最大存活请求字节增量。计数包含宿主适配层。预载数据、已复用的帧、
+进程驻留内存及 CPython 堆均不计入增量。零增量仍可能持有大量常驻数据。
+
 ### Python 与 Rust 的 object → core 调用
 
 按 [B3 实现笔记](../docs/implementation/10-typed-backend.md#b3-进程内-rust-边界) 构建扩展并设置 `PYTHONPATH`，然后运行
@@ -123,6 +156,11 @@ uv run --frozen python benchmarks/boundary_run.py --b3 --repeat 5 --check
 报告各轮单次平均耗时的中位数，单位 µs。`--check` 是手动相对性能门禁，
 整数加法和 12 个月窗口计算两项的 Rust 耗时都须小于 Python typed VM。
 分类和 1024 项浮点列表原样返回另列供诊断。默认四路径模式仍固定用 Python 测 B1。
+
+对同一份已校验的浮点列表，`echo_guards` 单测输入和输出的 Python 类型检查。
+`consume_unguarded` 接收列表并返回长度，`emit_unguarded` 返回预先保存的列表，
+`echo_unguarded` 测完整往返。这三项仅在基准内部跳过 Python 桩的守卫，
+仍包含转换和一次 VM 调用。各项独立采样，不能直接相加。正常调用的守卫保持开启。
 
 ### 编译缓存冷/热（诊断）
 

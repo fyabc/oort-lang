@@ -5,7 +5,6 @@
 Runs the same scalar ``oort-core`` workloads on:
 
 - the existing kind=0 bytecode VM (baseline),
-- the typed HIR interpreter (M2),
 - the typed bytecode VM (M3, Python),
 - the Rust typed-bytecode VM (M4, kind=1).
 
@@ -36,7 +35,6 @@ if str(ROOT) not in sys.path:
 from oort_lang.bytecode import TypedCodeVM, compile_module, compile_typed_module, write_typed_obc
 from oort_lang.diagnostics.error_handler import CompilerErrorHandler
 from oort_lang.hir import lower_module, lower_typed_module
-from oort_lang.hir.typed_exec import TypedInterpreter
 from oort_lang.runtime.bytecode_vm import BytecodeVM
 from oort_lang.runtime.interpreter import ASTInterpreter
 from tests.helpers import build_ast
@@ -67,7 +65,9 @@ loop(20000)
 }
 
 EMPTY = "#lang oort-core\n0\n"
-DEFAULT_RUST_BIN = ROOT / "rust" / "target" / "release" / "oort-vm.exe"
+DEFAULT_RUST_BIN = (
+    ROOT / "rust" / "target" / "release" / ("oort-vm.exe" if sys.platform == "win32" else "oort-vm")
+)
 
 
 def _git_commit() -> str:
@@ -101,12 +101,10 @@ def _python_runtimes(source: str, repeat: int) -> dict[str, float]:
     typed_code = compile_typed_module(typed)
 
     vm = BytecodeVM(ASTInterpreter(CompilerErrorHandler()))
-    hir = TypedInterpreter(ASTInterpreter(CompilerErrorHandler()))
     tvm = TypedCodeVM(ASTInterpreter(CompilerErrorHandler()))
 
     return {
         "vm": _median_ms(lambda: vm.run(erased), repeat),
-        "typed-hir": _median_ms(lambda: hir.run(typed), repeat),
         "typed-bc": _median_ms(lambda: tvm.run(typed_code), repeat),
     }
 

@@ -57,6 +57,8 @@ def render(typed: dict[str, Any]) -> str:
         "|---|---:|---:|---|",
     ]
     for runtime in ("vm", "typed-hir", "typed-bc", "rust-typed"):
+        if runtime not in exec_ms:
+            continue
         label, note = LABELS[runtime]
         values = exec_ms.get(runtime) or {}
         lines.append(
@@ -66,15 +68,9 @@ def render(typed: dict[str, Any]) -> str:
     typed_bc_ratio = _ratio(exec_ms, "typed-bc", "vm")
     rust_speedup = _ratio(exec_ms, "vm", "rust-typed")
     if typed_bc_ratio:
-        lines.append(
-            f"Python typed 字节码相对 kind=0 VM：**{typed_bc_ratio}**（仍更慢，"
-            "类型断言与解码开销；M3 只验证 ABI）。"
-        )
+        lines.append(f"Python typed 字节码与 kind=0 VM 的耗时比为 **{typed_bc_ratio}**。")
     if rust_speedup:
-        lines.append(
-            f"Rust typed 字节码比 kind=0 VM 快 **{rust_speedup}**（exec 口径；"
-            "标量已未装箱，函数边界仍用 boxed 值）。"
-        )
+        lines.append(f"kind=0 VM 与 Rust typed 字节码的耗时比为 **{rust_speedup}**（exec 口径）。")
     lines.extend(
         [
             "",
