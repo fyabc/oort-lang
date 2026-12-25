@@ -366,13 +366,13 @@ fn binary(op: u32, lhs: &Value, rhs: &Value) -> VResult<Value> {
                 if b == 0.0 {
                     return Err("division or modulo by zero".into());
                 }
-                Value::Float((a / b).floor())
+                Value::Float(float_divmod(a, b).0)
             }
             MOD => {
                 if b == 0.0 {
                     return Err("modulo by zero".into());
                 }
-                Value::Float(a - b * (a / b).floor())
+                Value::Float(float_divmod(a, b).1)
             }
             _ => return Err(format!("unsupported float operator {op}")),
         });
@@ -387,6 +387,30 @@ fn binary(op: u32, lhs: &Value, rhs: &Value) -> VResult<Value> {
         "Type '{}' does not support operator",
         type_name(lhs)
     ))
+}
+
+/// Both VMs check for a zero divisor before calling this helper.
+/// Derive the quotient from the remainder: rounding a / b first can cross
+/// an integer boundary (e.g. 1.0 / 0.1 rounds to 10.0).
+pub(crate) fn float_divmod(a: f64, b: f64) -> (f64, f64) {
+    let mut r = a % b;
+    let mut q = (a - r) / b;
+    if r == 0.0 {
+        r = 0.0_f64.copysign(b);
+    } else if (r < 0.0) != (b < 0.0) {
+        r += b;
+        q -= 1.0;
+    }
+    // The reconstructed quotient can be just below its integral value.
+    let floor = q.floor();
+    let quotient = if q == 0.0 {
+        0.0_f64.copysign(a / b)
+    } else if q - floor > 0.5 {
+        floor + 1.0
+    } else {
+        floor
+    };
+    (quotient, r)
 }
 
 pub(crate) fn floor_div(a: i64, b: i64) -> i64 {
@@ -944,6 +968,17 @@ mod tests {
         assert_eq!(crate::opcodes::name(ADD), Some("ADD"));
         assert_eq!(crate::opcodes::name(0), None);
         assert_eq!(crate::opcodes::name(255), None);
+    }
+
+    #[test]
+    fn float_divmod_rounding_and_signed_zero() {
+        assert_eq!(float_divmod(1.0, 0.1), (9.0, 0.09999999999999995));
+        assert_eq!(float_divmod(-7.5, 2.0), (-4.0, 0.5));
+        assert_eq!(float_divmod(7.5, -2.0), (-4.0, -0.5));
+        let (q, r) = float_divmod(0.0, -0.1);
+        assert_eq!(q.to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(r.to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(float_divmod(-4.0, 2.0).1.to_bits(), 0.0_f64.to_bits());
     }
 
     #[test]

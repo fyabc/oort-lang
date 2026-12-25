@@ -171,6 +171,9 @@ cargo build --manifest-path rust/Cargo.toml --locked --release --bin oort-vm
 uv run --frozen python scripts/rust_vm_check.py --diff-only
 ```
 
+CI 在固定用例后运行[差分模糊测试](tests/README.md#vm-差分模糊测试)。
+发现差异时先回放缩小后的源码，再把回归用例加入固定测试集。
+
 CI 还会运行 [Rust 宿主示例](docs/implementation/10-typed-backend.md#rust-宿主调用)，
 构建 [PyO3 扩展](docs/implementation/10-typed-backend.md#b3-进程内-rust-边界)，
 在扩展可见时分别强制选择 Python 和 Rust 运行同一组集成测试。

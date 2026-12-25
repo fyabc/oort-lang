@@ -10,7 +10,7 @@ use num_integer::Integer;
 use num_traits::{ToPrimitive, Zero};
 
 use crate::obc::{annotate_error, Constant};
-use crate::vm::Value;
+use crate::vm::{float_divmod, Value};
 
 use super::opcodes::*;
 use super::value::{
@@ -454,8 +454,8 @@ fn execute<const TRACE: bool>(
                         SUB_F => left - right,
                         MUL_F => left * right,
                         DIV_F => left / right,
-                        FLOORDIV_F => (left / right).floor(),
-                        _ => left - (left / right).floor() * right,
+                        FLOORDIV_F => float_divmod(left, right).0,
+                        _ => float_divmod(left, right).1,
                     };
                     registers[a] = TypedValue::Float(result);
                 }

@@ -52,7 +52,9 @@ DEFAULT_RUST_BIN = (
 
 # Curated differential programs within the Phase 0 subset (no closures/kwargs/
 # collections/ADT). Each prints its result so stdout is comparable.
+FLOAT_DIVMOD = "print(1.0 // 0.1, 1.0 % 0.1, 0.0 % -0.1, -4.0 % -2.0)\n"
 DIFF_PROGRAMS = {
+    "float_divmod": FLOAT_DIVMOD,
     "fib": "def fib(n) { if n <= 1: return n\nfib(n-1)+fib(n-2) }\nprint(fib(15))\n",
     "loop": "var total = 0\nfor i in range(10000) { total = total + i }\nprint(total)\n",
     "globals_block": (
@@ -122,6 +124,7 @@ def compile_to_obc(source: str, path: Path) -> None:
 
 
 TYPED_DIFF_PROGRAMS = {
+    "typed_float_divmod": "#lang oort-core\n" + FLOAT_DIVMOD,
     "typed_bound_key": """#lang oort-core
 class Order {
     var calls: Int = 0
@@ -660,6 +663,11 @@ DYNAMIC_ERROR_PROGRAMS = {
 }
 
 TYPED_ERROR_PROGRAMS = {
+    "typed_write_index": (
+        "#lang oort-core\ndef bad(xs: List[Int]) -> Unit { xs[1] = 0 }\nbad([0])\n",
+        "bad",
+        2,
+    ),
     "typed_zero_step": (
         "#lang oort-core\ndef bad(n: Int) -> Unit { print([1, 2][::n]) }\nbad(0)\n",
         "bad",

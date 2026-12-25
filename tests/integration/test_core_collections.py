@@ -12,6 +12,7 @@ from oort_lang.bytecode import (
     write_typed_obc,
 )
 from oort_lang.diagnostics.error_handler import CompilerErrorHandler
+from oort_lang.driver.compiler import CompilerError
 from oort_lang.hir import lower_typed_module
 from oort_lang.runtime.interpreter import ASTInterpreter
 from tests.helpers import build_ast, get_compiler
@@ -73,6 +74,14 @@ def test_core_collection_surface_matches_across_targets(capsys, target):
     compiler = get_compiler(["NOT_EXIST", "-t", target])
     compiler.run_string(SURFACE)
     assert capsys.readouterr().out == SURFACE_OUTPUT
+
+
+@pytest.mark.parametrize("index", [1, -2, 2**80])
+def test_typed_out_of_bounds_write_reports_oort_position(caplog, index):
+    compiler = get_compiler("NOT_EXIST -t tvm")
+    with pytest.raises(CompilerError):
+        compiler.run_string(f"#lang oort-core\nval xs = [0]\nxs[{index}] = 0\n")
+    assert "<string>:3:1: error[OortRuntimeError]" in caplog.text
 
 
 def test_collection_surface_uses_new_opcodes():

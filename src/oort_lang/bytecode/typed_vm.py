@@ -391,7 +391,10 @@ class TypedCodeVM:
                 if type(container) is OortList:
                     if type(registers[b]) is not OortInt:
                         raise OortTypeError("Typed SetItem index must be Int.", position)
-                    container[registers[b]] = registers[c]
+                    try:
+                        container[registers[b]] = registers[c]
+                    except IndexError as exc:
+                        raise OortRuntimeError(str(exc), position) from exc
                 elif type(container) is OortDict:
                     container[registers[b]] = registers[c]
                 else:

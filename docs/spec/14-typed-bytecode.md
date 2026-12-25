@@ -114,8 +114,8 @@ ABx: [op:8][A:8][Bx:16]
 | 12/13 | `SUB_I` / `SUB_F` | ABC | 同上 | 减法 |
 | 14/15 | `MUL_I` / `MUL_F` | ABC | 同上 | 乘法 |
 | 16 | `DIV_F` | ABC | 同上 | Float 除法（总是 Float） |
-| 17/18 | `FLOORDIV_I` / `FLOORDIV_F` | ABC | 同上 | 向下取整除法 |
-| 19/20 | `MOD_I` / `MOD_F` | ABC | 同上 | 取模（符号随除数） |
+| 17/18 | `FLOORDIV_I` / `FLOORDIV_F` | ABC | 同上 | 向下取整除法。浮点商与余数配对计算，`1.0 // 0.1` 得到 `9.0` |
+| 19/20 | `MOD_I` / `MOD_F` | ABC | 同上 | 取模，符号随除数，浮点余数为零时也保留除数符号 |
 | 21/22/23 | `EQ_I` / `EQ_F` / `EQ_B` | ABC | 同上 | 相等 → Bool |
 | 24/25/26 | `NE_I` / `NE_F` / `NE_B` | ABC | 同上 | 不等 → Bool |
 | 27/28 | `LT_I` / `LT_F` | ABC | 同上 | 小于 → Bool |

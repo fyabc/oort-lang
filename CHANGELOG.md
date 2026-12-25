@@ -4,6 +4,13 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)，
 本项目遵循 [语义化版本](https://semver.org/)。
 
+## [Unreleased]
+
+### 修复
+
+- Rust 动态和类型化 VM 的浮点整除与取模对齐 Python 后端，修复商在整数边界的舍入和零余数的符号。
+- Python 类型化 VM 在列表越界写入时报告带源码位置的 Oort 运行时错误。
+
 ## [0.6.0] - 2026-11-25
 
 ### 新增

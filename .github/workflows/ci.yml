@@ -99,6 +99,9 @@ jobs:
       - name: Compare Rust and Python VMs
         run: uv run --frozen python scripts/rust_vm_check.py --diff-only
 
+      - name: Differential fuzzing (bounded smoke test)
+        run: uv run --frozen --with hypothesis python -m tests.property.vm_fuzz --seed 20261226 --examples 6
+
       - name: Verify Rust host calls (E1)
         run: |
           uv run --frozen python scripts/compile_obc.py --bundle rust/oort-vm/examples/rules.ort -o rust/target/rules.obc
