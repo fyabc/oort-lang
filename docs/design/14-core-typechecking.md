@@ -213,11 +213,12 @@ payload，解释器与 VM 均不读类型参数。
 标签混用 token 与 rule，且 `out` 保持普通标识符（`val out = 1` 合法）；其他
 变型文本由 AST builder 报错。声明解析完 payload 后 `_check_enum_variance`
 做极性检查：payload 起始极性 +1（构造器产出数据）；`FunctionType` 参数取反、
-返回不变；内建集合（不可变）保持极性；嵌套 `AdtType` 按
+返回不变。按 [OP 0034](../proposals/0034-container-contracts.md) 的修正，`Tuple` 保持极性，
+`List`、`Set`、`Dict` 的参数极性为 0。嵌套 `AdtType` 按
 `AdtType.variance_at(i)` 复合（协变保持、逆变取反、不变型把极性压成 0）。
 `_variance_violation` 返回第一个非法出现的极性：`out` 要求 +1，`in` 要求 −1，
 0 表示不变位置（对两者都非法）。`is_assignable` 对同模板实参按变型逐参比较
-（协变正向、逆变反向、不变双向）。类子类型落地后，变型关系在 `Derived` 与
+（协变正向、逆变反向、不变按等价关系递归比较）。类子类型落地后，变型关系在 `Derived` 与
 `Base` 的实参之间可观察；接口子类型见 §12。
 
 **与内建容器的关系（非显然）**。`List[T]`/`Set[T]`/`Dict[K, V]`/`Tuple[...]`

@@ -104,6 +104,10 @@ source
   HIR/解释器据此跳过，运行时无接口对象。
 - 子类型：`is_assignable` 对类沿 `bases`、对接口沿实现/继承判定；
   `join_types` 取最近公共类基类；函数类型参数逆变、返回协变。
+- [集合变型](../spec/11-core-probe.md#集合与循环)。`is_assignable` 在可写位置传递 `invariant=True`，
+  递归比较内部类型时只允许等价类型，保留 `Unknown` 的诊断恢复。字面量按期望类型逐项检查。
+  `unify` 对重复类型参数已有一致性检查。`join_types` 按 ADT 参数的声明变型合并，
+  防止分支推断为包含可写集合的包装类型引入不安全的别名。
 - `print`：特殊内建，返回 Unit；用户绑定优先；ADT 值可打印，函数值不可打印。
 - expected-type 传播：标注、赋值、返回、函数体与调用实参的期望类型会下推到
   `if` 分支、块最后表达式和 `match` arm；不匹配时定位到具体分支/实参。
@@ -124,8 +128,8 @@ source
   - 类型参数 `[T]` / `[out T]` / `[in T]`：`_enum_type_parameters` 校验
     重名/遮蔽并映射 `VarianceKind`；上界与默认值显式拒绝（无
     traits/interfaces）。解析载荷时 `self.type_parameters` 提供刚性参数；
-  - `_check_enum_variance` 按 payload 极性检查变型：函数参数翻转、内建集合
-    保持、嵌套 ADT 按声明变型复合，不变型实参把极性压成 0；违规定位到字段。
+  - `_check_enum_variance` 按 payload 极性检查变型。函数参数翻转，Tuple 保持，
+    List、Set、Dict 及不变型 ADT 参数把极性压成 0，违规定位到字段。
     算法见 [design 14](../design/14-core-typechecking.md) §7；
   - payload 构造器是 `ForallType(params, FunctionType(payload, adt))`
     （单态时直接是 `FunctionType`），零参构造器同理是 AdtType 值。

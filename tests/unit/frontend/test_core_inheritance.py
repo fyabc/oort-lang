@@ -344,3 +344,49 @@ class TestCoreInheritanceRejections:
             "class Base {}\nclass Derived < Base { def f() { super } }\n",
             "super must be followed by a base method",
         )
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ("val x: List[Dog] = [Animal()]", "Expected Dog, got Animal."),
+        ("val x: List[Dog] = animals", "Expected List[Dog], got List[Animal]."),
+        ("val x: Set[Animal] = keys", "Expected Set[Animal], got Set[Dog]."),
+        ("val x: Dict[Animal, Dog] = table", "Expected Dict[Animal, Dog], got Dict[Dog, Dog]."),
+        ("val x: Dict[Dog, Animal] = table", "Expected Dict[Dog, Animal], got Dict[Dog, Dog]."),
+        ("def take(xs: List[Animal]) -> Int { 1 }\ntake(dogs)", "List[Animal], got List[Dog]"),
+        ("def give() -> List[Animal] { dogs }", "List[Animal], got List[Dog]"),
+        ("animals[:] = dogs", "List[Animal], got List[Dog]"),
+        ("val x: Tuple[List[Animal], Int] = (dogs, 1)", "List[Animal], got List[Dog]"),
+        ("val x: List[List[Animal]] = [dogs]", "List[Animal], got List[Dog]"),
+        ("val x: List[Animal] = if true { dogs } else { animals }", "List[Animal], got List[Dog]"),
+        ("val x = if true { dogs } else { animals }", "incompatible types"),
+        (
+            "def id[T](x: T) -> T { x }\nval x: List[Animal] = id(dogs)",
+            "List[Animal], got List[Dog]",
+        ),
+        (
+            "def pair[T](a: List[T], b: List[T]) -> Int { 0 }\npair(animals, dogs)",
+            "inferred as both Animal and Dog",
+        ),
+        (
+            "enum Box[T] { Pack(xs: List[T]) }\n"
+            "val x = if true { Pack(dogs) } else { Pack(animals) }",
+            "incompatible types",
+        ),
+    ],
+)
+def test_writable_collection_variance(caplog, source, message):
+    check_error(
+        caplog,
+        """class Animal {}
+class Dog < Animal {}
+val dogs = [Dog()]
+val animals = [Animal()]
+val keys = {. Dog() .}
+val table = {: Dog(): Dog() :}
+"""
+        + source
+        + "\n",
+        message,
+    )

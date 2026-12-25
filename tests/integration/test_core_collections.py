@@ -76,6 +76,52 @@ def test_core_collection_surface_matches_across_targets(capsys, target):
     assert capsys.readouterr().out == SURFACE_OUTPUT
 
 
+ANIMALS = """#lang oort-core
+class Animal {}
+class Dog < Animal { def bark() -> Int { 42 } }
+class Cat < Animal {}
+"""
+
+
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_widening_existing_list_fails_before_execution(caplog, capsys, target):
+    compiler = get_compiler(["NOT_EXIST", "-t", target])
+    with pytest.raises(SystemExit):
+        compiler.run_string(
+            ANIMALS
+            + """
+val dogs: List[Dog] = [Dog()]
+print(1)
+val animals: List[Animal] = dogs
+animals[0] = Cat()
+print(dogs[0].bark())
+"""
+        )
+    assert "Expected List[Animal], got List[Dog]." in caplog.text
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_contextual_literals_and_readonly_positions_allow_subtypes(capsys, target):
+    compiler = get_compiler(["NOT_EXIST", "-t", target])
+    compiler.run_string(
+        ANIMALS
+        + """
+val dog = Dog()
+val animals: List[Animal] = [dog]
+val alias: List[Animal] = animals
+alias[0] = Cat()
+val keys: Set[Animal] = {. dog .}
+val table: Dict[Animal, Animal] = {: dog: dog :}
+table[dog] = Cat()
+val pair = (dog, 7)
+val widened: Tuple[Animal, Int] = pair
+print(len(animals), len(keys), len(table), widened[1])
+"""
+    )
+    assert capsys.readouterr().out == "1 1 1 7\n"
+
+
 @pytest.mark.parametrize("index", [1, -2, 2**80])
 def test_typed_out_of_bounds_write_reports_oort_position(caplog, index):
     compiler = get_compiler("NOT_EXIST -t tvm")

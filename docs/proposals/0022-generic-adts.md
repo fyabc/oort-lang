@@ -161,6 +161,8 @@ ANTLR 不允许同一标签混用 token 与 rule（`variance=(IN | identifier)` 
 `out` 仍是普通标识符（`val out = 1` 合法），非法变型文本报
 `Expected 'in' or 'out' before type parameter ...`。
 
+> 下表记录当时的集合规则。后续 [OP 0034](0034-container-contracts.md#4-可读写集合不变型) 已将 `List`、`Set`、`Dict` 的参数调整为不变型，现行规则见 [Spec 11](../spec/11-core-probe.md#集合与循环)。
+
 **声明处健全性检查**。enum 的载荷是构造器**产出**的数据，处于协变位置；
 极性规则：
 

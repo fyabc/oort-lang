@@ -200,7 +200,7 @@ print(match c { Red => "red", Green => "green" })
 | `a and b`、`a or b` | `Bool, Bool -> Bool` |
 | `f(...)` | 仅位置实参；精确元数；实参类型匹配；被调者可为函数值 |
 | `do(x: Int) -> Int { ... }` | 函数值；参数必须标注，返回可省略（推断/期望下推） |
-| `if c { ... } else { ... }` | 条件 Bool；两分支类型一致 |
+| `if c { ... } else { ... }` | 条件 Bool；两分支须满足期望类型或能合并为公共类型 |
 | `match e { ... }` | `e` 为 enum/Bool/Int/Float/String/Tuple；arm 为 `pattern (if guard)? => expr`；结果类型为各 arm 的合并 |
 | `{ ... }` | 块的值是最后一条语句的值；空块为 Unit |
 | `print(...)` | 任意个 Int/Float/Bool/String/Unit/enum 实参 -> Unit；可被用户定义遮蔽 |
@@ -228,6 +228,13 @@ while total > 0 {
   可嵌套（如 `Dict[String, List[Int]]`）。裸 `List`/`Tuple` 等需要参数。
 - List/Set/Dict 字面量要求元素（键/值）类型可合并；空字面量需要期望类型，
   例如 `val xs: List[Int] = []`。
+- **可读写集合不变型**。已有 `List[T]`、`Set[T]` 必须保持相同元素类型，`Dict[K, V]` 的键和值类型都必须相同。
+  赋值、传参、返回、类型推断及分支合并都遵守该规则。`val` 只固定绑定，不能使集合协变。
+- 新建字面量可以从上下文确定类型，写入单个元素时允许子类型。假设 `Dog` 继承 `Animal`，
+  `val xs: List[Animal] = [Dog()]` 合法。若已有 `dogs: List[Dog]`，则 `val xs: List[Animal] = dogs`
+  会在 `dogs` 处报告 `Expected List[Animal], got List[Dog].`，防止通过 `xs` 写入其他动物。
+- `Tuple` 逐位置协变。`Tuple[Dog, Int]` 可赋给 `Tuple[Animal, Int]`，
+  `Tuple[List[Dog], Int]` 不能赋给 `Tuple[List[Animal], Int]`。见 [OP 0034](../proposals/0034-container-contracts.md#4-可读写集合不变型)。
 - Tuple 字面量可异构，长度即类型的一部分；`()` 推断为 `Tuple[]`。
 - 下标：List/String 用 Int；Dict 用键类型；Tuple 用 Int。
   Tuple 的**非字面量**下标要求所有元素同类型；字面量下标检查边界，
@@ -483,15 +490,15 @@ def at_origin(p: Tuple[Int, Int]) -> Bool {
   `Expected 'in' or 'out' before type parameter ...`。上界 `T: Bound` 与类型参数
   默认值显式拒绝（见 [OP 0022](../proposals/0022-generic-adts.md)）。
 - **变型检查**：声明处按使用位置检查。payload 是构造器产出的数据，起始为
-  协变位置；函数参数翻转极性；当前检查器对 `List`、`Set`、`Dict`、`Tuple` 的类型实参
-  保持协变；嵌套 ADT 按其实参的声明变型复合，不变型实参使出现位置变为不变。
+  协变位置。函数参数翻转极性，`Tuple` 保持极性，嵌套 ADT 按声明变型复合。
+  `List`、`Set`、`Dict` 的所有类型参数和不变型 ADT 参数都使内部位置变为不变。
   `out T` 只能出现在协变位置，`in T` 只能逆变；违反时定位到字段：
   `Type parameter 'T' is declared covariant ('out') but appears in a
   contravariant position in constructor 'B'.` 类单继承落地后，变型关系在
   类与接口实参之间可观察。
-- **已知缺口**。当前检查器也允许把 `List[Dog]` 赋给 `List[Animal]`（`Dog` 继承 `Animal`）。
-  通过后者写入其他子类会破坏原列表的类型保证。可写集合的不变型修正见
-  [OP 0034](../proposals/0034-container-contracts.md)（待实现）。
+- `enum Box[out T] { Pack(xs: List[T]) }` 和对应的 `in T` 声明都在字段处被拒绝。
+  使用 `Box[T]` 时，`Box[Dog]` 和 `Box[Animal]` 不能通过分支合并得到 `Box[Animal]`。
+  同模板的 ADT 合并时，不变参数必须等价，协变参数按公共类型合并，逆变参数在可比较时取较窄的类型。
 - **类型应用**：`Option[Int]`、`Pair[Int, String]`，可嵌套（`Option[List[Int]]`）；
   实参个数必须匹配；裸 `Option` 报“requires N type argument(s)”；单态 enum
   不接受实参。

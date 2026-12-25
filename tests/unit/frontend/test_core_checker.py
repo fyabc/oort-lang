@@ -890,19 +890,37 @@ class TestCoreVariance:
         )
         assert result.stdout == "1\n"
 
-    def test_collections_are_covariant(self, run_source):
+    def test_tuple_preserves_covariance(self, run_source):
         result = run_source(
             core(
-                "enum E[out T] {\n"
-                "    D(d: Dict[String, T]),\n"
-                "    L(xs: List[T]),\n"
-                "    P(pair: Tuple[T, Int])\n"
-                "}\n"
-                'val e: E[Int] = D({: "a": 1 :})\n'
-                'print(match e { D(d) => d["a"], _ => 0 })\n'
+                "enum E[out T] { P(pair: Tuple[T, Int]) }\n"
+                "val e: E[Int] = P((1, 2))\n"
+                "print(match e { P(pair) => pair[0] })\n"
             )
         )
         assert result.stdout == "1\n"
+
+    @pytest.mark.parametrize("modifier", ["out", "in"])
+    @pytest.mark.parametrize(
+        "field",
+        [
+            "List[T]",
+            "Dict[String, T]",
+            "Tuple[Int, List[T]]",
+            "List[Option[T]]",
+            "(List[T], Int) -> Int",
+            "Set[Marker[T]]",
+            "Dict[Marker[T], Int]",
+            "List[(T) -> Int]",
+        ],
+    )
+    def test_writable_positions_block_both_variances(self, caplog, modifier, field):
+        check_error(
+            caplog,
+            # A payload-free marker is a valid key even with an abstract argument.
+            f"enum Marker[out T] {{ Tag }}\nenum Box[{modifier} T] {{ Pack(xs: {field}) }}\n",
+            "appears in an invariant position in constructor 'Pack'",
+        )
 
     def test_covariant_rejects_consumed_position(self, caplog):
         check_error(

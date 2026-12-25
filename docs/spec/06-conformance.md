@@ -67,7 +67,7 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 ## 解析但被忽略（仅 `oort-object`）
 
 - **类型标注**（`val x: Int`、`-> Int`、形参类型）会被解析和保存到 AST，
-  当前动态解释器不检查、不强制。新建容器的标注约束见待实现的
+  当前动态解释器不检查、不强制。动态方言新建容器的标注约束仍待实现，见
   [OP 0034](../proposals/0034-container-contracts.md)。完整类型系统见
   [proposal 0005](../proposals/0005-type-system.md)。
 - 在 `oort-core` 薄探针中，`Int`/`Float`/`Bool`/`String`/`Unit`、集合、单态/泛型 enum 与函数类型标注
@@ -80,6 +80,7 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 | 类型 | `Int`、`Float`、`Bool`、`String`、`Unit`（仅函数返回）、单态与泛型 `enum`（`Option[Int]`）、内建 `Option[T]`/`Result[T,E]`、`List[T]`/`Set[T]`/`Dict[K, V]`/`Tuple[...]`、静态类（单继承名义子类型）、静态接口与跨模块 `m.Type`；内部函数/`Unknown`/`Never` |
 | 声明 | 单目标 `val`/`var`，标注或局部推断；`var` 可赋值；模块顶层 `enum`/`class` |
 | 函数 | 顶层 `def`、[泛型函数](11-core-probe.md#泛型函数)与实参推断、参数标注必填、返回可推断（自递归或泛型需标注）、位置参数、所有路径返回；函数类型、lambda 与函数值 |
+| 集合变型 | [List、Set、Dict 的所有参数不变型，Tuple 逐位置协变](11-core-probe.md#集合与循环) |
 | 表达式 | 字面量、名字、块、`if`/`else`、调用、Int/Float 算术与 `/`、数值/String 比较、Bool 逻辑、集合字面量/下标读写/切片/`in`/Set 代数/`len`、`while`/`for`、`match`（字面量/元组/或/守卫/嵌套穷尽性）、lambda、`print` |
 | ADT | 单态与泛型 `enum`（`[T]`、`[out T]`/`[in T]` 声明处变型、构造器类型实参推断、载荷代换）、内建 `Option`/`Result`、字面量/元组/或/守卫模式、嵌套穷尽性（Maranget witness）、结构相等与 key-safe 键 |
 | 类 | 顶层 `class`、固定 `val`/`var` 槽、方法（参数标注、返回可推断、递归方法需标注）、`__init__`、`this`、单继承与覆盖、多接口实现、`super.__init__`/`super.method`、确定赋值与只读槽、子类型赋值、身份相等/键 |

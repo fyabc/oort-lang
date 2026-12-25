@@ -55,7 +55,7 @@
 | [0031](0031-core-collection-surface.md) | `oort-core` 集合表面（成员、下标写入、切片、集合代数、子集比较） | Implemented |
 | [0032](0032-core-ordering-and-sorting.md) | `oort-core` 可排序契约、List 拼接/字典序与 `sorted` | Implemented（C5a–C5d） |
 | [0033](0033-generic-functions.md) | `oort-core` 泛型函数、类型实参推断与单态化 | Implemented（B6a / B6b） |
-| [0034](0034-container-contracts.md) | 两种方言共享可变容器的类型契约 | Accepted（待实现） |
+| [0034](0034-container-contracts.md) | 两种方言共享可变容器的类型契约 | Accepted（部分实现，core 集合不变型） |
 
 ## 流程
 

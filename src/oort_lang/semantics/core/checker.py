@@ -165,10 +165,10 @@ def _variance_violation(target: TypeParameterType, type_: Type, polarity: int) -
             return None if polarity < 0 else polarity
         return None
     if isinstance(type_, (ListType, SetType)):
-        return _variance_violation(target, type_.element, polarity)
+        return _variance_violation(target, type_.element, 0)
     if isinstance(type_, DictType):
         for part in (type_.key, type_.value):
-            bad = _variance_violation(target, part, polarity)
+            bad = _variance_violation(target, part, 0)
             if bad is not None:
                 return bad
         return None
@@ -1481,9 +1481,9 @@ class CoreTypeChecker(ASTVisitor[Type]):
         """Enforce declaration-site variance over constructor payloads.
 
         Payload types are produced by the constructor, so they start in a
-        covariant position; function parameters flip polarity, built-in
-        collections stay covariant, and nested ADTs compose their declared
-        variance (an invariant argument makes the occurrence invariant).
+        covariant position. Function parameters flip polarity and tuples
+        preserve it. Writable collections force invariant positions, as
+        do invariant parameters of nested ADTs.
         """
         for param in template.params:
             if param.variance is Variance.INVARIANT:

@@ -13,11 +13,14 @@ from oort_lang.semantics.core.types import (
     AdtType,
     ClassType,
     ConstructorInfo,
+    DictType,
     FunctionType,
     InterfaceType,
     ListType,
     ModuleType,
+    SetType,
     SlotInfo,
+    TupleType,
     TypeParameterType,
     UnknownType,
     Variance,
@@ -207,6 +210,46 @@ def test_class_subtyping_and_join():
     assert join_types(base, derived) is base
     assert join_types(derived, base) is base
     assert join_types(derived, _class("Other")) is None
+
+
+def test_invariant_containers_require_equivalence_even_through_nested_types():
+    base = _class("Base")
+    derived = _class("Derived", (base,))
+    producer = AdtTemplate("lib.ort", "P", (TypeParameterType("T", Variance.COVARIANT),))
+    for wide, narrow in (
+        (ListType(base), ListType(derived)),
+        (SetType(base), SetType(derived)),
+        (DictType(base, INT), DictType(derived, INT)),
+        (DictType(INT, base), DictType(INT, derived)),
+        (ListType(TupleType((base,))), ListType(TupleType((derived,)))),
+        (ListType(AdtType(producer, (base,))), ListType(AdtType(producer, (derived,)))),
+        (ListType(FunctionType((derived,), INT)), ListType(FunctionType((base,), INT))),
+        (ListType(INT), ListType(NEVER)),
+    ):
+        assert not is_assignable(wide, narrow)
+        assert not is_assignable(narrow, wide)
+        assert is_assignable(narrow, narrow)
+    assert not is_assignable(SetType(INT), ListType(INT))
+    assert is_assignable(ListType(TupleType((INT,))), ListType(TupleType((UNKNOWN,))))
+
+
+def test_adt_join_respects_declared_variance_in_both_branch_orders():
+    base = _class("Base")
+    derived = _class("Derived", (base,))
+    for variance in Variance:
+        template = AdtTemplate("main.ort", "Box", (TypeParameterType("T", variance),))
+        parent = AdtType(template, (base,))
+        child = AdtType(template, (derived,))
+        expected = {
+            Variance.INVARIANT: None,
+            Variance.COVARIANT: parent,
+            Variance.CONTRAVARIANT: child,
+        }[variance]
+        assert join_types(parent, child) == expected
+        assert join_types(child, parent) == expected
+        if expected is not None:
+            assert is_assignable(expected, parent)
+            assert is_assignable(expected, child)
 
 
 def test_inherited_slot_and_method_lookup():

@@ -380,62 +380,55 @@ def describe_type(type_: Type) -> str:
     return repr(type_)
 
 
-def is_assignable(expected: Type, actual: Type) -> bool:
-    """Whether a value of `actual` may be used where `expected` is required."""
+def is_assignable(expected: Type, actual: Type, *, invariant: bool = False) -> bool:
+    """Check subtyping, or equivalence inside a writable position.
+
+    Carry invariance through nested types in one traversal. Unknown still
+    suppresses cascading errors, but Never is only a bottom type outside
+    invariant positions.
+    """
     if isinstance(expected, UnknownType) or isinstance(actual, UnknownType):
         return True
     if isinstance(actual, NeverType):
-        return True
-    if isinstance(expected, NeverType):
-        return isinstance(actual, NeverType)
-    if isinstance(expected, TypeParameterType) or isinstance(actual, TypeParameterType):
-        return expected == actual
-    if isinstance(expected, PrimitiveType) and isinstance(actual, PrimitiveType):
-        return expected == actual
-    if isinstance(expected, ListType) and isinstance(actual, ListType):
-        return is_assignable(expected.element, actual.element)
-    if isinstance(expected, SetType) and isinstance(actual, SetType):
-        return is_assignable(expected.element, actual.element)
+        return not invariant or isinstance(expected, NeverType)
+    if isinstance(expected, (ListType, SetType)) and isinstance(actual, (ListType, SetType)):
+        return type(expected) is type(actual) and is_assignable(
+            expected.element, actual.element, invariant=True
+        )
     if isinstance(expected, DictType) and isinstance(actual, DictType):
-        return is_assignable(expected.key, actual.key) and is_assignable(
-            expected.value, actual.value
+        return is_assignable(expected.key, actual.key, invariant=True) and is_assignable(
+            expected.value, actual.value, invariant=True
         )
     if isinstance(expected, TupleType) and isinstance(actual, TupleType):
         return len(expected.elements) == len(actual.elements) and all(
-            is_assignable(expected_element, actual_element)
+            is_assignable(expected_element, actual_element, invariant=invariant)
             for expected_element, actual_element in zip(expected.elements, actual.elements)
         )
     if isinstance(expected, FunctionType) and isinstance(actual, FunctionType):
         return (
             len(expected.params) == len(actual.params)
-            # Function parameters are contravariant: the provided function
-            # must accept everything the expected signature can pass it.
+            # Function parameters are contravariant unless the whole
+            # function type occurs inside an invariant position.
             and all(
-                is_assignable(actual_param, expected_param)
+                is_assignable(actual_param, expected_param, invariant=invariant)
                 for expected_param, actual_param in zip(expected.params, actual.params)
             )
-            and is_assignable(expected.ret, actual.ret)
+            and is_assignable(expected.ret, actual.ret, invariant=invariant)
         )
-    if isinstance(expected, ModuleType) and isinstance(actual, ModuleType):
-        return expected == actual
     if isinstance(expected, AdtType) and isinstance(actual, AdtType):
         if not _same_template(expected, actual) or len(expected.args) != len(actual.args):
             return False
-        # Variance-aware; with no subtyping today every case degenerates to
-        # equality, but Unknown still participates in error recovery.
         for index, (expected_arg, actual_arg) in enumerate(zip(expected.args, actual.args)):
             variance = expected.variance_at(index)
-            if variance is Variance.COVARIANT:
-                if not is_assignable(expected_arg, actual_arg):
-                    return False
-            elif variance is Variance.CONTRAVARIANT:
-                if not is_assignable(actual_arg, expected_arg):
-                    return False
-            elif not (
-                is_assignable(expected_arg, actual_arg) and is_assignable(actual_arg, expected_arg)
+            if variance is Variance.CONTRAVARIANT:
+                expected_arg, actual_arg = actual_arg, expected_arg
+            if not is_assignable(
+                expected_arg, actual_arg, invariant=invariant or variance is Variance.INVARIANT
             ):
                 return False
         return True
+    if invariant:
+        return expected == actual
     if isinstance(expected, InterfaceType):
         if isinstance(actual, InterfaceType):
             return actual.extends_interface(expected)
@@ -444,9 +437,7 @@ def is_assignable(expected: Type, actual: Type) -> bool:
         return False
     if isinstance(expected, ClassType) and isinstance(actual, ClassType):
         return actual.is_subclass_of(expected)
-    if isinstance(expected, ForallType) and isinstance(actual, ForallType):
-        return expected == actual
-    return False
+    return expected == actual
 
 
 def join_types(left: Type, right: Type) -> Type | None:
@@ -463,11 +454,28 @@ def join_types(left: Type, right: Type) -> Type | None:
         if not _same_template(left, right) or len(left.args) != len(right.args):
             return None
         joined_args: list[Type] = []
-        for left_arg, right_arg in zip(left.args, right.args):
-            joined = join_types(left_arg, right_arg)
-            if joined is None:
-                return None
-            joined_args.append(joined)
+        for index, (left_arg, right_arg) in enumerate(zip(left.args, right.args)):
+            variance = left.variance_at(index)
+            if isinstance(left_arg, UnknownType) or isinstance(right_arg, UnknownType):
+                joined_args.append(UNKNOWN)
+            elif variance is Variance.INVARIANT:
+                # Box[Dog] cannot join Box[Animal] when Box exposes List[T].
+                if not is_assignable(left_arg, right_arg, invariant=True):
+                    return None
+                joined_args.append(left_arg)
+            elif variance is Variance.CONTRAVARIANT:
+                # A consumer common to both branches accepts the narrower input.
+                if is_assignable(left_arg, right_arg):
+                    joined_args.append(right_arg)
+                elif is_assignable(right_arg, left_arg):
+                    joined_args.append(left_arg)
+                else:
+                    return None
+            else:
+                joined = join_types(left_arg, right_arg)
+                if joined is None:
+                    return None
+                joined_args.append(joined)
         return AdtType(left.template, tuple(joined_args))
     if isinstance(left, ClassType) and isinstance(right, ClassType):
         if left.is_subclass_of(right):
