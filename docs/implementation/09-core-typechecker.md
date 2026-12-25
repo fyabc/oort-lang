@@ -28,6 +28,43 @@ source
   避免名称解析失败后的级联诊断。
 - Pass1 没有错误时运行 `CoreTypeChecker`。
 
+## 读懂类型解释
+
+用 `uv run --frozen oort --explain-types -c` 传入下面的代码，或将它保存为 `animals.ort` 后运行 `uv run --frozen oort -t types animals.ort`。
+
+```oort
+#lang oort-core
+class Animal {}
+class Dog < Animal {}
+val animals: List[Animal] = [Dog()]
+val dogs = [Dog()]
+val other: List[Animal] = dogs
+```
+
+第 4 行的 `context: new List[Animal] literal` 表示标注决定了新列表的元素类型。接着检查单个元素，`Dog` 是 `Animal` 的子类，可以放进去。第 5 行没有标注，`infer dogs: List[Dog]` 表明检查器从元素推断了列表类型。
+
+第 6 行尝试给已有列表另取一个名字。若允许这次赋值，就能通过 `other` 写入一只猫，再从 `dogs` 读到它。检查器保留原诊断，并在解释里指出失败位置。
+
+```text
+animals.ort:6:27: reject: expected List[Animal], got List[Dog]
+  List element [invariant, requires equal types]: expected Animal, got Dog
+```
+
+`CoreTypeChecker.expect` 调用 `is_assignable` 时可选地收集 `ComparisonStep`。递归比较按实际顺序记录，遇到不匹配就停止。遇到函数参数的逆变比较时，子步骤显示交换方向后的期望类型与实际类型。`join` 表示分支、返回值或容器元素在寻找共同类型。
+
+### 从推断走到特化
+
+```bash
+uv run --frozen oort -t types examples/08_core/08_24_generic_functions.ort
+uv run --frozen oort --explain-types -t thir examples/08_core/08_24_generic_functions.ort
+```
+
+1. `unify depth argument 1: List[List[T]] ~ List[List[Int]] -> T=Int` 记录实参和形参模式统一后的绑定。后续实参与已有绑定冲突时会看到 `conflict`。
+2. `substitute depth[T=Int]: (List[List[Int]]) -> Int` 把绑定代回函数签名。到这里检查器已经知道返回类型，`-t types` 不会生成特化函数。
+3. 第二条命令进入 `hir/typed.py` 的 `_monomorphize_generics`。`specialize` 标出新登记的具体符号，`reuse` 标出对已有符号的引用。用同一符号在标准输出的 HIR 里查找函数定义。递归的 `count_all` 先登记再处理函数体，因此自调用会命中自身。
+
+`semantics/core/explain.py` 的 `TypeExplanation` 按源码位置即时输出上述决策，检查失败也能看到失败前的步骤。它省略了相同标量类型的匹配等细节。若名称解析已经出错，类型检查器不会运行。若只想查看检查完成后的节点类型，可用 `-t astm`。
+
 ## 静态类型
 
 `semantics/core/types.py` 定义独立于运行时的类型：

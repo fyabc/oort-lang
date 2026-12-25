@@ -33,6 +33,7 @@ def resolve_cache_dir(args: argparse.Namespace) -> str | None:
 
 
 COMPILER_MODE_HELPS = {
+    "types": "Explain oort-core type checking without executing the program.",
     "ast": "Print AST.",
     "astm": "Print AST with metadata.",
     "hir": "Lower to HIR and print it.",
@@ -80,16 +81,20 @@ def get_main_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    _help_strs = ["Output target format, default to %(default)r"]
+    _help_strs = ["Output target format, default to 'vm'"]
     for mode, help_str in COMPILER_MODE_HELPS.items():
         _help_strs.append(f"- {mode}: {help_str}")
     parser.add_argument(
         "-t",
         "--target",
         type=str,
-        default="vm",
         choices=list(COMPILER_MODE_HELPS),
         help="\n".join(_help_strs),
+    )
+    parser.add_argument(
+        "--explain-types",
+        action="store_true",
+        help="Explain oort-core type checking (default target: types) or annotate thir/tbc on stderr.",
     )
     parser.add_argument(
         "-c",
@@ -159,6 +164,15 @@ def parse_main_args(
     else:
         arg_list = list(argv)
     args = parser.parse_args(arg_list)
+    if args.target is None:
+        args.target = "types" if args.explain_types else "vm"
+    if args.target == "types":
+        args.explain_types = True
+    if args.explain_types:
+        if args.target not in ("types", "thir", "tbc"):
+            parser.error("--explain-types requires -t types, thir or tbc")
+        if args.cmd is None and args.input_file is None:
+            parser.error("type explanations require a file or -c")
     args.logging_level = args.logging_level.upper()
 
     if args.cmd is not None and args.input_file is not None:

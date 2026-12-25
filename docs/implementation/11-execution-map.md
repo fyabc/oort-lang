@@ -12,7 +12,7 @@
   └─ Compiler._run_input → 选择方言 → 解析 → AST             [-t ast]
        │
        ├─ object → Pass1 ──────────────────────────┐
-       └─ core   → 注入 prelude → Pass1 → 类型检查 ──┤
+       └─ core   → 注入 prelude → Pass1 → 类型检查 ──┤           [-t types]
             ┌──────────────────────────────────────┘
             ↓ 各自完成分析后的 AST                           [-t astm]
             │
@@ -39,7 +39,7 @@ Python 文件以下相对于 `src/oort_lang/`。先查 `driver/compiler.py` 的 
 
 | 要查什么 | 入口与数据 | 对照 |
 |---|---|---|
-| 语法、名字或类型从何而来 | `semantics/analyzer.py` 的 `create_semantic_analyzer`、`semantics/core/checker.py`。比较 `ast` 与 `astm` | [解析器](02-parser.md)与[类型检查器](09-core-typechecker.md) |
+| 语法、名字或类型从何而来 | `semantics/analyzer.py` 的 `create_semantic_analyzer`、`semantics/core/checker.py`。比较 `ast` 与 `astm`，用 `-t types` 查 core 的推断过程 | [解析器](02-parser.md)与[类型检查器](09-core-typechecker.md) |
 | 为什么默认运行和 typed 路径表现不同 | `runtime/interpreter.py`、`runtime/bytecode_vm.py`、`bytecode/typed_vm.py` 三个执行入口 | [动态执行规则](../spec/12-hir-bytecode-vm.md)和[支持矩阵](../spec/06-conformance.md) |
 | 类型信息怎样进入指令 | `hir/typed_link.py` 收集模块，`hir/typed.py` 降为 typed HIR，`bytecode/typed_compile.py` 把操作编码到函数原型 | [Typed 字节码](../spec/14-typed-bytecode.md) |
 | 为什么模块里有函数却找不到 | `bytecode/typed_artifact.py` 构建、复用和链接产物。比较逐模块 `thir` 与链接后的 `tbc` | [模块链接与根导出](10-typed-backend.md#从类型检查到模块链接) |

@@ -85,7 +85,7 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 | ADT | 单态与泛型 `enum`（`[T]`、`[out T]`/`[in T]` 声明处变型、构造器类型实参推断、载荷代换）、内建 `Option`/`Result`、字面量/元组/或/守卫模式、嵌套穷尽性（Maranget witness）、结构相等与 key-safe 键 |
 | 类 | 顶层 `class`、固定 `val`/`var` 槽、方法（参数标注、返回可推断、递归方法需标注）、`__init__`、`this`、单继承与覆盖、多接口实现、`super.__init__`/`super.method`、确定赋值与只读槽、子类型赋值、身份相等/键 |
 | 模块 | core→core `import` / `from`、值导出/再导出与独立类型导出（`m.Type`、类双命名空间、接口 type-only）；[object→core 单向函数调用](07-modules.md#跨方言函数调用)支持 Python 与 Rust 后端；core→object 与 native 导入被拒绝 |
-| 调试 | `-t ast` 跳过检查；`-t astm` 显示推断类型 |
+| 调试 | `-t ast` 跳过检查；`-t astm` 显示推断类型，`-t types` [解释检查过程](11-core-probe.md#执行与调试) |
 
 typed 后端支持同模块泛型函数的直接调用，尚不支持导入泛型函数或将泛型函数直接赋给变量。
 它也支持上述静态类与接口、带步长的 List/Tuple/String 切片、List 切片赋值和

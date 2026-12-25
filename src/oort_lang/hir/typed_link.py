@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..ast import nodes
 from ..diagnostics.syntax_errors import UnsupportedSyntax
@@ -32,6 +33,9 @@ from .typed import (
     format_typed_module,
     lower_typed_module,
 )
+
+if TYPE_CHECKING:
+    from ..semantics.core.explain import TypeExplanation
 
 ResolveModule = Callable[[str, Path | None, SourcePosition], tuple[Path, nodes.ModuleNode] | None]
 
@@ -129,6 +133,7 @@ def load_typed_units(
     resolve: ResolveModule,
     *,
     allow_top_level: bool = True,
+    explanation: TypeExplanation | None = None,
 ) -> tuple[TypedUnit, ...]:
     """Load the root module and its typed imports, dependencies first.
 
@@ -250,6 +255,7 @@ def load_typed_units(
             # salt them with the module id so same-named generics in different
             # linked modules cannot shadow each other.
             instantiation_salt=module_id,
+            explanation=explanation,
             class_modules=class_modules,
             symbols=symbols,
         )

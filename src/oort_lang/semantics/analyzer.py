@@ -13,6 +13,7 @@ from ..diagnostics.error_handler import CompilerErrorHandler
 from ..parser.dialect import DialectConfig
 from ..source.input_info import InputInfo
 from .core.checker import CoreTypeChecker, ModuleResolver
+from .core.explain import TypeExplanation
 from .pass1 import Pass1Analyzer
 
 if TYPE_CHECKING:
@@ -32,10 +33,15 @@ class CoreAnalyzer:
         input_info: InputInfo,
         dialect: DialectConfig,
         module_resolver: ModuleResolver | None = None,
+        explanation: TypeExplanation | None = None,
     ):
         self.pass1: Pass1Analyzer = Pass1Analyzer(error_handler, input_info, dialect=dialect)
         self.checker = CoreTypeChecker(
-            error_handler, input_info, dialect, module_resolver=module_resolver
+            error_handler,
+            input_info,
+            dialect,
+            module_resolver=module_resolver,
+            explanation=explanation,
         )
         self.exports: tuple[tuple[str, Type], ...] = ()
         self.type_exports: tuple[tuple[str, Type | AdtTemplate], ...] = ()
@@ -57,7 +63,14 @@ def create_semantic_analyzer(
     input_info: InputInfo,
     dialect: DialectConfig,
     module_resolver: ModuleResolver | None = None,
+    explanation: TypeExplanation | None = None,
 ) -> SemanticAnalyzer:
     if dialect.features.type_checking:
-        return CoreAnalyzer(error_handler, input_info, dialect, module_resolver=module_resolver)
+        return CoreAnalyzer(
+            error_handler,
+            input_info,
+            dialect,
+            module_resolver=module_resolver,
+            explanation=explanation,
+        )
     return Pass1Analyzer(error_handler, input_info, dialect=dialect)

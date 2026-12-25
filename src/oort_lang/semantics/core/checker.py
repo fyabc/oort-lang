@@ -23,6 +23,7 @@ from ...parser.dialect import DialectConfig
 from ...source.input_info import InputInfo
 from ...source.source_position import SourcePosition
 from .definite_assignment import DefiniteAssignmentAnalyzer, SlotFact
+from .explain import TypeExplanation
 from .prelude import CORE_PRELUDE_ORIGIN
 from .types import (
     BOOL,
@@ -35,6 +36,7 @@ from .types import (
     AdtTemplate,
     AdtType,
     ClassType,
+    ComparisonStep,
     ConstructorInfo,
     CoreModuleInfo,
     DictType,
@@ -367,11 +369,13 @@ class CoreTypeChecker(ASTVisitor[Type]):
         input_info: InputInfo,
         dialect: DialectConfig,
         module_resolver: ModuleResolver | None = None,
+        explanation: TypeExplanation | None = None,
     ):
         self.error_handler = error_handler
         self.input_info = input_info
         self.dialect = dialect
         self.module_resolver = module_resolver
+        self.explanation = explanation
         self.scopes: list[dict[str, NameInfo]] = [{}]
         self.current_function: FunctionType | None = None
         self.current_function_name: str | None = None
@@ -471,7 +475,18 @@ class CoreTypeChecker(ASTVisitor[Type]):
         result: Type = UNIT
         saw_never = False
         for stmt in statements:
+            before = self.error_handler.error_count if self.explanation else 0
             statement_type = stmt.accept(self)
+            if (
+                self.explanation
+                and self.module_level
+                and statement_type is not None
+                and statement_type not in (UNIT, UNKNOWN, NEVER)
+                and self.error_handler.error_count == before
+            ):
+                self.explanation.emit(
+                    stmt.position, f"infer expression: {describe_type(statement_type)}"
+                )
             if statement_type is None:
                 statement_type = UNKNOWN
             if isinstance(statement_type, NeverType):
@@ -661,8 +676,13 @@ class CoreTypeChecker(ASTVisitor[Type]):
         if annotation is not None:
             type_ = annotation
             if not isinstance(annotation, UnknownType):
+                if self.explanation:
+                    self.explanation.emit(
+                        target.position, f"declare {target.name}: {describe_type(annotation)}"
+                    )
                 self._check_expr(node.init_value, annotation)
         else:
+            before = self.error_handler.error_count if self.explanation else 0
             init_type = node.init_value.accept(self)
             if init_type is None:
                 init_type = UNKNOWN
@@ -678,6 +698,10 @@ class CoreTypeChecker(ASTVisitor[Type]):
                 type_ = UNKNOWN
             else:
                 type_ = init_type
+                if self.explanation and self.error_handler.error_count == before:
+                    self.explanation.emit(
+                        target.position, f"infer {target.name}: {describe_type(type_)}"
+                    )
 
         self.declare(
             target.name,
@@ -1494,6 +1518,12 @@ class CoreTypeChecker(ASTVisitor[Type]):
                     if bad is None:
                         continue
                     position = {1: "covariant", -1: "contravariant"}.get(bad, "invariant")
+                    if self.explanation:
+                        self.explanation.emit(
+                            field.position,
+                            f"reject {info.name} field {describe_type(payload)}: "
+                            f"{param.name} declared {param.variance.name.lower()} in {position} position",
+                        )
                     article = "an" if position == "invariant" else "a"
                     declared = (
                         "covariant ('out')"
@@ -1740,6 +1770,10 @@ class CoreTypeChecker(ASTVisitor[Type]):
         previous_function = self.current_function
         previous_name = self.current_function_name
         previous_module_level = self.module_level
+        if self.explanation and not infer_return:
+            self.explanation.emit(
+                node.position, f"check {display_name}: {describe_type(signature)}"
+            )
         self.current_function = signature
         self.current_function_name = display_name
         self.module_level = False
@@ -1809,7 +1843,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
         inferred: Type = NEVER
         conflict: tuple[Type, Type] | None = None
         for candidate in candidates:
-            joined = join_types(inferred, candidate)
+            joined = self._join_types(inferred, candidate, node, "return")
             if joined is None:
                 conflict = (inferred, candidate)
                 break
@@ -1827,6 +1861,10 @@ class CoreTypeChecker(ASTVisitor[Type]):
             return FunctionType(signature.params, UNKNOWN)
         if isinstance(inferred, NeverType):
             inferred = UNIT
+        if self.explanation:
+            self.explanation.emit(
+                node.position, f"infer return {display_name}: {describe_type(inferred)}"
+            )
         return FunctionType(signature.params, inferred)
 
     def visit_return_expr(self, node: nodes.ReturnExpr) -> Type:
@@ -2057,6 +2095,9 @@ class CoreTypeChecker(ASTVisitor[Type]):
         node.func.metadata["type_obj"] = body
         node.func.metadata["type"] = describe_type(body)
         bindings = {param.name: arg for param, arg in zip(scheme.params, expected.args)}
+        if self.explanation:
+            self.explanation.emit(node.position, f"context {name}: {describe_type(expected)}")
+            self.explanation.substitution(node.position, name, body, bindings)
         node.metadata["generic_args"] = tuple(
             bindings.get(param.name, UNKNOWN) for param in scheme.params
         )
@@ -2095,6 +2136,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
                 node.position,
             )
         bindings: dict[str, Type] = {}
+        before = self.error_handler.error_count if self.explanation else 0
         failed = not arity_ok
         for index, arg in enumerate(node.args):
             if arg.keyword is not None or arg.kind != nodes.ArgumentKind.DEFAULT:
@@ -2109,6 +2151,10 @@ class CoreTypeChecker(ASTVisitor[Type]):
             if index >= len(body.params):
                 continue
             failure = unify(body.params[index], actual, bindings)
+            if self.explanation and not isinstance(actual, UnknownType):
+                self.explanation.unification(
+                    arg.value.position, name, index, body.params[index], actual, bindings, failure
+                )
             if failure is not None:
                 failed = True
                 self._error(self._unify_message(failure, name, index), arg.value.position)
@@ -2127,6 +2173,8 @@ class CoreTypeChecker(ASTVisitor[Type]):
         result = substitute(body.ret, bindings)
         if failed:
             return self._record(node, UNKNOWN)
+        if self.explanation and self.error_handler.error_count == before:
+            self.explanation.substitution(node.position, name, body, bindings)
         # Record the instantiation for the typed backend's monomorphizer.
         node.metadata["generic_args"] = tuple(
             bindings.get(param.name, UNKNOWN) for param in scheme.params
@@ -2156,6 +2204,8 @@ class CoreTypeChecker(ASTVisitor[Type]):
                 return None
             if any(param.name not in bindings for param in scheme.params):
                 return None
+            if self.explanation:
+                self.explanation.substitution(node.position, node.id, body, bindings)
             self.expect(expected, substitute(body, bindings), node, message)
             node.metadata["generic_args"] = tuple(bindings[param.name] for param in scheme.params)
             return self._record(node, expected)
@@ -2587,7 +2637,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
             return self._record(node, UNIT)
 
         else_type = node.else_block.accept(self) or UNKNOWN
-        joined = join_types(then_type, else_type)
+        joined = self._join_types(then_type, else_type, node, "if")
         if joined is None:
             self._error(
                 "The branches of this if have incompatible types: "
@@ -2649,7 +2699,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
 
         joined = arm_types[0]
         for arm_type in arm_types[1:]:
-            next_joined = join_types(joined, arm_type)
+            next_joined = self._join_types(joined, arm_type, node, "match")
             if next_joined is None:
                 self._error(
                     "The arms of this match have incompatible types: "
@@ -3030,6 +3080,20 @@ class CoreTypeChecker(ASTVisitor[Type]):
         )
         return []
 
+    def _join_types(self, left: Type, right: Type, node: nodes.ASTNode, label: str) -> Type | None:
+        if not self.explanation:
+            return join_types(left, right)
+        steps: list[ComparisonStep] = []
+        joined = join_types(left, right, steps=steps)
+        if left != right and not isinstance(left, NeverType):
+            outcome = describe_type(joined) if joined is not None else "incompatible"
+            self.explanation.emit(
+                node.position,
+                f"join {label}: {describe_type(left)} + {describe_type(right)} -> {outcome}"
+                + self.explanation.format_steps(steps),
+            )
+        return joined
+
     def expect(
         self,
         expected: Type,
@@ -3037,7 +3101,11 @@ class CoreTypeChecker(ASTVisitor[Type]):
         node: nodes.ASTNode,
         message: str | None = None,
     ) -> None:
-        if is_assignable(expected, actual):
+        steps: list[ComparisonStep] | None = [] if self.explanation else None
+        accepted = is_assignable(expected, actual, steps=steps)
+        if self.explanation and steps is not None:
+            self.explanation.comparison(node.position, expected, actual, accepted, steps)
+        if accepted:
             return
         if message is None:
             message = f"Expected {describe_type(expected)}, got {describe_type(actual)}."
@@ -3423,6 +3491,10 @@ class CoreTypeChecker(ASTVisitor[Type]):
 
     def _check_list_literal(self, node: nodes.ListLiteral, expected: Type) -> Type:
         if isinstance(expected, ListType):
+            if self.explanation:
+                self.explanation.emit(
+                    node.position, f"context: new {describe_type(expected)} literal"
+                )
             for element in node.elements:
                 self._check_expr(element, expected.element)
             return self._record(node, expected)
@@ -3438,6 +3510,10 @@ class CoreTypeChecker(ASTVisitor[Type]):
 
     def _check_set_literal(self, node: nodes.SetLiteral, expected: Type) -> Type:
         if isinstance(expected, SetType):
+            if self.explanation:
+                self.explanation.emit(
+                    node.position, f"context: new {describe_type(expected)} literal"
+                )
             for element in node.elements:
                 self._check_expr(element, expected.element)
             return self._record(node, expected)
@@ -3453,6 +3529,10 @@ class CoreTypeChecker(ASTVisitor[Type]):
 
     def _check_tuple_literal(self, node: nodes.TupleLiteral, expected: Type) -> Type:
         if isinstance(expected, TupleType):
+            if self.explanation:
+                self.explanation.emit(
+                    node.position, f"context: new {describe_type(expected)} literal"
+                )
             if len(node.elements) != len(expected.elements):
                 self._error(
                     f"Tuple has {len(node.elements)} elements, expected {len(expected.elements)}.",
@@ -3474,6 +3554,10 @@ class CoreTypeChecker(ASTVisitor[Type]):
 
     def _check_dict_literal(self, node: nodes.DictLiteral, expected: Type) -> Type:
         if isinstance(expected, DictType):
+            if self.explanation:
+                self.explanation.emit(
+                    node.position, f"context: new {describe_type(expected)} literal"
+                )
             for key, value in node.items:
                 if key is None:
                     self._unsupported(node, "Dict unpacking is not supported in oort-core yet.")
@@ -3534,7 +3618,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
                 result = element_type
                 started = True
                 continue
-            joined = join_types(result, element_type)
+            joined = self._join_types(result, element_type, element, kind)
             if joined is None:
                 self._error(
                     f"{label} have incompatible types: "

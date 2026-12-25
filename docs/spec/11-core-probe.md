@@ -625,6 +625,11 @@ core 并调用其导出函数（OP 0028），但 core 不能导入 object。
 
 ## 执行与调试
 
+- `-t types` 或单独使用 `--explain-types` 时，检查 core 文件或 `-c` 代码，在标准输出上
+  [解释类型判断](../implementation/09-core-typechecker.md#读懂类型解释)后停止。检查失败仍输出原诊断并以非零状态退出。
+  `--explain-types` 也可配合 `-t thir` 或 `-t tbc` 使用，此时解释写到标准错误，包含特化与复用记录。
+  解释是供阅读的调试文本，格式可能变化。
+
 - `-t thir` 查看各模块的 typed HIR，`-t tbc` 反汇编链接结果，`-t tvm` 执行
   同一程序。支持范围和模块限制见 [spec 14](14-typed-bytecode.md)。
 

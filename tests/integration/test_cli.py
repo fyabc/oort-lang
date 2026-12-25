@@ -4,6 +4,7 @@
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -591,3 +592,159 @@ def test_float_literals_with_integer_part_stay_valid(monkeypatch, caplog):
         == 0
     )
     assert "OortSyntaxWarning" not in caplog.text
+
+
+_ANIMALS = """\
+#lang oort-core
+class Animal {}
+class Dog < Animal {}
+"""
+
+
+@pytest.mark.parametrize("opts", [["-t", "types"], ["--explain-types"]])
+def test_type_explanation_context_and_alias(monkeypatch, capsys, opts):
+    source = (
+        _ANIMALS
+        + """\
+val animals: List[Animal] = [Dog()]
+val alias: List[Animal] = animals
+print(12345)
+"""
+    )
+    assert _run_cli(monkeypatch, [*opts, "-c", source]) == 0
+    captured = capsys.readouterr()
+    assert "<string>:4:5: declare animals: List[Animal]" in captured.out
+    assert "context: new List[Animal] literal" in captured.out
+    assert "accept: expected Animal, got Dog (subtype)" in captured.out
+    assert "accept: expected List[Animal], got List[Animal]" in captured.out
+    assert "type check complete" in captured.out
+    assert "12345" not in captured.out
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize(
+    ("code", "explanation"),
+    [
+        (
+            "val x: List[Animal] = dogs",
+            "List element [invariant, requires equal types]: expected Animal, got Dog",
+        ),
+        ("val x: Set[Animal] = keys", "Set element [invariant"),
+        ("val x: Dict[Animal, Dog] = table", "Dict key [invariant"),
+        ("val x: Dict[Dog, Animal] = table", "Dict value [invariant"),
+        ("val x: Tuple[List[Animal], Int] = pair", "List element [invariant"),
+        ("enum Bad[out T] { Pack(xs: List[T]) }", "T declared covariant in invariant position"),
+        (
+            "val x = if true { dogs } else { animals }",
+            "join if: List[Dog] + List[Animal] -> incompatible",
+        ),
+        (
+            "enum Box[T] { Pack(xs: List[T]) }\n"
+            "val x = if true { Pack(dogs) } else { Pack(animals) }",
+            "Box argument 1 [invariant, requires equal types]",
+        ),
+    ],
+)
+def test_type_explanation_rejection_preserves_diagnostic(
+    monkeypatch, capsys, caplog, code, explanation
+):
+    source = (
+        _ANIMALS
+        + """\
+val dogs = [Dog()]
+val animals: List[Animal] = []
+val keys = {. Dog() .}
+val table = {: Dog(): Dog() :}
+val pair = (dogs, 1)
+"""
+        + code
+    )
+    assert _run_cli(monkeypatch, ["-c", source]) == 1
+    diagnostic = caplog.messages.copy()
+    assert "TypeCheckError" in caplog.text
+    assert capsys.readouterr().out == ""
+    caplog.clear()
+    assert _run_cli(monkeypatch, ["--explain-types", "-c", source]) == 1
+    out = capsys.readouterr().out
+    assert "infer dogs: List[Dog]" in out
+    assert explanation in out
+    assert "type check complete" not in out
+    assert caplog.messages == diagnostic
+
+
+def test_type_explanation_inference(monkeypatch, capsys):
+    source = (
+        _ANIMALS
+        + """\
+def pick(flag: Bool) { if flag { Dog() } else { Animal() } }
+val x: Option[Int] = Some(1)
+pick(true)
+"""
+    )
+    assert _run_cli(monkeypatch, ["-t", "types", "-c", source]) == 0
+    out = capsys.readouterr().out
+    assert "join if: Dog + Animal -> Animal" in out
+    assert "infer return pick: Animal" in out
+    assert "context Some: Option[Int]" in out
+    assert "infer expression: Animal" in out
+    assert "specialize" not in out
+
+
+def test_type_explanation_conflicting_bindings(monkeypatch, capsys):
+    source = """\
+#lang oort-core
+def choose[T](x: T, y: T) -> T { x }
+val q = choose(1, true)
+"""
+    assert _run_cli(monkeypatch, ["-t", "types", "-c", source]) == 1
+    out = capsys.readouterr().out
+    assert "unify choose argument 1: T ~ Int -> T=Int" in out
+    assert "conflict for T: expected Int, got Bool" in out
+    assert "substitute choose" not in out
+    assert "infer q" not in out
+
+
+@pytest.mark.parametrize("target", ["thir", "tbc"])
+def test_type_explanation_specializations_match_dump(monkeypatch, capsys, target):
+    source = str(Path(__file__).parents[2] / "examples/08_core/08_24_generic_functions.ort")
+    assert _run_cli(monkeypatch, ["-t", "types", source]) == 0
+    check = capsys.readouterr().out
+    assert "List[List[T]] ~ List[List[Int]] -> T=Int" in check
+    assert "substitute depth[T=Int]: (List[List[Int]]) -> Int" in check
+    assert "specialize" not in check
+    assert _run_cli(monkeypatch, ["-t", target, source]) == 0
+    baseline = capsys.readouterr()
+    assert baseline.err == ""
+    assert _run_cli(monkeypatch, ["--explain-types", "-t", target, source]) == 0
+    dump = capsys.readouterr()
+    assert dump.out == baseline.out
+    assert "unify depth" in dump.err
+    for kind in ("Int", "String"):
+        prefix = f"specialize count_all[{kind}] -> "
+        assert dump.err.count(prefix) == 1
+        symbol = dump.err.split(prefix)[1].splitlines()[0]
+        assert symbol in dump.out
+        assert f"reuse count_all[{kind}] -> {symbol}" in dump.err
+
+
+def test_type_explanation_import_location(monkeypatch, capsys, tmp_path):
+    lib = tmp_path / "lib.ort"
+    lib.write_text("#lang oort-core\ndef f() -> Int { val n = 1\n n }\n", encoding="utf-8")
+    entry = tmp_path / "main.ort"
+    entry.write_text('#lang oort-core\nfrom "./lib" import f\nval i = f()\n', encoding="utf-8")
+    assert _run_cli(monkeypatch, ["-t", "types", str(entry)]) == 0
+    out = capsys.readouterr().out
+    assert "lib.ort:2:" in out and "infer n: Int" in out
+    assert "main.ort:3:5: infer i: Int" in out
+
+
+def test_type_explanation_requires_core(monkeypatch, caplog, capsys):
+    assert _run_cli(monkeypatch, ["-t", "types", "-c", "print(42)"]) == 1
+    assert "Type explanations require #lang oort-core" in caplog.text
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("args", [[], ["-t", "vm", "-c", "print(42)"]])
+def test_type_explanation_arg_errors(monkeypatch, capsys, args):
+    assert _run_cli(monkeypatch, ["--explain-types", *args]) == 2
+    assert capsys.readouterr().out == ""

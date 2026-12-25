@@ -380,28 +380,59 @@ def describe_type(type_: Type) -> str:
     return repr(type_)
 
 
-def is_assignable(expected: Type, actual: Type, *, invariant: bool = False) -> bool:
+@dataclasses.dataclass(frozen=True, slots=True)
+class ComparisonStep:
+    """One nested comparison in evaluation order, after any contravariant swap."""
+
+    role: str
+    expected: Type
+    actual: Type
+    invariant: bool
+
+
+def is_assignable(
+    expected: Type,
+    actual: Type,
+    *,
+    invariant: bool = False,
+    steps: list[ComparisonStep] | None = None,
+    role: str = "",
+) -> bool:
     """Check subtyping, or equivalence inside a writable position.
 
     Carry invariance through nested types in one traversal. Unknown still
     suppresses cascading errors, but Never is only a bottom type outside
     invariant positions.
     """
+    if steps is not None and role:
+        steps.append(ComparisonStep(role, expected, actual, invariant))
     if isinstance(expected, UnknownType) or isinstance(actual, UnknownType):
         return True
     if isinstance(actual, NeverType):
         return not invariant or isinstance(expected, NeverType)
     if isinstance(expected, (ListType, SetType)) and isinstance(actual, (ListType, SetType)):
         return type(expected) is type(actual) and is_assignable(
-            expected.element, actual.element, invariant=True
+            expected.element,
+            actual.element,
+            invariant=True,
+            steps=steps,
+            role="List element" if isinstance(expected, ListType) else "Set element",
         )
     if isinstance(expected, DictType) and isinstance(actual, DictType):
-        return is_assignable(expected.key, actual.key, invariant=True) and is_assignable(
-            expected.value, actual.value, invariant=True
+        return is_assignable(
+            expected.key, actual.key, invariant=True, steps=steps, role="Dict key"
+        ) and is_assignable(
+            expected.value, actual.value, invariant=True, steps=steps, role="Dict value"
         )
     if isinstance(expected, TupleType) and isinstance(actual, TupleType):
         return len(expected.elements) == len(actual.elements) and all(
-            is_assignable(expected_element, actual_element, invariant=invariant)
+            is_assignable(
+                expected_element,
+                actual_element,
+                invariant=invariant,
+                steps=steps,
+                role="Tuple item",
+            )
             for expected_element, actual_element in zip(expected.elements, actual.elements)
         )
     if isinstance(expected, FunctionType) and isinstance(actual, FunctionType):
@@ -410,10 +441,18 @@ def is_assignable(expected: Type, actual: Type, *, invariant: bool = False) -> b
             # Function parameters are contravariant unless the whole
             # function type occurs inside an invariant position.
             and all(
-                is_assignable(actual_param, expected_param, invariant=invariant)
+                is_assignable(
+                    actual_param,
+                    expected_param,
+                    invariant=invariant,
+                    steps=steps,
+                    role="function parameter (reversed)",
+                )
                 for expected_param, actual_param in zip(expected.params, actual.params)
             )
-            and is_assignable(expected.ret, actual.ret, invariant=invariant)
+            and is_assignable(
+                expected.ret, actual.ret, invariant=invariant, steps=steps, role="function return"
+            )
         )
     if isinstance(expected, AdtType) and isinstance(actual, AdtType):
         if not _same_template(expected, actual) or len(expected.args) != len(actual.args):
@@ -423,7 +462,13 @@ def is_assignable(expected: Type, actual: Type, *, invariant: bool = False) -> b
             if variance is Variance.CONTRAVARIANT:
                 expected_arg, actual_arg = actual_arg, expected_arg
             if not is_assignable(
-                expected_arg, actual_arg, invariant=invariant or variance is Variance.INVARIANT
+                expected_arg,
+                actual_arg,
+                invariant=invariant or variance is Variance.INVARIANT,
+                steps=steps,
+                role=f"{expected.name} argument {index + 1} ({variance.name.lower()})"
+                if steps is not None
+                else "",
             ):
                 return False
         return True
@@ -440,7 +485,9 @@ def is_assignable(expected: Type, actual: Type, *, invariant: bool = False) -> b
     return expected == actual
 
 
-def join_types(left: Type, right: Type) -> Type | None:
+def join_types(
+    left: Type, right: Type, *, steps: list[ComparisonStep] | None = None
+) -> Type | None:
     """Least upper bound used for `if` branches; None means incompatible."""
     if isinstance(left, UnknownType) or isinstance(right, UnknownType):
         return UNKNOWN
@@ -460,7 +507,13 @@ def join_types(left: Type, right: Type) -> Type | None:
                 joined_args.append(UNKNOWN)
             elif variance is Variance.INVARIANT:
                 # Box[Dog] cannot join Box[Animal] when Box exposes List[T].
-                if not is_assignable(left_arg, right_arg, invariant=True):
+                if not is_assignable(
+                    left_arg,
+                    right_arg,
+                    invariant=True,
+                    steps=steps,
+                    role=f"{left.name} argument {index + 1}" if steps is not None else "",
+                ):
                     return None
                 joined_args.append(left_arg)
             elif variance is Variance.CONTRAVARIANT:
@@ -472,7 +525,7 @@ def join_types(left: Type, right: Type) -> Type | None:
                 else:
                     return None
             else:
-                joined = join_types(left_arg, right_arg)
+                joined = join_types(left_arg, right_arg, steps=steps)
                 if joined is None:
                     return None
                 joined_args.append(joined)

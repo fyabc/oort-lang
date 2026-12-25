@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +33,7 @@ from ..runtime.interpreter import ASTInterpreter
 from ..runtime.modules import CompiledModule, ModuleLoader, resolve_module_path
 from ..runtime.stdlib import NATIVE_MODULE_NAMES, native_module_factories
 from ..semantics.analyzer import SemanticAnalyzer, create_semantic_analyzer
+from ..semantics.core.explain import TypeExplanation
 from ..semantics.core.prelude import inject_core_prelude
 from ..semantics.core.types import AdtTemplate, CoreModuleInfo, Type
 from ..source.input_info import FileInputInfo, InputInfo, StringInputInfo
@@ -94,6 +96,9 @@ class Compiler:
     def __init__(self, args: argparse.Namespace):
         # Compiler options. TODO: Replace raw args with better option class.
         self.args = args
+        self.explanation = None
+        if getattr(args, "explain_types", False):
+            self.explanation = TypeExplanation(sys.stdout if args.target == "types" else sys.stderr)
 
         self.error_handler = CompilerErrorHandler(color=getattr(args, "color_enabled", False))
         self.module_paths = tuple(Path(path) for path in (getattr(args, "module_path", None) or []))
@@ -116,6 +121,13 @@ class Compiler:
         if not ast:
             raise CompilerError()
 
+        if self.explanation and not dialect.features.type_checking:
+            self.error_handler.add(
+                TypeCheckError("Type explanations require #lang oort-core.", ast.position),
+                input_info,
+            )
+            self.error_handler.report(exit_on_error=True)
+
         # Print AST (no semantic analysis).
         if self.args.target == "ast":
             ast_printer = ASTPrinter(show_metadata=False)
@@ -131,6 +143,10 @@ class Compiler:
         ast = self.semantic_analyze(ast, analyzer)
         if not ast:
             raise CompilerError()
+
+        if self.args.target == "types":
+            print(f"{input_info.input_filename}: type check complete")
+            return None
 
         # Print AST with metadata.
         if self.args.target == "astm":
@@ -280,7 +296,7 @@ class Compiler:
 
         entry_dir = self._entry_dir or input_info.module_dir
         resolve = self._make_typed_resolver(entry_dir)
-        return load_typed_units(ast, input_info.module_path, resolve)
+        return load_typed_units(ast, input_info.module_path, resolve, explanation=self.explanation)
 
     def _make_typed_resolver(self, entry_dir: Path):
         def resolve(spec: str, importer_path: Path | None, position: SourcePosition):
@@ -798,6 +814,7 @@ class Compiler:
             input_info,
             dialect,
             module_resolver=resolver,
+            explanation=self.explanation,
         )
 
     def _resolve_core_module(

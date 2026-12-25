@@ -118,6 +118,9 @@ oort test.ort -t ast
 oort test.ort -t astm
 oort test.ort -t bc       # 打印 HIR/字节码反汇编（动态子集）
 oort test.ort -t eval     # 回退到树遍历解释器
+
+# 解释 oort-core 的类型推断，不执行程序
+oort --explain-types examples/08_core/08_24_generic_functions.ort
 ```
 
 ### 从源码使用 pip

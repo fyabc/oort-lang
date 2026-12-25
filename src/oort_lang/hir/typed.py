@@ -84,6 +84,8 @@ from .nodes import (
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from ..semantics.core.explain import TypeExplanation
+
 
 class IrType(Enum):
     """Static types carried by typed HIR (v0: scalars plus opaque functions)."""
@@ -1354,7 +1356,9 @@ def _clone_ast(node: nodes.ASTNode) -> nodes.ASTNode:
     return clone
 
 
-def _monomorphize_generics(module: nodes.ModuleNode, salt: str = "") -> None:
+def _monomorphize_generics(
+    module: nodes.ModuleNode, salt: str = "", explanation: TypeExplanation | None = None
+) -> None:
     """Rewrite same-module generic calls to concrete instantiations.
 
     The checker recorded each call's inferred type arguments in
@@ -1376,14 +1380,18 @@ def _monomorphize_generics(module: nodes.ModuleNode, salt: str = "") -> None:
     memo: dict[tuple[str, tuple[str, ...]], str] = {}
     instances: dict[str, list[nodes.FunctionDef]] = {name: [] for name in declarations}
 
-    def instantiate(decl: nodes.FunctionDef, args: tuple) -> str:
+    def instantiate(decl: nodes.FunctionDef, args: tuple, call: nodes.Call) -> str:
         base = decl.name
         key = (base, tuple(describe_type(arg) for arg in args))
         existing = memo.get(key)
         if existing is not None:
+            if explanation:
+                explanation.emit(call.position, f"reuse {base}[{', '.join(key[1])}] -> {existing}")
             return existing
         name = generic_function_name(base, len(memo) + 1, salt)
         memo[key] = name  # Register first: recursive self-calls resolve here.
+        if explanation:
+            explanation.emit(call.position, f"specialize {base}[{', '.join(key[1])}] -> {name}")
 
         bindings = {declaration.name: arg for declaration, arg in zip(decl.type_params, args)}
         clone = _clone_ast(decl)
@@ -1421,7 +1429,7 @@ def _monomorphize_generics(module: nodes.ModuleNode, salt: str = "") -> None:
             and root.func.id in declarations
             and root.metadata.get("generic_args") is not None
         ):
-            name = instantiate(declarations[root.func.id], root.metadata["generic_args"])
+            name = instantiate(declarations[root.func.id], root.metadata["generic_args"], root)
             root.func.id = name
             signature = root.func.metadata.get("type_obj")
             if isinstance(signature, ForallType):
@@ -1511,6 +1519,7 @@ def lower_typed_module(
     top_level_reject_reason: str = "dependency modules "
     "(only the entry module may declare top-level bindings)",
     instantiation_salt: str = "",
+    explanation: TypeExplanation | None = None,
     class_modules: dict[str, str] | None = None,
     symbols: dict[str, str] | None = None,
 ) -> TypedModule:
@@ -1533,7 +1542,7 @@ def lower_typed_module(
     # Even an unused generic (erased entirely) ends the module with Unit.
     last = module.body.statements[-1] if module.body.statements else None
     ends_in_generic = isinstance(last, nodes.FunctionDef) and bool(last.type_params)
-    _monomorphize_generics(module, salt=instantiation_salt)
+    _monomorphize_generics(module, salt=instantiation_salt, explanation=explanation)
     global_types = _validate_module(
         module, allow_top_level=allow_top_level, reject_reason=top_level_reject_reason
     )

@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### 新增
+
+- `oort --explain-types` 解释 core 的类型检查与推断。配合 `-t thir` 或 `-t tbc` 可查看泛型函数的特化与复用。
+
 ### 修复
 
 - Rust 动态和类型化 VM 的浮点整除与取模对齐 Python 后端，修复商在整数边界的舍入和零余数的符号。
