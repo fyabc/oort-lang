@@ -56,6 +56,64 @@ jobs:
       - name: Test
         run: uv run --frozen pytest tests/ --cov=src/oort_lang --cov-report=term-missing --cov-fail-under=87
 
+  rust:
+    name: Rust VM and object-to-core boundary
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      UV_PYTHON: "3.13"
+      PYO3_PYTHON: ${{ github.workspace }}/.venv/bin/python
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: ${{ env.UV_PYTHON }}
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+
+      - name: Check formatting and lint both feature sets
+        working-directory: rust
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-targets --features python -- -D warnings
+
+      - name: Run Rust tests and doctests
+        working-directory: rust
+        run: |
+          cargo test --locked
+          cargo test --locked --features python
+
+      - name: Build release CLI and embedding example
+        working-directory: rust
+        run: cargo build --locked --release --bin oort-vm --example embed
+
+      - name: Compare Rust and Python VMs
+        run: uv run --frozen python scripts/rust_vm_check.py --diff-only
+
+      - name: Verify Rust host calls (E1)
+        run: |
+          uv run --frozen python scripts/compile_obc.py --bundle rust/oort-vm/examples/rules.ort -o rust/target/rules.obc
+          rust/target/release/examples/embed rust/target/rules.obc
+
+      - name: Build PyO3 extension
+        run: uv run --frozen python scripts/build_rust_boundary.py
+
+      - name: Exercise both object-to-core backends with the extension available
+        env:
+          PYTHONPATH: ${{ github.workspace }}/rust/target/python
+        run: |
+          OORT_CORE_VM=python uv run --frozen python -m pytest tests/integration/test_boundary.py -q
+          OORT_CORE_VM=rust uv run --frozen python -m pytest tests/integration/test_boundary.py -q
+
   slow:
     name: Slow tests
     runs-on: ubuntu-latest

@@ -157,6 +157,25 @@ uv run --frozen --with "mkdocs-material>=9.6" mkdocs build --strict
 Mutmut/`cosmic-ray` 变异测试是偶尔进行的本地检查，而不是每次推送的门禁；
 在修改解释器核心时，针对 `src/oort_lang/runtime` 运行它。
 
+### Rust VM 与跨方言调用
+
+改动字节码、链接器或 VM 时，按 [CI 的 `rust` 任务](.github/workflows/ci.yml)复查。
+该任务使用 Ubuntu、稳定版 Rust 和 CPython 3.13。先检查格式，再对默认配置和
+`python` 特性分别执行 Clippy、单测和文档测试。Cargo 构建与测试使用 `--locked`。
+
+在仓库根目录可单独复现 release 差分。脚本对照 Python 和 Rust 的动态与类型化执行结果，
+并检查模块链接、错误位置、指令跟踪与反汇编。
+
+```bash
+cargo build --manifest-path rust/Cargo.toml --locked --release --bin oort-vm
+uv run --frozen python scripts/rust_vm_check.py --diff-only
+```
+
+CI 还会运行 [Rust 宿主示例](docs/implementation/10-typed-backend.md#rust-宿主调用)，
+构建 [PyO3 扩展](docs/implementation/10-typed-backend.md#b3-进程内-rust-边界)，
+在扩展可见时分别强制选择 Python 和 Rust 运行同一组集成测试。
+[边界计时](benchmarks/README.md#python-与-rust-的-object--core-调用)留在本机单独执行。
+
 ## 提交与拉取请求
 
 - 使用约定式提交前缀（`feat:`、`fix:`、`docs:`、`test:` 等）。

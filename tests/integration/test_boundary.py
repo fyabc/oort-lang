@@ -1,12 +1,14 @@
 #! /usr/bin/env python
 
-"""Object -> core boundary prototype (design 17 B1)."""
+"""Object -> core calls through the Python and optional Rust backends."""
 
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
+from oort_lang.bytecode import typed_boundary
 from oort_lang.driver.compiler import CompilerError
 from tests.helpers import get_compiler
 
@@ -270,11 +272,47 @@ def radius(s: Shape) -> Int { match s { Circle(r) => r } }
     assert "main.ort:4:" in caplog.text
 
 
-def test_rust_boundary_never_silently_falls_back(tmp_path, monkeypatch, caplog):
-    monkeypatch.setenv("OORT_CORE_VM", "rust")
-    monkeypatch.setitem(sys.modules, "_oort_boundary", None)
+@pytest.fixture
+def boundary_main(tmp_path):
     _write(tmp_path, "lib.ort", "#lang oort-core\ndef f() -> Int { 1 }\n")
-    main = _write(tmp_path, "main.ort", '#lang oort-object\nimport "./lib"\nprint(lib.f())\n')
+    return _write(tmp_path, "main.ort", '#lang oort-object\nimport "./lib"\nprint(lib.f())\n')
+
+
+def test_missing_extension_only_falls_back_in_auto(boundary_main, monkeypatch, caplog, run_file):
+    monkeypatch.setitem(sys.modules, "_oort_boundary", None)
+    monkeypatch.delenv("OORT_CORE_VM", raising=False)
+    assert run_file(boundary_main).stdout == "1\n"
+
+    monkeypatch.setenv("OORT_CORE_VM", "rust")
     with pytest.raises(CompilerError):
-        get_compiler(["NOT_EXIST", "-t", "vm"]).run_file(main)
+        run_file(boundary_main)
     assert "Cannot load Rust core VM" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "error", [ImportError("incompatible extension"), ModuleNotFoundError(name="missing_dependency")]
+)
+def test_auto_reports_broken_extension(boundary_main, monkeypatch, caplog, run_file, error):
+    monkeypatch.setenv("OORT_CORE_VM", "auto")
+    monkeypatch.setattr(typed_boundary, "import_module", Mock(side_effect=error))
+    with pytest.raises(CompilerError):
+        run_file(boundary_main)
+    assert "Cannot load Rust core VM" in caplog.text
+
+
+def test_default_uses_extension_once_and_python_bypasses_it(
+    boundary_main, monkeypatch, caplog, run_file
+):
+    # Initializers can have side effects. Never retry a failed load on the other VM.
+    extension = Mock()
+    extension.load.side_effect = RuntimeError("initialization failed")
+    monkeypatch.setitem(sys.modules, "_oort_boundary", extension)
+    monkeypatch.delenv("OORT_CORE_VM", raising=False)
+    with pytest.raises(CompilerError):
+        run_file(boundary_main)
+    assert "initialization failed" in caplog.text
+    extension.load.assert_called_once()
+
+    monkeypatch.setenv("OORT_CORE_VM", "python")
+    assert run_file(boundary_main).stdout == "1\n"
+    extension.load.assert_called_once()

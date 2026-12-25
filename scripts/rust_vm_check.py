@@ -1,16 +1,16 @@
 #! /usr/bin/env python
 
-"""Differential + benchmark check for the Rust VM spike against the Python VM.
+"""Differential + benchmark check for the Rust VM against the Python VMs.
 
-Differential: compile a curated set of programs (Phase 0 subset) to ``.obc``,
-run them on both the Python VM (``-t vm``) and the Rust VM, compare stdout.
+Differential: compare dynamic and typed programs, including linked modules,
+against their Python reference VMs. Also check errors, tracing and disassembly.
 
 Benchmark: run the reference fib/loop/methods programs on the Rust VM several
 times, take the median of the program-internal per-rep milliseconds, and compare
 against the Python VM baseline.
 
 Usage:
-    uv run --frozen python scripts/rust_vm_check.py [--rust-bin PATH] [--repeat N]
+    uv run --frozen python scripts/rust_vm_check.py [--rust-bin PATH] [--diff-only | --bench-only] [--repeat N]
 """
 
 import argparse
@@ -46,7 +46,9 @@ from oort_lang.semantics.core.prelude import inject_core_prelude
 from oort_lang.source.input_info import FileInputInfo
 from tests.helpers import build_ast, get_compiler
 
-DEFAULT_RUST_BIN = ROOT / "rust" / "target" / "release" / "oort-vm.exe"
+DEFAULT_RUST_BIN = (
+    ROOT / "rust" / "target" / "release" / ("oort-vm.exe" if sys.platform == "win32" else "oort-vm")
+)
 
 # Curated differential programs within the Phase 0 subset (no closures/kwargs/
 # collections/ADT). Each prints its result so stdout is comparable.
@@ -1122,8 +1124,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--rust-bin", default=str(DEFAULT_RUST_BIN))
     parser.add_argument("--repeat", type=int, default=5)
-    parser.add_argument("--diff-only", action="store_true")
-    parser.add_argument("--bench-only", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--diff-only", action="store_true")
+    modes.add_argument("--bench-only", action="store_true")
     options = parser.parse_args()
     rust_bin = Path(options.rust_bin)
     if not rust_bin.exists():

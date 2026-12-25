@@ -97,7 +97,20 @@ fn classify(bytes: &[u8]) -> Result<(), oort_vm::Error> {
 Python 路径在 `TypedBoundaryFunction` 内复制容器，Rust 路径在
 `rust/oort-vm/src/typed/embed/python.rs` 转换时复制。两者共用 Python 侧参数与结果检查。
 
-在仓库根目录打开一个临时 PowerShell 会话，构建扩展后分别强制选择两个后端。
+在仓库根目录构建扩展后分别强制选择两个后端。Linux 下可在子 shell 中运行，
+避免把开发版扩展留在其他 Python 进程的搜索路径中。
+
+```bash
+(
+  set -e
+  uv run --frozen python scripts/build_rust_boundary.py
+  export PYTHONPATH="$PWD/rust/target/python"
+  OORT_CORE_VM=python uv run --frozen python -m pytest tests/integration/test_boundary.py -q
+  OORT_CORE_VM=rust uv run --frozen python -m pytest tests/integration/test_boundary.py -q
+)
+```
+
+Windows 下打开临时 PowerShell 会话。
 
 ```powershell
 uv run --frozen python scripts/build_rust_boundary.py
@@ -106,15 +119,16 @@ $env:OORT_CORE_VM = "python"
 uv run --frozen python -m pytest tests/integration/test_boundary.py -q
 $env:OORT_CORE_VM = "rust"
 uv run --frozen python -m pytest tests/integration/test_boundary.py -q
-uv run --frozen python benchmarks/boundary_run.py --b3 --check --repeat 5
 ```
 
-构建结果留在 `rust/target/python`。更换 Python 版本或更新 Rust 代码后需重新构建。
-常规 Python 安装无需 Rust。`OORT_CORE_VM` 只影响 object 导入的 core 模块。
+构建脚本用当前解释器配置 PyO3，在 `rust/target/python` 下生成带 Python ABI 标记的
+`.so` 或 `.pyd`。更换 Python 版本或更新 Rust 代码后需重新构建。
+目前扩展仅供源码构建，常规 wheel 和 sdist 均不包含扩展，安装 Python 包无需 Rust。
+`OORT_CORE_VM` 只影响 object 导入的 core 模块。
 
 | 设置 | 行为 |
 |---|---|
-| `auto`（默认） | 找到扩展即使用 Rust。仅在没有安装扩展时选择 Python |
+| `auto`（默认） | 优先使用 Rust。仅当解释器找不到 `_oort_boundary` 时选择 Python。扩展损坏或缺少依赖时报告错误 |
 | `rust` | 强制使用扩展，缺失或加载失败时报告错误 |
 | `python` | 强制使用 Python typed VM 作对照 |
 
@@ -124,6 +138,8 @@ uv run --frozen python benchmarks/boundary_run.py --b3 --check --repeat 5
 - **错误与输出**。参数错误指向动态调用点，core 执行错误按模块 id 和行列映射回源码。
   经 B3 调用的 core 函数使用 Python 输出流。纯 Rust 宿主仍禁用内置 `print`。
   初始化或执行失败不会切换到另一个 VM 重试，避免重复副作用。
-- **验收范围**。`--b3 --check` 要求热调用下整数加法和窗口计算都快于同机 B1。
-  列表往返单列，观察只复制数据时的成本。该本地检查不代表全量业务性能，
-  也没有覆盖 Python 扩展的跨平台分发。
+- **调用粒度**。原样返回浮点列表时，两个后端都逐项检查输入和输出。Python 可复用
+  不可变的浮点对象，Rust 需要先拆出数值，再为结果逐项创建 Python 侧对象。
+  频繁往返大列表可能比 Python 更慢。尽量在 core 内连续处理数据，只返回所需结果。
+  在扩展可见的会话中运行 `uv run --frozen python benchmarks/boundary_run.py --b3 --check --repeat 5`
+  可单独[复测边界开销](https://github.com/fyabc/oort-lang/blob/main/benchmarks/README.md#python-与-rust-的-object--core-调用)。
