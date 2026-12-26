@@ -144,6 +144,49 @@ rust/target/release/oort-vm --stats rust/target/08_22.obc
 
 **源码入口**。`Program::run_with_stats` 接收 `&mut ExecutionStats`。`typed/vm.rs` 中的 `Run` 在一次执行期间借用帧池和计数器，递归调用及原生回调共享统计。`typed/stats.rs` 定义各个字段。普通 `run` 和 `call` 走空的 `Meter` 实现，编译器可在优化时消去记录操作。计数不依赖逐条格式化 trace。
 
+## Rust typed VM 结构化追踪
+
+要判断两次访问是否指向同一个对象，可以把事件写入独立的 JSON Lines 文件。下面这段 PowerShell 在仓库根目录运行，选出 `08_21` 中 `mutate` 的读写事件。
+
+```powershell
+cargo build --manifest-path rust/Cargo.toml --locked --release --bin oort-vm
+uv run --frozen python scripts/compile_obc.py --bundle examples/08_core/08_21_typed_collection_surface.ort -o rust/target/08_21.obc
+$log = "rust/target/08_21-$([guid]::NewGuid()).jsonl"
+rust/target/release/oort-vm --trace-jsonl $log --stats rust/target/08_21.obc
+$events = Get-Content -Encoding utf8 $log | ForEach-Object { $_ | ConvertFrom-Json }
+$frames = ($events | Where-Object function -eq 'mutate').frame
+$events | Where-Object { $_.frame -in $frames -and $_.event -in 'read','write' } |
+    Select-Object seq, frame, event, index, object, value, site
+```
+
+`--trace-jsonl PATH` 只创建新文件，已有文件会被保留并报错。路径所在目录必须存在。可与 `--trace`、`--stats`、`--link` 一起使用，动态字节码和 `--disasm` 不支持。追踪默认关闭。文件可能含源码路径、实参和运行时值，分享前请检查内容。
+
+### 怎样跟踪一次写入
+
+1. 找 `call` 的 `function`、`file` 和 `frame`。`file` 来自字节码的源码表，可能是模块名。按 `caller` 和 `caller_pc` 回到调用点。主入口也产生一条 `call`，其 `caller` 为 `null`。
+2. 看 `args` 中的引用。`{"kind":"list","id":1}` 表示本次运行中编号为 1 的列表。参数中两次出现同一个编号表示共享。两个内容相同的列表也能有不同编号。
+3. 按 `seq` 找到 `write`，再找对同一 `object.id` 的 `read`。列表单项访问用 `index` 表示规范化后的下标，`key` 保留原值。还要检查中间是否又有写入或切片修改。`site` 给出当前字节码的 `pc`、`op` 和从 1 开始的行列号。缺少对应信息时为 `null`。
+4. 闭包的 `alloc` 记录快照内的 `cells` 和父闭包 `parent`。通过 `call.closure` 可以找出多次调用，比较各帧读写的 cell 编号。快照里可能有未被函数使用的槽，实际访问以 `read` 和 `write` 为准。
+
+### 第一版事件格式
+
+每行一个 JSON 对象。`v=1`，`seq` 从 0 递增。以下字段用于调试，尚未承诺跨版本兼容。
+
+| 事件 | 记录时机与关键字段 |
+|---|---|
+| `start`、`end` | 开始时记录后端和限制，正常结束或运行时失败时记录 `ok` |
+| `call`、`return`、`native` | 字节码帧的进入和正常返回，原生函数只记录派发。帧池复用时分配新的帧号 |
+| `step` | 指令执行前记录位置和原始操作数 `a`、`b`、`c`、`bx`。具体操作数含义由指令决定，部分字段表示立即数或索引。文本 `--trace` 则在指令完成时输出 |
+| `alloc` | 新建的逻辑对象及目标寄存器。帧入口创建 cell 时还没有指令位置，原生辅助函数内部创建对象时寄存器可以为空 |
+| `read`、`write` | 成功的下标、切片、对象字段和捕获槽访问。切片的 `slice` 按起点、终点、步长排列。赋值时 `value` 是写入值或替换列表的引用 |
+| `global_read`、`global_write` | 读取或写入顶层值，记录名称和值 |
+| `error`、`unwind` | 最内层失败指令记录错误，沿调用栈退出的上层帧分别记录展开 |
+| `truncated` | 达到限制后替代 `end` 成为最后一条记录。文件没有结束标记时，应按不完整追踪处理 |
+
+`--trace-limit N` 限制普通记录数，默认 100,000 条，包含 `start`，另留一条结束标记。文件上限 16 MiB，最多追踪 128 层字节码帧。到达限制后 VM 继续执行，不再写事件。参数和快照内的 cell 最多各列 16 个。字符串和错误消息预览最多 96 个字符，整数超过 256 位时只记录位数，省略的内容带有截断标记。整数和浮点数的值用字符串表示，引用通过编号表示，不递归展开容器。
+
+`typed/events.rs` 用 `Weak` 登记已观察的共享对象。值可以正常析构，弱引用保留分配的控制块，防止地址复用导致误认。追踪会消耗额外内存。编号只在同一次执行内比较。事件中没有完整的堆快照、对象回收记录或逐寄存器历史，不能据此判断某个对象是否仍然存活。
+
 ## 跟一条写入指令
 
 在仓库根目录运行。已完成上面的动态练习时，可以跳过构建步骤。生成的 bundle 位于 `rust/target`。

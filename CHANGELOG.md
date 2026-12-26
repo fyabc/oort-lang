@@ -8,6 +8,7 @@
 
 ### 新增
 
+- Rust typed VM 支持 `--trace-jsonl PATH`，按调用帧和对象编号追踪读写，支持 `--trace-limit N` 限制记录量。
 - Rust typed VM 新增 `--stats`，统计指令、调用、帧和对象创建。Rust 宿主可用 `Instance::call_with_stats` 核对输入与输出的检查和复制。
 - `oort --explain-types` 解释 core 的类型检查与推断。配合 `-t thir` 或 `-t tbc` 可查看泛型函数的特化与复用。
 

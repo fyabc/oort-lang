@@ -374,6 +374,8 @@ fn execute<const TRACE: bool>(
             s.closure_calls += u64::from(closure.is_some());
         }
     });
+    run.meter
+        .observe(|log| log.enter(proto, &registers[..proto.param_types.len()], closure));
     // Frame entry: share the slots captured by lambdas. Parameters already
     // hold their argument values; wrapping keeps those values observable
     // through the cell.
@@ -382,12 +384,15 @@ fn execute<const TRACE: bool>(
         if index < registers.len() {
             run.meter.record(|s| s.allocations.cells += 1);
             registers[index] = TypedValue::Cell(Rc::new(RefCell::new(registers[index].clone())));
+            run.meter
+                .observe(|log| log.alloc(&registers[index], Some(index)));
         }
     }
     let mut pc = 0usize;
     while pc < proto.code.len() {
         let word = proto.code[pc];
         run.meter.record(|s| s.instructions += 1);
+        run.meter.observe(|log| log.step(proto, pc, word));
         let op = word >> 24;
         let a = ((word >> 16) & 0xFF) as usize;
         let b = ((word >> 8) & 0xFF) as usize;
@@ -401,13 +406,18 @@ fn execute<const TRACE: bool>(
                 }
                 LOAD_L => {
                     // Cell slots read transparently; the value itself is copied.
-                    registers[a] = unwrap_cell(&registers[b]).into_owned();
+                    let value = unwrap_cell(&registers[b]).into_owned();
+                    run.meter
+                        .observe(|log| log.cell("read", &registers[b], &value));
+                    registers[a] = value;
                 }
                 STORE_L => {
                     // Cell slots write through to the shared cell; plain slots
                     // are ordinary register writes.
                     if let TypedValue::Cell(cell) = &registers[a] {
                         *cell.borrow_mut() = unwrap_cell(&registers[b]).into_owned();
+                        run.meter
+                            .observe(|log| log.cell("write", &registers[a], &cell.borrow()));
                     } else {
                         registers[a] = registers[b].clone();
                     }
@@ -416,7 +426,14 @@ fn execute<const TRACE: bool>(
                     registers[a] = match resolve_global(resolved, globals, bx)? {
                         TypedGlobal::Function(index) => TypedValue::Function(index),
                         TypedGlobal::Native(native) => TypedValue::Native(native),
-                        TypedGlobal::Value(value) => value,
+                        TypedGlobal::Value(value) => {
+                            run.meter.observe(|log| {
+                                if let Some(Constant::Str(name)) = proto.constants.get(bx) {
+                                    log.global("global_read", name, &value);
+                                }
+                            });
+                            value
+                        }
                     };
                 }
                 STORE_G => {
@@ -426,6 +443,8 @@ fn execute<const TRACE: bool>(
                         _ => return Err("invalid global name constant".into()),
                     };
                     globals.store(name, registers[a].clone());
+                    run.meter
+                        .observe(|log| log.global("global_write", name, &registers[a]));
                 }
                 DEF_FUN => {}
                 MK_FUN => {
@@ -450,7 +469,10 @@ fn execute<const TRACE: bool>(
                     }));
                 }
                 LOAD_OUTER => {
-                    registers[a] = unwrap_cell(closure_slot(closure, b, c)?).into_owned();
+                    let slot = closure_slot(closure, b, c)?;
+                    registers[a] = unwrap_cell(slot).into_owned();
+                    run.meter
+                        .observe(|log| log.cell("read", slot, &registers[a]));
                 }
                 STORE_OUTER => {
                     // Operands: A=depth, B=slot, C=source register.
@@ -459,6 +481,8 @@ fn execute<const TRACE: bool>(
                         TypedValue::Cell(cell) => *cell.borrow_mut() = registers[c].clone(),
                         _ => return Err("typed closure write target is not a shared cell".into()),
                     }
+                    run.meter
+                        .observe(|log| log.cell("write", target, &registers[c]));
                 }
                 FRESH_CELL => {
                     // Loop entry: give each iteration its own cell so closures
@@ -667,7 +691,10 @@ fn execute<const TRACE: bool>(
                     registers[c] = TypedValue::Dict(Rc::new(RefCell::new(entries)));
                 }
                 GET_ITEM => {
-                    registers[a] = get_item(&registers[b], &registers[c])?;
+                    let value = get_item(&registers[b], &registers[c])?;
+                    run.meter
+                        .observe(|log| log.item("read", &registers[b], &registers[c], &value));
+                    registers[a] = value;
                 }
                 OPEN_ITER => {
                     registers[a] = open_iterator(&registers[b])?;
@@ -690,6 +717,9 @@ fn execute<const TRACE: bool>(
                     } else {
                         return Err("typed SET_ITEM expects a List or Dict".into());
                     }
+                    run.meter.observe(|log| {
+                        log.item("write", &registers[a], &registers[b], &registers[c])
+                    });
                 }
                 CONTAINS => {
                     registers[a] = TypedValue::Bool(typed_contains(&registers[b], &registers[c])?);
@@ -711,7 +741,14 @@ fn execute<const TRACE: bool>(
                     };
                     let step = (b & 4 != 0).then(|| &registers[a + 3]);
                     let replacement = (b & 8 != 0).then(|| &registers[a + 4]);
-                    registers[c] = typed_slice(&registers[a], start, stop, step, replacement)?;
+                    let result = typed_slice(&registers[a], start, stop, step, replacement)?;
+                    run.meter.observe(|log| {
+                        if matches!(result, TypedValue::List(_) | TypedValue::Tuple(_)) {
+                            log.alloc(&result, Some(c));
+                        }
+                        log.slice(&registers[a], [start, stop, step], replacement, &result);
+                    });
+                    registers[c] = result;
                     run.meter.record(|s| match &registers[c] {
                         TypedValue::List(_) => s.allocations.lists += 1,
                         TypedValue::Tuple(_) => s.allocations.tuples += 1,
@@ -791,6 +828,16 @@ fn execute<const TRACE: bool>(
         })();
         match step {
             Ok(Flow::Next) => {
+                run.meter.observe(|log| match op {
+                    MK_CLOSURE | FRESH_CELL | OPEN_ITER | LIST_CONCAT | SET_UNION
+                    | SET_INTERSECT | SET_DIFFERENCE | SET_SYMMETRIC => {
+                        log.alloc(&registers[a], Some(a))
+                    }
+                    NEW_LIST | NEW_TUPLE | NEW_SET | NEW_DICT | NEW_ADT => {
+                        log.alloc(&registers[c], Some(c))
+                    }
+                    _ => {}
+                });
                 if TRACE {
                     let mut text = trace_text(proto, pc, op, a, b, c, bx);
                     if let Some(dest) = trace_dest(op, a, c) {
@@ -809,6 +856,7 @@ fn execute<const TRACE: bool>(
                 pc = target;
             }
             Ok(Flow::Return(value)) => {
+                run.meter.observe(|log| log.returned(&value));
                 if TRACE {
                     eprintln!(
                         "{} -> ret {}",
@@ -819,17 +867,15 @@ fn execute<const TRACE: bool>(
                 return Ok(value);
             }
             Err(error) => {
+                run.meter.observe(|log| log.failed(&error));
                 let pos = proto.positions.get(pc).copied();
                 return Err(annotate_error(&proto.name, &proto.filename, pos, error));
             }
         }
     }
-    Err(annotate_error(
-        &proto.name,
-        &proto.filename,
-        None,
-        format!("typed function '{}' fell off the end", proto.name),
-    ))
+    let error = format!("typed function '{}' fell off the end", proto.name);
+    run.meter.observe(|log| log.failed(&error));
+    Err(annotate_error(&proto.name, &proto.filename, None, error))
 }
 
 /// One trace line: decoded operands plus the instruction's source line.
@@ -874,6 +920,11 @@ fn call<const TRACE: bool>(
 ) -> TResult<TypedValue> {
     run.meter
         .record(|s| s.native_calls += u64::from(matches!(callee, TypedValue::Native(_))));
+    run.meter.observe(|log| {
+        if let TypedValue::Native(native) = &callee {
+            log.native(*native, arguments);
+        }
+    });
     match callee {
         TypedValue::Closure(closure) => {
             let resolved = functions
@@ -957,11 +1008,13 @@ fn call<const TRACE: bool>(
                 methods.insert(key.clone(), *index);
             }
             run.meter.record(|s| s.allocations.objects += 1);
-            Ok(TypedValue::Object(Rc::new(TypedObject {
+            let object = TypedValue::Object(Rc::new(TypedObject {
                 name: name.clone(),
                 methods,
                 slots: RefCell::default(),
-            })))
+            }));
+            run.meter.observe(|log| log.alloc(&object, None));
+            Ok(object)
         }
         TypedValue::Native(TypedNative::Bind) => {
             let [TypedValue::Object(obj), TypedValue::Function(index)] = arguments else {
@@ -974,6 +1027,8 @@ fn call<const TRACE: bool>(
                 return Err("invalid typed member access".into());
             };
             if let Some(value) = obj.slots.borrow().get(name) {
+                run.meter
+                    .observe(|log| log.item("read", &arguments[0], &arguments[1], value));
                 return Ok(value.clone());
             }
             let index = obj
@@ -987,6 +1042,8 @@ fn call<const TRACE: bool>(
                 return Err("invalid typed slot assignment".into());
             };
             obj.slots.borrow_mut().insert(name.clone(), value.clone());
+            run.meter
+                .observe(|log| log.item("write", &arguments[0], &arguments[1], value));
             Ok(TypedValue::Unit)
         }
         TypedValue::Native(TypedNative::Print) => {
@@ -1050,7 +1107,9 @@ fn call<const TRACE: bool>(
                 values = keyed.into_iter().map(|(_, v)| v).collect();
             }
             run.meter.record(|s| s.allocations.lists += 1);
-            Ok(TypedValue::List(Rc::new(RefCell::new(values))))
+            let list = TypedValue::List(Rc::new(RefCell::new(values)));
+            run.meter.observe(|log| log.alloc(&list, None));
+            Ok(list)
         }
         _ => Err("typed bytecode call target is not callable".into()),
     }

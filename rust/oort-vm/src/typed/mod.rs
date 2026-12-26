@@ -16,6 +16,7 @@
 //! - `mod.rs`: shared types and public re-exports;
 //! - `decode.rs`: proto / bundle / artifact decoding;
 //! - `embed.rs`: instance management, function binding and host value conversion;
+//! - `events.rs`: bounded JSON Lines and per-run reference identities;
 //! - `link.rs`: module artifact linker (import checks, ADT merge, id relocation);
 //! - `stats.rs`: per-run execution and host boundary counters;
 //! - `value.rs`: runtime values and opcode helpers;
@@ -26,6 +27,7 @@ pub(crate) type TResult<T> = Result<T, String>;
 
 mod decode;
 pub(crate) mod embed;
+pub(crate) mod events;
 mod link;
 pub(crate) mod opcodes;
 pub(crate) mod stats;

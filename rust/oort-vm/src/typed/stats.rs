@@ -64,6 +64,9 @@ impl fmt::Display for ExecutionStats {
 
 /// Static dispatch lets the compiler erase counter updates in the ordinary VM.
 pub(crate) trait Meter {
+    #[inline]
+    fn observe(&mut self, _event: impl FnOnce(&mut super::events::Events)) {}
+
     fn record(&mut self, update: impl FnOnce(&mut ExecutionStats));
 }
 

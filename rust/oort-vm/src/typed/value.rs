@@ -86,7 +86,7 @@ impl TypedIterator {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum TypedNative {
     Print,
     Len,

@@ -16,6 +16,7 @@ Usage:
 import argparse
 import contextlib
 import io
+import json
 import re
 import statistics
 import subprocess
@@ -1171,6 +1172,95 @@ def stats_check(rust_bin: Path) -> bool:
     return True
 
 
+def event_check(rust_bin: Path) -> bool:
+    """Parse the actual JSONL stream. Compare guest output, trace and counters unchanged."""
+    print("\n== typed JSON Lines (Rust --trace-jsonl) ==")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        obc = root / "events.obc"
+
+        def capture(name: str, source: str, status: int = 0, limit: int | None = None):
+            compile_to_linked_bundle(f"#lang oort-core\n{source}\n", obc)
+            path = root / f"{name}.jsonl"
+            flags = ["--trace", "--stats"]
+            base = rust_result(rust_bin, obc, flags)
+            options = [*flags, "--trace-jsonl", str(path)]
+            if limit is not None:
+                options.extend(["--trace-limit", str(limit)])
+            proc = rust_result(rust_bin, obc, options)
+            assert proc.returncode == base.returncode == status, (name, proc.stderr)
+            assert (proc.stdout, proc.stderr) == (base.stdout, base.stderr), name
+            events = [
+                json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line
+            ]
+            assert events[0]["event"] == "start"
+            assert all(e["v"] == 1 and e["seq"] == i for i, e in enumerate(events))
+            if limit is not None:
+                assert len(events) == limit + 1
+                assert events[-1]["event"] == "truncated" and events[-1]["reason"] == "events"
+                return events
+            assert events[-1]["event"] == "end" and events[-1]["ok"] == (status == 0)
+            steps = sum(e["event"] == "step" for e in events)
+            assert f"instructions={steps} " in proc.stderr
+            stack = []
+            seen = set()
+            for e in events[1:-1]:
+                if e["event"] == "call":
+                    assert e["caller"] == (stack[-1] if stack else None)
+                    assert e["frame"] not in seen
+                    stack.append(e["frame"])
+                    seen.add(e["frame"])
+                assert e["frame"] == stack[-1]
+                if e["event"] in {"return", "error", "unwind"}:
+                    stack.pop()
+            assert not stack
+            return events
+
+        inspect = (
+            "def inspect(a: List[Int], b: List[Int]) -> Int {\n"
+            "    a[0] = 99\n    b[-1]\n}\nval x = [7]\n"
+        )
+        for arg, expected in (("x", "99"), ("[7]", "7")):
+            events = capture(f"alias-{expected}", inspect + f"print(inspect(x, {arg}))")
+            call = next(e for e in events if e.get("function") == "inspect")
+            write, read = [e for e in events if e["event"] in {"write", "read"}]
+            assert call["args"] == [write["object"], read["object"]]
+            assert (write["object"]["id"] == read["object"]["id"]) == (arg == "x")
+            assert call["frame"] == write["frame"] == read["frame"]
+            assert write["index"] == read["index"] == 0
+            assert write["value"]["value"] == "99" and read["value"]["value"] == expected
+            assert (write["site"]["line"], read["site"]["line"]) == (3, 4)
+            assert write["site"]["column"] == 5 and write["site"]["op"] == "SET_ITEM"
+        counter = (
+            "def counter() -> () -> Int { var n = 0\n do() -> Int { n = n + 1; n } }\n"
+            "def use() -> Int { val c = counter()\n c() + c() + c() }\nprint(use())"
+        )
+        events = capture("counter", counter)
+        cell, closure = [e for e in events if e["event"] == "alloc"]
+        assert closure["cells"] == [{"slot": cell["register"], "cell": cell["object"]["id"]}]
+        writes = [e for e in events if e["event"] == "write"]
+        assert [e["value"]["value"] for e in writes] == ["0", "1", "2", "3"]
+        assert all(e["object"] == cell["object"] for e in writes)
+        calls = [e for e in events if e.get("closure") == closure["object"]["id"]]
+        assert [e["frame"] for e in calls] == [e["frame"] for e in writes[1:]]
+        capture("limited", counter, limit=5)
+        bad = capture("error", "def fail(xs: List[Int]) -> Int { xs[3] }\nprint(fail([1]))", 1)
+        assert [e["event"] for e in bad[-3:]] == ["error", "unwind", "end"]
+        assert bad[-3]["site"]["op"] == "GET_ITEM"
+
+        existing = root / "limited.jsonl"
+        saved = existing.read_bytes()
+        assert rust_result(rust_bin, obc, ["--trace-jsonl", str(existing)]).returncode == 1
+        assert existing.read_bytes() == saved
+        compile_to_obc("print(42)\n", obc)
+        rejected = root / "rejected.jsonl"
+        for flags in (["--trace-limit", "4"], ["--trace-jsonl", str(rejected)]):
+            invalid = rust_result(rust_bin, obc, flags)
+            assert invalid.returncode == 2 and not invalid.stdout and not rejected.exists()
+    print("  alias, captures, errors and truncation OK")
+    return True
+
+
 def disasm_check(rust_bin: Path) -> bool:
     print("\n== disassembly (Rust --disasm) ==")
     cases = [
@@ -1253,6 +1343,7 @@ def main() -> int:
         ok = error_differential(rust_bin) and ok
         ok = trace_check(rust_bin) and ok
         ok = stats_check(rust_bin) and ok
+        ok = event_check(rust_bin) and ok
         ok = disasm_check(rust_bin) and ok
     if not options.diff_only:
         benchmark(rust_bin, options.repeat)

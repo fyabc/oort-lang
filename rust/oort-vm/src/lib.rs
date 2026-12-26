@@ -94,6 +94,37 @@ impl Program {
         vm.run_main(stats).map(|value| vm::display(&value))
     }
 
+    /// Stream a bounded JSONL trace for a typed program, preserving --stats counts.
+    /// The limit bounds observation only. The VM continues after truncation.
+    pub fn run_with_events(
+        self,
+        trace: bool,
+        stats: &mut ExecutionStats,
+        writer: impl std::io::Write + 'static,
+        limit: u64,
+    ) -> Result<String, String> {
+        *stats = ExecutionStats::default();
+        let Code::Typed(m) = self.0 else {
+            return Err("error: structured tracing requires typed bytecode".into());
+        };
+        let mut vm = typed::TypedVm::new(m);
+        vm.set_trace(trace);
+        let mut events = typed::events::Events::new(writer, limit);
+        let result = vm.run_main(&mut events).map(|value| vm::display(&value));
+        let flushed = events.finish(result.is_ok());
+        *stats = events.stats;
+        match flushed {
+            Ok(()) => result,
+            Err(e) => {
+                let message = format!("error: writing trace: {e}");
+                Err(match result {
+                    Ok(_) => message,
+                    Err(runtime) => format!("{runtime}\n{message}"),
+                })
+            }
+        }
+    }
+
     /// Run with CLI stdout/trace semantics and format the final value.
     pub fn run(self, trace: bool) -> Result<String, String> {
         let result = match self.0 {
