@@ -139,7 +139,8 @@ uv run --frozen python -m pytest tests/integration/test_boundary.py -q
 ```
 
 构建脚本用当前解释器配置 PyO3，在 `rust/target/python` 下生成带 Python ABI 标记的
-`.so` 或 `.pyd`。更换 Python 版本或更新 Rust 代码后需重新构建。
+`.so` 或 `.pyd`。更换 Python 版本或更新 Rust 代码后需重新构建。脚本为扩展单独启用
+`pyo3/extension-module`。仅用 `--features python` 运行 Rust 测试时会链接当前解释器的共享库。
 目前扩展仅供源码构建，常规 wheel 和 sdist 均不包含扩展，安装 Python 包无需 Rust。
 `OORT_CORE_VM` 只影响 object 导入的 core 模块。
 
@@ -155,6 +156,9 @@ uv run --frozen python -m pytest tests/integration/test_boundary.py -q
 - **错误与输出**。参数错误指向动态调用点，core 执行错误按模块 id 和行列映射回源码。
   经 B3 调用的 core 函数使用 Python 输出流。纯 Rust 宿主仍禁用内置 `print`。
   初始化或执行失败不会切换到另一个 VM 重试，避免重复副作用。
+- **重入**。PyO3 适配器从读取参数到构造完返回值都拒绝再次调用同一实例的导出函数，
+  报 `RuntimeError("reentrant core call")`。回调可以调用其他实例。外层调用成功或失败后
+  原实例均可再次使用。见 [PyO3 边界转换与重入验证](../design/22-gc-roots-safepoints.md#65-pyo3-边界转换与重入)。
 - **调用粒度**。原样返回浮点列表时，两个后端都逐项检查输入和输出。Python 可复用
   不可变的浮点对象，Rust 需要先拆出数值，再为结果逐项创建 Python 侧对象。
   频繁往返大列表可能比 Python 更慢。尽量在 core 内连续处理数据，只返回所需结果。

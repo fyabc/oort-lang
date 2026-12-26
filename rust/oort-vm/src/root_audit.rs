@@ -8,6 +8,11 @@ use std::rc::Rc;
 use crate::typed::TypedValue as T;
 use crate::vm::Value as D;
 
+#[cfg(feature = "python")]
+mod python;
+#[cfg(feature = "python")]
+pub(crate) use python::packing;
+
 #[derive(Clone)]
 struct Node {
     key: usize,

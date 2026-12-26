@@ -2,6 +2,8 @@
 //! Copy directly between boxed Oort objects and VM values, preserving nominal
 //! ADTs and collection keys (including the Bool/Int distinction).
 use super::{Module, Type, TypedValue as V, TypedVm};
+#[cfg(test)]
+use crate::root_audit;
 use crate::typed::value::TypedAdt;
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
@@ -21,28 +23,45 @@ struct Boundary {
     types: Vec<Nominal>,
 }
 
+// The per-VM guard keeps the container stable. Copy one item at a time and
+// release its borrow before recursive packing can call back into Python.
+fn pack_items<T: Clone>(items: &RefCell<Vec<T>>) -> impl Iterator<Item = T> + '_ {
+    let len = items.borrow().len();
+    (0..len).map(move |i| items.borrow()[i].clone())
+}
+
 impl Boundary {
     fn unpack(&self, obj: &Bound<'_, PyAny>) -> PyResult<V> {
         let children = |seq: Bound<'_, PyAny>| -> PyResult<Vec<V>> {
             seq.try_iter()?.map(|x| self.unpack(&x?)).collect()
         };
-        Ok(match obj.get_type().name()?.to_str()? {
+        let value = match obj.get_type().name()?.to_str()? {
             "OortNull" => V::Unit,
             "OortBool" => V::Bool(obj.getattr("value")?.extract()?),
             "OortInt" => V::Int(obj.getattr("value")?.extract()?),
             "OortFloat" => V::Float(obj.getattr("value")?.extract()?),
             "OortString" => V::Str(obj.getattr("value")?.extract::<String>()?.into()),
-            "OortList" => V::List(Rc::new(RefCell::new(children(obj.getattr("value")?)?))),
-            "OortTuple" => V::Tuple(children(obj.getattr("value")?)?.into()),
-            "OortSet" => V::Set(Rc::new(RefCell::new(children(obj.getattr("value")?)?))),
+            "OortList" => {
+                let items = children(obj.getattr("value")?)?;
+                guest_alloc!("python.list", V::List(Rc::new(RefCell::new(items))))
+            }
+            "OortTuple" => {
+                let items = children(obj.getattr("value")?)?;
+                guest_alloc!("python.tuple", V::Tuple(items.into()))
+            }
+            "OortSet" => {
+                let items = children(obj.getattr("value")?)?;
+                guest_alloc!("python.set", V::Set(Rc::new(RefCell::new(items))))
+            }
             "OortDict" => {
                 let dict = obj.getattr("value")?;
-                let items = dict
-                    .cast::<PyDict>()?
-                    .iter()
+                // Python attribute access during unpack may mutate the source.
+                let entries: Vec<_> = dict.cast::<PyDict>()?.iter().collect();
+                let items = entries
+                    .into_iter()
                     .map(|(k, v)| Ok((self.unpack(&k)?, self.unpack(&v)?)))
                     .collect::<PyResult<Vec<_>>>()?;
-                V::Dict(Rc::new(RefCell::new(items)))
+                guest_alloc!("python.dict", V::Dict(Rc::new(RefCell::new(items))))
             }
             "OortADT" => {
                 let name: String = obj.getattr("type")?.getattr("name")?.extract()?;
@@ -58,22 +77,30 @@ impl Boundary {
                     .iter()
                     .position(|(n, arity)| n == &variant && *arity as usize == payload.len())
                     .ok_or_else(|| PyTypeError::new_err("invalid ADT constructor or arity"))?;
-                V::Adt(Rc::new(TypedAdt {
-                    type_: nominal.ty.clone(),
-                    variant: index as u16,
-                    variant_name: variant.into(),
-                    payload: payload.into_boxed_slice(),
-                }))
+                guest_alloc!(
+                    "python.adt",
+                    V::Adt(Rc::new(TypedAdt {
+                        type_: nominal.ty.clone(),
+                        variant: index as u16,
+                        variant_name: variant.into(),
+                        payload: payload.into_boxed_slice(),
+                    }))
+                )
             }
             other => {
                 return Err(PyTypeError::new_err(format!(
                     "unsupported boundary value {other}"
                 )))
             }
-        })
+        };
+        #[cfg(test)]
+        root_audit::copied(&value);
+        Ok(value)
     }
 
     fn pack(&self, py: Python<'_>, value: &V) -> PyResult<Py<PyAny>> {
+        #[cfg(test)]
+        root_audit::packing(value);
         let objects = self.objects.bind(py);
         let children = |items: &[V]| -> PyResult<Vec<Py<PyAny>>> {
             items.iter().map(|v| self.pack(py, v)).collect()
@@ -88,23 +115,26 @@ impl Boundary {
             V::Int(n) => objects.getattr("OortInt")?.call1((n,))?,
             V::Float(x) => objects.getattr("OortFloat")?.call1((*x,))?,
             V::Str(s) => objects.getattr("OortString")?.call1((s.as_ref(),))?,
-            V::List(xs) => objects
-                .getattr("OortList")?
-                .call1((children(&xs.borrow())?,))?,
+            V::List(xs) => {
+                let items = pack_items(xs)
+                    .map(|v| self.pack(py, &v))
+                    .collect::<PyResult<Vec<_>>>()?;
+                objects.getattr("OortList")?.call1((items,))?
+            }
             V::Tuple(xs) => objects
                 .getattr("OortTuple")?
                 .call1((PyTuple::new(py, children(xs)?)?,))?,
             V::Set(xs) => {
                 let out = PySet::empty(py)?;
-                for x in xs.borrow().iter() {
-                    out.add(self.pack(py, x)?)?;
+                for x in pack_items(xs) {
+                    out.add(self.pack(py, &x)?)?;
                 }
                 objects.getattr("OortSet")?.call1((out,))?
             }
             V::Dict(xs) => {
                 let out = PyDict::new(py);
-                for (k, v) in xs.borrow().iter() {
-                    out.set_item(self.pack(py, k)?, self.pack(py, v)?)?;
+                for (k, v) in pack_items(xs) {
+                    out.set_item(self.pack(py, &k)?, self.pack(py, &v)?)?;
                 }
                 objects.getattr("OortDict")?.call1((out,))?
             }
@@ -135,17 +165,39 @@ struct CoreFunction {
 #[pymethods]
 impl CoreFunction {
     fn __call__(&self, py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        // One guard per instance, including Python iterators and constructors.
+        let mut vm = self
+            .boundary
+            .vm
+            .try_borrow_mut()
+            .map_err(|_| PyRuntimeError::new_err("reentrant core call"))?;
+        let result = self.call_guarded(py, args, &mut vm);
+        #[cfg(test)]
+        vm.copy_exit();
+        result
+    }
+}
+
+impl CoreFunction {
+    fn call_guarded(
+        &self,
+        py: Python<'_>,
+        args: &Bound<'_, PyTuple>,
+        vm: &mut TypedVm,
+    ) -> PyResult<Py<PyAny>> {
+        #[cfg(test)]
+        let inputs = vm.copy_scope();
         let values = args
             .iter()
             .map(|x| self.boundary.unpack(&x))
             .collect::<PyResult<Vec<_>>>()?;
-        let result = self
-            .boundary
-            .vm
-            .try_borrow_mut()
-            .map_err(|_| PyRuntimeError::new_err("reentrant core call"))?
+        #[cfg(test)]
+        drop(inputs);
+        let result = vm
             .invoke(self.index, &values, &mut ())
             .map_err(PyRuntimeError::new_err)?;
+        #[cfg(test)]
+        let _output = root_audit::register("python.result", |out| out.typed("result", &result));
         self.boundary.pack(py, &result)
     }
 }
@@ -203,6 +255,6 @@ fn load<'py>(
 }
 
 #[pymodule]
-fn _oort_boundary(m: &Bound<'_, PyModule>) -> PyResult<()> {
+pub(crate) fn _oort_boundary(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(load, m)?)
 }

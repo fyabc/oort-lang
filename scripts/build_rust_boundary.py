@@ -25,7 +25,8 @@ def main() -> None:
             "--release",
             "--lib",
             "--features",
-            "python",
+            # Only the extension skips linking libpython on Unix. Rust tests embed it.
+            "python,pyo3/extension-module",
             "--crate-type",
             "cdylib",
         ],

@@ -370,6 +370,8 @@ fn copy_out(v: &TypedValue, t: &Type, meter: &mut impl Meter) -> Result<Value, S
 
 #[cfg(feature = "python")]
 mod python;
+#[cfg(all(test, feature = "python"))]
+pub(crate) use python::_oort_boundary;
 
 #[cfg(test)]
 mod tests;

@@ -790,7 +790,7 @@ def compile_to_typed_obc(source: str, path: Path) -> None:
     write_typed_obc(compile_typed_module(typed), path)
 
 
-def compile_to_linked_bundle(source: str, path: Path) -> None:
+def build_linked_program(source: str):
     ast = build_ast(source)
     module = lower_typed_module(ast)
     unit = TypedUnit(
@@ -802,7 +802,11 @@ def compile_to_linked_bundle(source: str, path: Path) -> None:
         {constructor.name for decl in module.adt_decls for constructor in decl.constructors},
         {decl.name for decl in module.adt_decls},
     )
-    write_linked_bundle(build_typed_program((unit,)), path)
+    return build_typed_program((unit,))
+
+
+def compile_to_linked_bundle(source: str, path: Path) -> None:
+    write_linked_bundle(build_linked_program(source), path)
 
 
 def python_program_stdout(program) -> str:

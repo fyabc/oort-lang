@@ -90,6 +90,8 @@ jobs:
         working-directory: rust
         run: |
           cargo test --locked
+          libdir=$("$PYO3_PYTHON" -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')
+          export LD_LIBRARY_PATH="$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           cargo test --locked --features python
 
       - name: Build release CLI and embedding example
@@ -100,7 +102,9 @@ jobs:
         run: uv run --frozen python scripts/rust_vm_check.py --diff-only
 
       - name: Audit roots on compiled VM programs
-        run: uv run --frozen python scripts/check_vm_roots.py
+        run: |
+          uv run --frozen python scripts/check_vm_roots.py
+          uv run --frozen python scripts/check_python_roots.py
 
       - name: Differential fuzzing (bounded smoke test)
         run: uv run --frozen --with hypothesis python -m tests.property.vm_fuzz --seed 20261226 --examples 6
