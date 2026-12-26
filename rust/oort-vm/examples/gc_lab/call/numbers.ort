@@ -1,0 +1,19 @@
+#lang oort-core
+
+def add(a: Int, b: Int) -> Int { a + b }
+def sub(a: Int, b: Int) -> Int { a - b }
+def mul(a: Int, b: Int) -> Int { a * b }
+def quotient(a: Int, b: Int) -> Int { a // b }
+def remainder(a: Int, b: Int) -> Int { a % b }
+def negate(a: Int) -> Int { -a }
+def equal(a: Int, b: Int) -> Bool { a == b }
+def literal() -> Int { 1267650600228229401496703205376 }
+def powers(n: Int) -> Int {
+    if n == 0 { 1 } else { powers(n - 1) * 2 }
+}
+def combine(n: Int) -> Int {
+    val held = powers(n)
+    held * powers(n + 1)
+}
+def boxed(n: Int) -> List[Int] { [n * n] }
+def firstAt(xs: List[Int], index: Int) -> Int { xs[index] }

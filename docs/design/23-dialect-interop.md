@@ -144,4 +144,4 @@ uv run --frozen python scripts/check_vm_roots.py --calls-only
 | 迭代和函数返回 | 动态端看 `mod.rs`，静态端看 `execute.rs` 的 `Frame::resume`。两个方言都用 `OPEN_ITER` 和 `ITER_NEXT` 进入迭代 |
 | 同名枚举 | `use_packets.ort` 只导入 `./packets`。前端将 `packets.ort` 和它导入的 `other.ort` 链接到一起。`packets.rs` 核对构造器和字段 |
 
-实验只加载仓库内的可信样例。模块集合和签名事先约定，整数限于 `i64`，字符串由测试提供。完整的动态导入解析、其他集合和原生函数的快捷访问路径仍需验证。
+实验只加载仓库内的可信样例。模块集合和签名事先约定，字符串由测试提供。后续的[大整数实验](24-vm-execution.md#5-整数超出-64-位以后)用 `use_numbers.ort` 和 `numbers.ort` 验证同一个 `Int` 在两种存储方式之间转换。完整的动态导入解析、其他集合和原生函数的快捷访问路径仍需验证。

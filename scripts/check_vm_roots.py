@@ -115,6 +115,10 @@ def main() -> None:
                 (fixtures / "use_packets.ort").read_text(encoding="utf-8"), work / "use_packets.obc"
             )
             compile_files_to_bundle(fixtures / "packets.ort", work / "packets.obc")
+            compile_to_obc(
+                (fixtures / "use_numbers.ort").read_text(encoding="utf-8"), work / "use_numbers.obc"
+            )
+            compile_files_to_bundle(fixtures / "numbers.ort", work / "numbers.obc")
         for flags in builds:
             subprocess.run(
                 [

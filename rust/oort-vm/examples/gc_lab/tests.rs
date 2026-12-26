@@ -347,3 +347,105 @@ fn scalar_slots_preserve_unit_and_logical_root_numbers() -> Result<()> {
     s.leave(Ok(Unit))?;
     Ok(())
 }
+
+#[test]
+fn specialized_big_int_roots_follow_register_writes() -> Result<()> {
+    use crate::roots::{
+        slots::{Plan, Scalar, Slots},
+        Value::{Big, Bool},
+    };
+    use num_bigint::BigInt;
+    let plan = Plan::new(
+        [
+            None,
+            Some(Scalar::Int),
+            Some(Scalar::Bool),
+            Some(Scalar::Int),
+        ]
+        .into_iter(),
+    );
+    for layout in [Layout::Shared, Layout::Split] {
+        let mut s = Store::with_layout(true, layout);
+        s.push(Scope {
+            kind: Kind::Typed { closure: None },
+            name: "large",
+            slots: Slots::new(4, plan.as_ref()),
+        })?;
+        let a = s.alloc(Object::Big(BigInt::from(1) << 128usize))?;
+        s.roots.stack[0].slots.write(3, Big(a))?;
+        let b = s.alloc(Object::Big(BigInt::from(1) << 256usize))?;
+        let slots = &mut s.roots.stack[0].slots;
+        slots.write(1, Big(b))?;
+        assert!(slots.write(2, Big(a)).is_err());
+        assert!(slots.write(3, Bool(false)).is_err());
+        assert_eq!(slots.read(2), Unit);
+        assert_eq!(slots.read(3), Big(a));
+        assert_eq!(s.collect(Unit)?, 0);
+        let marks = s.heap.mark(&s.roots, Unit)?;
+        assert!(marks.path(a).unwrap().contains("large[3]"));
+        assert!(marks.path(b).unwrap().contains("large[1]"));
+        // Replacing a big value must remove the old root without disturbing
+        // a second register referring to the same object.
+        s.roots.stack[0].slots.write(3, Big(b))?;
+        assert_eq!(s.collect(Unit)?, 1);
+        assert_eq!(s.collect(Big(a)), Err(Fault::Stale(a)));
+        s.roots.stack[0].slots.write(1, Int(i64::MIN))?;
+        assert_eq!(s.collect(Unit)?, 0);
+        s.roots.stack[0].slots.write(3, Unit)?;
+        assert_eq!(s.collect(Unit)?, 1);
+        assert_eq!(s.heap.len(), 0);
+        assert_eq!(s.roots.stack[0].slots.read(3), Unit);
+        s.leave(Ok(Unit))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn big_int_global_and_return_are_independent_roots() -> Result<()> {
+    use crate::roots::Value::Big;
+    use num_bigint::BigInt;
+    let mut s = Store::new(true);
+    let id = s.alloc(Object::Big(BigInt::from(1) << 200usize))?;
+    s.roots.globals.insert("n", Big(id));
+    assert_eq!(s.collect(Unit)?, 0);
+    s.roots.globals.insert("n", Int(0));
+    assert_eq!(s.collect(Big(id))?, 0);
+    let mut other = Store::new(true);
+    assert_eq!(other.collect(Big(id)), Err(Fault::Foreign(id)));
+    assert_eq!(s.collect(Unit)?, 1);
+    let replacement = s.alloc(Object::Big(BigInt::from(1) << 201usize))?;
+    assert_eq!(s.collect(Big(id)), Err(Fault::Stale(id)));
+    assert!(s.heap.get(replacement).is_ok());
+    assert_eq!(s.collect(Unit)?, 1);
+    Ok(())
+}
+
+#[test]
+fn dropping_a_big_int_root_before_allocation_exposes_a_stale_operand() -> Result<()> {
+    use crate::roots::Value::Big;
+    use num_bigint::BigInt;
+    let mut s = Store::new(true);
+    for registered in [true, false] {
+        let value = Big(s.alloc(Object::Big(BigInt::from(1) << 150usize))?);
+        let args = if registered { vec![value] } else { vec![] };
+        let result = s.enter(Scope::new(Kind::Native, "arguments", args), |s| {
+            Ok(Ref(s.alloc(Object::List(vec![value]))?))
+        });
+        if registered {
+            let list = result?;
+            let path = s.heap.mark(&s.roots, list)?.path(value.id()).unwrap();
+            assert!(
+                path.starts_with("return") && path.contains("item[0]"),
+                "{path}"
+            );
+            assert_eq!(s.collect(Unit)?, 2);
+        } else {
+            // The Rust local still contains the handle. The first poll
+            // already collected the unregistered operand before insertion.
+            assert_eq!(result, Err(Fault::Stale(value.id())));
+        }
+        assert_eq!(s.heap.len(), 0);
+        assert!(s.roots.stack.is_empty());
+    }
+    Ok(())
+}

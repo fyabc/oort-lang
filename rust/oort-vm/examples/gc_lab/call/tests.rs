@@ -1106,3 +1106,6 @@ fn packet_opcodes_protect_fields_independently_of_argument_checks() -> Result<()
     assert_eq!(vm.call("fetch", &[child])?, Int(6));
     Ok(())
 }
+
+#[path = "integer_tests.rs"]
+mod integer_tests;

@@ -1,0 +1,16 @@
+#lang oort-object
+from "./numbers" import add, sub, mul, quotient, remainder, negate, equal, literal, powers, combine, boxed, firstAt
+def plus(x, y) { add(x, y) }
+def minus(x, y) { sub(x, y) }
+def times(x, y) { mul(x, y) }
+def divide(x, y) { quotient(x, y) }
+def modulo(x, y) { remainder(x, y) }
+def negative(x) { negate(x) }
+def same(x, y) { equal(x, y) }
+def wide() { literal() }
+def doubleN(n) { powers(n) }
+def product(n) { combine(n) }
+def wrap(x) { boxed(x) }
+def get(xs, i) { firstAt(xs, i) }
+def cross(x) { mul(x + 1, 18446744073709551616) - 1 }
+def square(x) { x * x }

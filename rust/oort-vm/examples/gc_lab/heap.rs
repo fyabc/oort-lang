@@ -32,6 +32,8 @@ pub type Result<T> = std::result::Result<T, Fault>;
 /// The subset exercised by Design 22. A scalar is never an edge.
 #[derive(Debug)]
 pub enum Object {
+    #[allow(dead_code)] // Constructed by call fixtures and slot tests.
+    Big(num_bigint::BigInt),
     List(Vec<Value>),
     #[allow(dead_code)] // Controlled call fixtures only.
     FixedList {
@@ -87,6 +89,7 @@ impl fmt::Display for Field {
 impl Object {
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Big(_) => "bigint",
             Self::List(_) => "list",
             Self::FixedList { .. } => "fixed list",
             Self::View { .. } => "checked view",
@@ -104,7 +107,7 @@ impl Object {
         let (field, values, extra): (_, &[Value], _) = match self {
             Self::List(v) | Self::FixedList { items: v, .. } => ("item", v, None),
             Self::View { target, .. } => ("", &[][..], Some(("target", *target))),
-            Self::Slice(_) => ("", &[], None),
+            Self::Slice(_) | Self::Big(_) => ("", &[], None),
             Self::Iterator { items, .. } => ("snapshot", items, None),
             Self::Adt { payload, .. } => ("payload", payload, None),
             Self::Class { methods } => ("method", methods, None),
@@ -117,10 +120,7 @@ impl Object {
         values
             .iter()
             .enumerate()
-            .filter_map(move |(i, v)| match v {
-                Value::Ref(id) => Some((Field(field, Some(i)), *id)),
-                _ => None,
-            })
+            .filter_map(move |(i, v)| v.reference().map(|id| (Field(field, Some(i)), id)))
             .chain(extra.map(|(name, id)| (Field(name, None), id)))
     }
 }
@@ -278,7 +278,7 @@ impl Heap {
     #[allow(dead_code)]
     pub fn set_list_item(&mut self, id: Id, index: usize, value: Value) -> Result<()> {
         let arena = self.check(id)?;
-        if let Value::Ref(child) = value {
+        if let Some(child) = value.reference() {
             self.check(child)?;
         }
         let obj = self.arenas[arena].slots[id.slot]

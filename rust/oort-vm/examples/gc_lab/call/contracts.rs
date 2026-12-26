@@ -3,6 +3,7 @@
 use super::super::value::{slice_range, TypedValue};
 use super::super::TypedAdtDecl;
 use super::heap::{Fault, Id, Object, Result};
+use super::integers;
 use super::roots::Value::{self, Int, Ref, Text};
 use super::{Kind, Scope, Store, Type};
 use std::collections::HashMap;
@@ -75,7 +76,11 @@ impl<'a> Check<'a> {
 
     pub fn require(&mut self, s: &Store, value: Value, ty: &Type, path: &str) -> Result<()> {
         match (ty, value) {
-            (Type::Int, Int(_)) | (Type::String, Text(_)) | (Type::Unit, Value::Unit) => Ok(()),
+            (Type::Int, Int(_))
+            | (Type::Bool, Value::Bool(_))
+            | (Type::String, Text(_))
+            | (Type::Unit, Value::Unit) => Ok(()),
+            (Type::Int, Value::Big(_)) => integers::load(s, value).map(|_| ()),
             (Type::Adt(_, args), Ref(id)) => {
                 let Object::Adt {
                     ty: actual,
@@ -170,6 +175,10 @@ fn element(list: &List<'_>) -> Result<Option<Type>> {
 
 fn access(s: &Store, base: Value, index: Value) -> Result<(Id, usize, Option<Type>)> {
     let list = list(s, base, "index")?;
+    if let Value::Big(_) = index {
+        integers::load(s, index)?;
+        return Err(Fault::Guest("integer index is too large"));
+    }
     let Int(i) = index else {
         return Err(Fault::Guest("expected Int index"));
     };
@@ -182,6 +191,7 @@ fn access(s: &Store, base: Value, index: Value) -> Result<(Id, usize, Option<Typ
 }
 
 pub(super) fn bounds(
+    s: &Store,
     flags: usize,
     mut get: impl FnMut(usize) -> Value,
 ) -> Result<[Option<i64>; 3]> {
@@ -191,10 +201,7 @@ pub(super) fn bounds(
     }
     for (i, part) in parts.iter_mut().enumerate() {
         if flags & (1 << i) != 0 {
-            let Int(n) = get(i) else {
-                return Err(Fault::Guest("expected Int slice bound"));
-            };
-            *part = Some(n);
+            *part = Some(integers::slice_bound(s, get(i))?);
         }
     }
     Ok(parts)

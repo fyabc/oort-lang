@@ -1,5 +1,5 @@
-//! Physical frame storage. The collector only needs the tagged values and
-//! their logical register numbers. It never interprets source types.
+//! The collector visits tagged values and the sparse large-integer roots.
+//! Both report logical register numbers, without consulting source types.
 use super::super::heap::Fault;
 use super::{Id, Result, Value};
 use std::rc::Rc;
@@ -55,9 +55,10 @@ pub enum Slots {
 pub struct Split {
     plan: Rc<Plan>,
     tagged: Box<[Value]>,
-    // None is the physical Unit used for uninitialized and branch-result
-    // registers. No integer bit pattern is reserved as a sentinel.
+    // None means Unit unless this logical register has a large integer.
+    // No i64 bit pattern is reserved. Small-only frames allocate no extra buffer.
     scalars: Box<[Option<i64>]>,
+    big: Vec<(usize, Id)>,
 }
 
 impl Slots {
@@ -71,6 +72,7 @@ impl Slots {
             plan: Rc::clone(plan),
             tagged: vec![Value::Unit; tagged].into(),
             scalars: vec![None; count - tagged].into(),
+            big: Vec::new(),
         }))
     }
 
@@ -94,7 +96,11 @@ impl Slots {
             Self::Split(s) => match s.plan.locations[reg] {
                 Location::Tagged(i) => s.tagged[i as usize],
                 Location::Scalar(i, kind) => match (kind, s.scalars[i as usize]) {
-                    (_, None) => Value::Unit,
+                    (_, None) => s
+                        .big
+                        .iter()
+                        .find(|(r, _)| *r == reg)
+                        .map_or(Value::Unit, |(_, id)| Value::Big(*id)),
                     (Scalar::Int, Some(n)) => Value::Int(n),
                     (Scalar::Bool, Some(n)) => Value::Bool(n != 0),
                 },
@@ -108,12 +114,21 @@ impl Slots {
             Self::Split(s) => match s.plan.locations[reg] {
                 Location::Tagged(i) => s.tagged[i as usize] = value,
                 Location::Scalar(i, kind) => {
-                    s.scalars[i as usize] = match (kind, value) {
+                    // Validate before changing either part of the register.
+                    let small = match (kind, value) {
+                        (Scalar::Int, Value::Big(_)) => None,
                         (_, Value::Unit) => None,
                         (Scalar::Int, Value::Int(n)) => Some(n),
                         (Scalar::Bool, Value::Bool(b)) => Some(i64::from(b)),
                         _ => return Err(Fault::Boundary(format!("wrong value for scalar R{reg}"))),
                     };
+                    if let Some(pos) = s.big.iter().position(|(r, _)| *r == reg) {
+                        s.big.swap_remove(pos);
+                    }
+                    if let Value::Big(id) = value {
+                        s.big.push((reg, id));
+                    }
+                    s.scalars[i as usize] = small;
                 }
             },
         }
@@ -128,13 +143,21 @@ impl Slots {
     }
 
     pub fn references(&self) -> impl Iterator<Item = (usize, Id)> + '_ {
-        self.tagged().iter().enumerate().filter_map(|(i, v)| {
-            let Value::Ref(id) = v else { return None };
-            let reg = match self {
-                Self::Uniform(_) => i,
-                Self::Split(s) => s.plan.registers[i] as usize,
-            };
-            Some((reg, *id))
-        })
+        let big: &[(usize, Id)] = match self {
+            Self::Uniform(_) => &[],
+            Self::Split(s) => &s.big,
+        };
+        self.tagged()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| {
+                let id = v.reference()?;
+                let reg = match self {
+                    Self::Uniform(_) => i,
+                    Self::Split(s) => s.plan.registers[i] as usize,
+                };
+                Some((reg, id))
+            })
+            .chain(big.iter().copied())
     }
 }

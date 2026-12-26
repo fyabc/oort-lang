@@ -14,6 +14,7 @@ mod execute;
 #[allow(dead_code)]
 #[path = "../heap.rs"]
 mod heap;
+mod integers;
 mod packets;
 #[allow(dead_code)]
 #[path = "../roots.rs"]
@@ -121,6 +122,9 @@ impl Image {
                             | d::LOAD_G
                             | d::LOAD_L
                             | d::STORE_L
+                            | d::ADD
+                            | d::SUB
+                            | d::MUL
                             | d::BUILD_SLICE
                             | d::OPEN_ITER
                             | d::ITER_NEXT
@@ -161,7 +165,9 @@ impl Image {
                     if !spec.is_from
                         || !matches!(
                             (spec.module_path.as_str(), self.interface.module_id.as_str()),
-                            ("./lib", "lib.ort") | ("./packets", "packets")
+                            ("./lib", "lib.ort")
+                                | ("./packets", "packets")
+                                | ("./numbers", "numbers")
                         )
                     {
                         return Err(Fault::Guest("unbound module"));
@@ -176,6 +182,8 @@ impl Image {
                         let proto = &self.core.functions[*index];
                         let valid = if self.interface.module_id == "packets" {
                             packets::signature_matches(&self.core, proto)?
+                        } else if self.interface.module_id == "numbers" {
+                            integers::signature_matches(proto)
                         } else {
                             signature_matches(proto)
                         };
@@ -293,14 +301,18 @@ impl Instance<'_> {
                 let at = |err| site(err, &p.name, &image.source, p.positions.get(here));
                 match word >> 24 {
                     d::LOAD_K => {
-                        s.slots()[a] = match p.constants[bx] {
-                            Constant::Int(n) => Int(n),
-                            Constant::Null => Unit,
-                            _ => return Err(at(Fault::Guest("unsupported dynamic constant"))),
+                        s.slots()[a] = integers::constant(s, &p.constants[bx]).map_err(at)?;
+                    }
+                    d::ADD | d::SUB | d::MUL => {
+                        let op = match word >> 24 {
+                            d::ADD => t::ADD_I,
+                            d::SUB => t::SUB_I,
+                            _ => t::MUL_I,
                         };
+                        s.slots()[a] = integers::binary(s, op, s.read(b), s.read(c)).map_err(at)?;
                     }
                     d::BUILD_SLICE => {
-                        let parts = contracts::bounds(c, |i| s.slots()[b + i]).map_err(at)?;
+                        let parts = contracts::bounds(s, c, |i| s.read(b + i)).map_err(at)?;
                         s.slots()[a] = Ref(s.alloc(Object::Slice(parts)).map_err(at)?);
                     }
                     d::OPEN_ITER => {

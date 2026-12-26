@@ -12,6 +12,8 @@ use slots::Slots;
 pub enum Value {
     Unit,
     Int(i64),
+    // The same Oort Int, backed by an immutable managed leaf.
+    Big(Id),
     #[allow(dead_code)] // Static strings and bound exports in the call lab.
     Text(&'static str),
     #[allow(dead_code)]
@@ -24,11 +26,16 @@ pub enum Value {
 }
 
 impl Value {
+    pub fn reference(self) -> Option<Id> {
+        match self {
+            Self::Ref(id) | Self::Big(id) => Some(id),
+            _ => None,
+        }
+    }
+
     pub fn id(self) -> Id {
-        let Self::Ref(id) = self else {
-            panic!("expected reference, got {self:?}")
-        };
-        id
+        self.reference()
+            .unwrap_or_else(|| panic!("expected reference, got {self:?}"))
     }
 }
 
@@ -82,8 +89,8 @@ impl Roots {
         mut emit: impl FnMut(std::fmt::Arguments<'_>, Id) -> Result<()>,
     ) -> Result<()> {
         for (name, value) in &self.globals {
-            if let Value::Ref(id) = value {
-                emit(format_args!("global.{name}"), *id)?;
+            if let Some(id) = value.reference() {
+                emit(format_args!("global.{name}"), id)?;
             }
         }
         for (depth, scope) in self.stack.iter().enumerate() {
@@ -95,7 +102,7 @@ impl Roots {
                 emit(format_args!("{kind}[{depth}].{}[{slot}]", scope.name), id)?;
             }
         }
-        if let Value::Ref(id) = result {
+        if let Some(id) = result.reference() {
             emit(format_args!("return"), id)?;
         }
         Ok(())

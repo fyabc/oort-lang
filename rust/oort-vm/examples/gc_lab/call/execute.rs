@@ -32,6 +32,9 @@ pub(super) fn supported(p: &TypedProto) -> bool {
         | t::ITER_NEXT
         | t::GET_ITEM
         | t::SET_ITEM
+        | t::MUL_I
+        | t::MOD_I
+        | t::NEG_I
         | t::FLOORDIV_I
         | t::ADD_I
         | t::SUB_I
@@ -261,11 +264,7 @@ impl<'a> Frame<'a> {
                     s.write(a, value)?;
                 }
                 t::LOAD_K => {
-                    let value = match p.constants[bx] {
-                        Constant::Int(n) => Int(n),
-                        Constant::Null => Unit,
-                        _ => return Err(Fault::Guest("unsupported typed constant")),
-                    };
+                    let value = integers::constant(s, &p.constants[bx])?;
                     s.write(a, value)?;
                 }
                 t::LOAD_L => {
@@ -340,20 +339,13 @@ impl<'a> Frame<'a> {
                         self.pc = bx;
                     }
                 }
-                t::EQ_I | t::ADD_I | t::SUB_I | t::FLOORDIV_I => {
-                    let (Int(x), Int(y)) = (s.read(b), s.read(c)) else {
-                        return Err(Fault::Guest("expected Int operands"));
-                    };
-                    let value = match word >> 24 {
-                        t::EQ_I => Some(Bool(x == y)),
-                        t::ADD_I => x.checked_add(y).map(Int),
-                        t::SUB_I => x.checked_sub(y).map(Int),
-                        _ if y == 0 => return Err(Fault::Guest("division or modulo by zero")),
-                        _ => x
-                            .checked_div(y)
-                            .map(|_| Int(num_integer::Integer::div_floor(&x, &y))),
-                    };
-                    s.write(a, value.ok_or(Fault::Guest("outside lab integer range"))?)?;
+                t::EQ_I | t::ADD_I | t::SUB_I | t::MUL_I | t::FLOORDIV_I | t::MOD_I => {
+                    let value = integers::binary(s, word >> 24, s.read(b), s.read(c))?;
+                    s.write(a, value)?;
+                }
+                t::NEG_I => {
+                    let value = integers::binary(s, t::SUB_I, Int(0), s.read(b))?;
+                    s.write(a, value)?;
                 }
                 t::FRESH_CELL => {
                     let cell = s.alloc(Object::Cell(Unit))?;
@@ -376,7 +368,7 @@ impl<'a> Frame<'a> {
                     {
                         return Err(Fault::Guest("invalid typed SLICE window"));
                     }
-                    let parts = contracts::bounds(b & 7, |i| s.read(a + 1 + i))?;
+                    let parts = contracts::bounds(s, b & 7, |i| s.read(a + 1 + i))?;
                     let replacement = (b & 8 != 0).then(|| s.read(a + 4));
                     let result_type = if replacement.is_none() {
                         let slot = p.register_types[c].ok_or(Fault::Guest("missing slice type"))?;
@@ -411,7 +403,7 @@ impl<'a> Frame<'a> {
                     let slot = p.register_types[c].ok_or(Fault::Guest("missing list type"))?;
                     let ty = p.types[slot as usize].clone();
                     if ty != Type::List(Box::new(Type::Int))
-                        || !items.iter().all(|x| matches!(x, Int(_)))
+                        || !items.iter().all(|x| matches!(x, Int(_) | Value::Big(_)))
                     {
                         return Err(Fault::Guest("expected List[Int] literal"));
                     }
