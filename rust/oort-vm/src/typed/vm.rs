@@ -93,46 +93,38 @@ impl<'a, M: Meter> Run<'a, M> {
     }
 }
 
-/// A resolved `LOAD_G` target. Values are cloned out of their slot; caching
-/// them is sound because `STORE_G` bumps the version, forcing a re-resolve.
-#[derive(Clone)]
-enum TypedGlobal {
-    Function(usize),
-    Native(TypedNative),
-    Value(TypedValue),
-}
-
-/// A cached `LOAD_G` target. The version makes invalidation lazy: a globals
-/// write bumps `GlobalTable::version`, and the next load refreshes the entry.
-#[derive(Clone)]
-struct CachedGlobal {
-    version: u64,
-    target: TypedGlobal,
-}
-
+/// Resolution may outlive the binding's current value. Cache only copied
+/// dispatch metadata or an instance-local index, never a guest value.
+#[derive(Clone, Copy)]
 enum GlobalSlot {
     Function(usize),
     Native(TypedNative),
-    /// A top-level val/var binding written by `STORE_G`; `main` initializes
-    /// these in module order, so reads before the store are "unknown name".
-    Value(RefCell<TypedValue>),
+    Value(usize),
 }
 
-/// Runtime global bindings: module functions, natives and top-level values.
-/// Interior mutability keeps `execute`'s `&GlobalTable` while `STORE_G`
-/// writes; the version hook invalidates cached `LOAD_G` targets.
+#[derive(Clone, Copy)]
+struct CachedGlobal {
+    version: u64,
+    target: GlobalSlot,
+}
+
+/// Each name gets a value slot on its first STORE_G. Until then a load
+/// resolves to the original function/native or reports "unknown name".
 struct GlobalTable {
     print: fn(&str) -> TResult<()>,
     version: Cell<u64>,
     bindings: RefCell<HashMap<String, GlobalSlot>>,
+    // Stable indices for this VM's lifetime. Overwrites replace in place.
+    values: RefCell<Vec<TypedValue>>,
 }
 
 impl GlobalTable {
     #[cfg(test)]
     fn visit(&self, links: &mut root_audit::Links) {
+        let values = self.values.borrow_mut();
         for (name, slot) in self.bindings.borrow_mut().iter() {
-            if let GlobalSlot::Value(value) = slot {
-                links.typed(&format!("global.{name}"), &value.borrow_mut());
+            if let GlobalSlot::Value(index) = slot {
+                links.typed(&format!("global.{name}"), &values[*index]);
             }
         }
     }
@@ -178,6 +170,7 @@ impl GlobalTable {
                 Ok(())
             },
             version: Cell::new(0),
+            values: RefCell::new(Vec::new()),
             bindings: RefCell::new(bindings),
         }
     }
@@ -186,20 +179,19 @@ impl GlobalTable {
         self.version.get()
     }
 
-    fn lookup(&self, name: &str) -> Option<TypedGlobal> {
-        match self.bindings.borrow().get(name) {
-            Some(GlobalSlot::Function(index)) => Some(TypedGlobal::Function(*index)),
-            Some(GlobalSlot::Native(native)) => Some(TypedGlobal::Native(*native)),
-            Some(GlobalSlot::Value(value)) => Some(TypedGlobal::Value(value.borrow().clone())),
-            None => None,
-        }
+    fn lookup(&self, name: &str) -> Option<GlobalSlot> {
+        self.bindings.borrow().get(name).copied()
     }
 
-    /// `STORE_G`: define or overwrite a global, then invalidate caches.
     fn store(&self, name: &str, value: TypedValue) {
-        self.bindings
-            .borrow_mut()
-            .insert(name.to_string(), GlobalSlot::Value(RefCell::new(value)));
+        let mut bindings = self.bindings.borrow_mut();
+        let mut values = self.values.borrow_mut();
+        if let Some(GlobalSlot::Value(index)) = bindings.get(name) {
+            values[*index] = value;
+        } else {
+            bindings.insert(name.to_owned(), GlobalSlot::Value(values.len()));
+            values.push(value);
+        }
         self.invalidate();
     }
 
@@ -211,25 +203,22 @@ impl GlobalTable {
 /// A proto plus its `LOAD_G` cache, keyed by constant-pool index.
 struct ResolvedProto {
     proto: Rc<TypedProto>,
-    globals: Vec<RefCell<Option<CachedGlobal>>>,
+    globals: Vec<Cell<Option<CachedGlobal>>>,
 }
 
-fn resolve_globals(
-    proto: &TypedProto,
-    globals: &GlobalTable,
-) -> Vec<RefCell<Option<CachedGlobal>>> {
+fn resolve_globals(proto: &TypedProto, globals: &GlobalTable) -> Vec<Cell<Option<CachedGlobal>>> {
     proto
         .constants
         .iter()
-        .map(|constant| match constant {
-            Constant::Str(name) => match globals.lookup(name) {
-                Some(target) => RefCell::new(Some(CachedGlobal {
-                    version: globals.version(),
-                    target,
-                })),
-                None => RefCell::new(None),
-            },
-            _ => RefCell::new(None),
+        .map(|constant| {
+            let target = match constant {
+                Constant::Str(name) => globals.lookup(name),
+                _ => None,
+            };
+            Cell::new(target.map(|target| CachedGlobal {
+                version: globals.version(),
+                target,
+            }))
         })
         .collect()
 }
@@ -238,14 +227,14 @@ fn resolve_global(
     resolved: &ResolvedProto,
     globals: &GlobalTable,
     index: usize,
-) -> TResult<TypedGlobal> {
+) -> TResult<GlobalSlot> {
     let entry = resolved
         .globals
         .get(index)
         .ok_or("invalid global constant index")?;
-    if let Some(cached) = entry.borrow().as_ref() {
+    if let Some(cached) = entry.get() {
         if cached.version == globals.version() {
-            return Ok(cached.target.clone());
+            return Ok(cached.target);
         }
     }
     let name = match resolved.proto.constants.get(index) {
@@ -255,10 +244,10 @@ fn resolve_global(
     let target = globals
         .lookup(name)
         .ok_or_else(|| format!("unknown name '{name}'"))?;
-    *entry.borrow_mut() = Some(CachedGlobal {
+    entry.set(Some(CachedGlobal {
         version: globals.version(),
-        target: target.clone(),
-    });
+        target,
+    }));
     Ok(target)
 }
 
@@ -299,7 +288,7 @@ impl TypedVm {
         if embedded
             && matches!(
                 globals.lookup("print"),
-                Some(TypedGlobal::Native(TypedNative::Print))
+                Some(GlobalSlot::Native(TypedNative::Print))
             )
         {
             globals.bindings.get_mut().remove("print");
@@ -480,9 +469,10 @@ fn execute<const TRACE: bool>(
                 }
                 LOAD_G => {
                     registers[a] = match resolve_global(resolved, globals, bx)? {
-                        TypedGlobal::Function(index) => TypedValue::Function(index),
-                        TypedGlobal::Native(native) => TypedValue::Native(native),
-                        TypedGlobal::Value(value) => {
+                        GlobalSlot::Function(index) => TypedValue::Function(index),
+                        GlobalSlot::Native(native) => TypedValue::Native(native),
+                        GlobalSlot::Value(index) => {
+                            let value = globals.values.borrow()[index].clone();
                             run.meter.observe(|log| {
                                 if let Some(Constant::Str(name)) = proto.constants.get(bx) {
                                     log.global("global_read", name, &value);
@@ -1192,6 +1182,67 @@ mod tests {
     }
 
     #[test]
+    fn global_caches_release_overwritten_lists_before_the_next_load() {
+        let list = TypedType::List(Box::new(TypedType::Int));
+        let read = TypedProto {
+            name: "read".into(),
+            is_main: false,
+            register_count: 1,
+            types: vec![list.clone()],
+            register_types: vec![Some(0)],
+            param_types: vec![],
+            ret_type: list.clone(),
+            cells: vec![],
+            code: vec![LOAD_G << 24, RET << 24],
+            constants: vec![Constant::Str(Rc::from("xs"))],
+            positions: vec![],
+            filename: String::new(),
+        };
+        let write = TypedProto {
+            name: "write".into(),
+            param_types: vec![list],
+            code: vec![STORE_G << 24, RET << 24],
+            ..read.clone()
+        };
+        let mut vm = TypedVm::new(TypedModule {
+            main: Rc::new(TypedProto {
+                name: "<main>".into(),
+                is_main: true,
+                ..read.clone()
+            }),
+            functions: vec![Rc::new(read), Rc::new(write)],
+            adt_decls: vec![],
+        });
+        let old = Rc::new(RefCell::new(vec![int(1)]));
+        let weak = Rc::downgrade(&old);
+        vm.invoke(1, &[TypedValue::List(old)], &mut ()).unwrap();
+        // Both readers cache xs. Keep a real alias across the overwrite.
+        let alias = vm.execute_main(&mut ()).unwrap();
+        vm.invoke(0, &[], &mut ()).unwrap();
+        let new = Rc::new(RefCell::new(vec![int(2)]));
+        vm.invoke(1, &[TypedValue::List(new.clone())], &mut ())
+            .unwrap();
+        assert_eq!(
+            weak.strong_count(),
+            1,
+            "only the caller should still own xs"
+        );
+        drop(alias);
+        assert_eq!(weak.strong_count(), 0, "stale LOAD_G entries retained xs");
+        for value in [
+            vm.execute_main(&mut ()).unwrap(),
+            vm.invoke(0, &[], &mut ()).unwrap(),
+        ] {
+            assert!(matches!(value, TypedValue::List(xs) if Rc::ptr_eq(&xs, &new)));
+        }
+        assert_eq!(
+            Rc::strong_count(&new),
+            2,
+            "only the slot and the test own xs"
+        );
+    }
+
+    #[test]
     fn resolves_globals_once_per_proto() {
         let proto = TypedProto {
             cells: vec![],
@@ -1214,6 +1265,7 @@ mod tests {
         let globals = GlobalTable {
             print: |_| Ok(()),
             version: Cell::new(0),
+            values: RefCell::new(Vec::new()),
             bindings: RefCell::new(HashMap::from([
                 ("f".to_string(), GlobalSlot::Function(0)),
                 ("print".to_string(), GlobalSlot::Native(TypedNative::Print)),
@@ -1222,14 +1274,14 @@ mod tests {
 
         let cells = resolve_globals(&proto, &globals);
         assert!(matches!(
-            cells[0].borrow().as_ref().unwrap().target,
-            TypedGlobal::Function(0)
+            cells[0].get().unwrap().target,
+            GlobalSlot::Function(0)
         ));
         assert!(matches!(
-            cells[1].borrow().as_ref().unwrap().target,
-            TypedGlobal::Native(TypedNative::Print)
+            cells[1].get().unwrap().target,
+            GlobalSlot::Native(TypedNative::Print)
         ));
-        assert!(cells[2].borrow().is_none());
+        assert!(cells[2].get().is_none());
     }
 
     #[test]
@@ -1250,29 +1302,30 @@ mod tests {
         };
         let resolved = ResolvedProto {
             proto: Rc::new(proto),
-            globals: vec![RefCell::new(None)],
+            globals: vec![Cell::new(None)],
         };
         let globals = GlobalTable {
             print: |_| Ok(()),
             version: Cell::new(0),
+            values: RefCell::new(Vec::new()),
             bindings: RefCell::new(HashMap::from([("f".to_string(), GlobalSlot::Function(0))])),
         };
 
         assert!(matches!(
             resolve_global(&resolved, &globals, 0).unwrap(),
-            TypedGlobal::Function(0)
+            GlobalSlot::Function(0)
         ));
 
         globals.store("f", TypedValue::Int(BigInt::from(7)));
         assert!(matches!(
             resolve_global(&resolved, &globals, 0).unwrap(),
-            TypedGlobal::Value(_)
+            GlobalSlot::Value(_)
         ));
         assert_eq!(globals.version(), 1);
     }
 
     #[test]
-    fn store_global_then_load_roundtrip() {
+    fn repeated_stores_reuse_the_slot_across_table_growth() {
         let globals = GlobalTable::from_module(&TypedModule {
             functions: vec![],
             main: Rc::new(TypedProto {
@@ -1291,14 +1344,20 @@ mod tests {
             }),
             adt_decls: vec![],
         });
-        globals.store("answer", TypedValue::Int(BigInt::from(42)));
-        match globals.lookup("answer") {
-            Some(TypedGlobal::Value(TypedValue::Int(i))) => {
-                assert_eq!(i, BigInt::from(42));
-            }
-            Some(TypedGlobal::Value(_)) => panic!("unexpected stored value"),
-            _ => panic!("expected a value slot"),
+        assert!(globals.lookup("answer").is_none());
+        globals.store("answer", int(0));
+        let Some(GlobalSlot::Value(index)) = globals.lookup("answer") else {
+            panic!("expected a value slot");
+        };
+        for i in 1..=42 {
+            globals.store(&format!("other{i}"), int(-i));
+            globals.store("answer", int(i));
         }
+        assert_eq!(globals.values.borrow().len(), 43);
+        assert!(matches!(globals.lookup("answer"), Some(GlobalSlot::Value(i)) if i == index));
+        assert!(
+            matches!(&globals.values.borrow()[index], TypedValue::Int(i) if i == &BigInt::from(42))
+        );
     }
 
     #[test]
@@ -1326,6 +1385,7 @@ mod tests {
         let globals = GlobalTable {
             print: |_| Ok(()),
             version: Cell::new(0),
+            values: RefCell::new(Vec::new()),
             bindings: RefCell::new(HashMap::new()),
         };
         let mut pool = FramePool::new();

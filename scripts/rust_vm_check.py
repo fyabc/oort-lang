@@ -1231,6 +1231,19 @@ def event_check(rust_bin: Path) -> bool:
             assert write["value"]["value"] == "99" and read["value"]["value"] == expected
             assert (write["site"]["line"], read["site"]["line"]) == (3, 4)
             assert write["site"]["column"] == 5 and write["site"]["op"] == "SET_ITEM"
+        events = capture(
+            "global-rebind",
+            "var xs = [1]\ndef current() -> List[Int] { xs }\n"
+            "print(current(), current())\nxs = [2]\nprint(current(), current())",
+        )
+        before, after = [e["value"] for e in events if e["event"] == "global_write"]
+        assert before["id"] != after["id"]
+        assert [e["value"] for e in events if e["event"] == "global_read"] == [
+            before,
+            before,
+            after,
+            after,
+        ]
         counter = (
             "def counter() -> () -> Int { var n = 0\n do() -> Int { n = n + 1; n } }\n"
             "def use() -> Int { val c = counter()\n c() + c() + c() }\nprint(use())"
@@ -1257,7 +1270,7 @@ def event_check(rust_bin: Path) -> bool:
         for flags in (["--trace-limit", "4"], ["--trace-jsonl", str(rejected)]):
             invalid = rust_result(rust_bin, obc, flags)
             assert invalid.returncode == 2 and not invalid.stdout and not rejected.exists()
-    print("  alias, captures, errors and truncation OK")
+    print("  alias, global rebinding, captures, errors and truncation OK")
     return True
 
 
