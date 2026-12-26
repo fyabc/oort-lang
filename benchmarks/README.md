@@ -166,6 +166,21 @@ uv run --frozen python benchmarks/gc_lab.py --repeat 3 --json
 - **残留**。`drop` 记录直接销毁和先清扫再销毁两组分别在第 1、100、1,000 次后的净增字节。
   验证不依赖时间阈值。原始 JSON 留在本机。
 
+#### 共享堆与分堆对照
+
+```bash
+uv run --frozen python benchmarks/gc_lab.py --layouts
+uv run --frozen python benchmarks/gc_lab.py --layouts --repeat 3 --json
+```
+
+使用同一 Store 内的两种布局运行小负载、同步突发和错峰突发。突发组另测一次显式缩表。
+详细负载及限制见 [Design 22 第 5.5 节](../docs/design/22-gc-roots-safepoints.md#55-共享堆与分堆)。
+脚本逐项核对输入批次、回收总数和存活对象校验和。每个实例同时计入所有分配区的内存。
+
+- `burst_tables`、`trimmed_tables` 和 `hot_tables` 分别为突发结束、可选缩表之后和小负载预热后的表容量，单位 B。
+- `runs` 中的 `burst_ns` 和 `trim_ns` 单列突发回收和显式缩表耗时。暂停分位数只统计回落后的小负载。
+- 两种布局在撤掉最后一个根后都要收回跨方言环，并在实例销毁后回到内存基线。
+
 ### Python 与 Rust 的 object → core 调用
 
 按 [B3 实现笔记](../docs/implementation/10-typed-backend.md#b3-进程内-rust-边界) 构建扩展并设置 `PYTHONPATH`，然后运行

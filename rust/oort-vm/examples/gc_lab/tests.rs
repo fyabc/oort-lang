@@ -1,5 +1,5 @@
 use crate::cases::{class, counter, factory, iterate, nested, read_rows, typed};
-use crate::heap::{Fault, Object, Result};
+use crate::heap::{Fault, Layout, Object, Result};
 use crate::roots::{
     Kind, Scope,
     Value::{Int, Ref, Unit},
@@ -59,15 +59,22 @@ fn cutting_the_back_edge_releases_only_the_closure() -> Result<()> {
 
 #[test]
 fn all_three_node_graphs_agree_with_independent_reachability() -> Result<()> {
+    for layout in [Layout::Shared, Layout::Split] {
+        check_graphs(layout)?;
+    }
+    Ok(())
+}
+
+fn check_graphs(layout: Layout) -> Result<()> {
     // 9 possible directed edges (including self loops) and 3 possible roots.
     // Compute transitive closure on bit masks, independently of Object::edges.
     for graph in 0u16..512 {
         let edges = [graph & 7, (graph >> 3) & 7, (graph >> 6) & 7];
         for roots in 0u16..8 {
-            let mut s = Store::new(false);
+            let mut s = Store::with_layout(false, layout);
             let mut ids = Vec::new();
-            for _ in 0..3 {
-                ids.push(s.alloc(Object::List(vec![]))?);
+            for i in 0..3 {
+                ids.push(s.heap.insert(Object::List(vec![]), i == 1)?);
             }
             let refs = |bits: u16| {
                 ids.iter()
@@ -94,7 +101,7 @@ fn all_three_node_graphs_agree_with_independent_reachability() -> Result<()> {
                 assert_eq!(
                     s.heap.get(*id).is_ok(),
                     live & (1 << i) != 0,
-                    "graph={graph} roots={roots} node={i}"
+                    "{layout:?} graph={graph} roots={roots} node={i}"
                 );
             }
         }

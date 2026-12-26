@@ -48,6 +48,10 @@ fn experiment() -> Result<Json> {
 
 fn main() -> Result<()> {
     let arg = std::env::args().nth(1);
+    if arg.as_deref() == Some("--layouts") {
+        println!("{}", measure::layouts::run()?);
+        return Ok(());
+    }
     if arg.as_deref() == Some("--measure") {
         println!("{}", measure::run()?);
         return Ok(());

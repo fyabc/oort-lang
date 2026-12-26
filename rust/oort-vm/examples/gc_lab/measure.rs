@@ -9,6 +9,7 @@ use crate::store::Store;
 use serde_json::{json, Value as Json};
 use std::time::Instant;
 
+pub mod layouts;
 #[cfg(feature = "gc-lab-heap")]
 mod memory;
 
@@ -19,10 +20,18 @@ const SAMPLES: usize = 100;
 // class/method and typed cell/closure cycles. Only the first node is rooted.
 fn add_cycles(s: &mut Store, count: usize, retain: bool) -> Result<()> {
     assert_eq!(count % 4, 0);
-    for kind in [Kind::Dynamic, Kind::Typed { closure: None }] {
+    add_batches(s, [count / 2; 2], retain)
+}
+
+fn add_batches(s: &mut Store, counts: [usize; 2], retain: bool) -> Result<()> {
+    for (kind, count) in [Kind::Dynamic, Kind::Typed { closure: None }]
+        .into_iter()
+        .zip(counts)
+    {
+        assert_eq!(count % 2, 0);
         let dynamic = matches!(kind, Kind::Dynamic);
         s.roots.stack.push(Scope::new(kind, "cycles", Vec::new()));
-        for _ in 0..count / 4 {
+        for _ in 0..count / 2 {
             let first = s.alloc(if dynamic {
                 Object::Class { methods: vec![] }
             } else {

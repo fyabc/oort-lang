@@ -1,6 +1,6 @@
 //! The only polling sites. A Rust local containing an Id never counts as a root.
-use crate::heap::{Heap, Id, Object, Result};
-use crate::roots::{Roots, Scope, Value};
+use crate::heap::{Heap, Id, Layout, Object, Result};
+use crate::roots::{Kind, Roots, Scope, Value};
 use serde_json::{json, Value as Json};
 
 pub struct Store {
@@ -13,9 +13,13 @@ pub struct Store {
 
 impl Store {
     pub fn new(stress: bool) -> Self {
+        Self::with_layout(stress, Layout::Shared)
+    }
+
+    pub fn with_layout(stress: bool, layout: Layout) -> Self {
         Self {
             roots: Roots::default(),
-            heap: Heap::new(),
+            heap: Heap::new(layout),
             stress,
             collections: 0,
             reclaimed: 0,
@@ -40,7 +44,19 @@ impl Store {
     /// edges after the poll. Publish the result before the next poll.
     pub fn alloc(&mut self, obj: Object) -> Result<Id> {
         self.poll(Value::Unit)?;
-        self.heap.insert(obj)
+        // Attribute native work to its nearest guest caller.
+        let typed = self
+            .roots
+            .stack
+            .iter()
+            .rev()
+            .find_map(|scope| match scope.kind {
+                Kind::Typed { .. } => Some(true),
+                Kind::Dynamic => Some(false),
+                Kind::Native | Kind::Host => None,
+            })
+            .unwrap_or(false);
+        self.heap.insert(obj, typed)
     }
 
     pub fn slots(&mut self) -> &mut Vec<Value> {
