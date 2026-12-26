@@ -202,6 +202,10 @@ impl Heap {
         self.slots.len() - self.free.len()
     }
 
+    pub fn table_bytes(&self) -> usize {
+        self.slots.capacity() * size_of::<Slot>() + self.free.capacity() * size_of::<usize>()
+    }
+
     // Keep path construction out of normal collection. Diagnostics use the
     // same walk but record the first incoming edge for each discovered node.
     fn walk(

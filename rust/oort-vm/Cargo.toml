@@ -16,6 +16,8 @@ test = true
 
 [features]
 python = ["dep:pyo3"]
+# Only the gc_lab example uses this. Keep atomic counters out of pause timings.
+gc-lab-heap = []
 
 [dependencies]
 pyo3 = { version = "0.27.2", optional = true, features = ["num-bigint"] }

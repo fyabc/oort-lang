@@ -79,12 +79,13 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --extra dev
 
-      - name: Check formatting and lint both feature sets
+      - name: Check formatting and lint Rust feature sets
         working-directory: rust
         run: |
           cargo fmt --all -- --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo clippy --locked --all-targets --features python -- -D warnings
+          cargo clippy --locked --example gc_lab --features gc-lab-heap -- -D warnings
 
       - name: Run Rust tests and doctests
         working-directory: rust

@@ -1,6 +1,10 @@
 //! GC protocol experiment. Run with --json for the full root and edge tables.
 mod cases;
+#[cfg(feature = "gc-lab-heap")]
+#[path = "../counting/mod.rs"]
+mod counting;
 mod heap;
+mod measure;
 mod roots;
 mod store;
 #[cfg(test)]
@@ -43,8 +47,13 @@ fn experiment() -> Result<Json> {
 }
 
 fn main() -> Result<()> {
+    let arg = std::env::args().nth(1);
+    if arg.as_deref() == Some("--measure") {
+        println!("{}", measure::run()?);
+        return Ok(());
+    }
     let data = experiment()?;
-    if std::env::args().nth(1).as_deref() == Some("--json") {
+    if arg.as_deref() == Some("--json") {
         println!("{}", serde_json::to_string_pretty(&data).unwrap());
         return Ok(());
     }

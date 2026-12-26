@@ -1,43 +1,8 @@
 //! Measure incremental live requested bytes, not process RSS or allocator overhead.
+mod counting;
 mod perf;
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-
-struct Counting;
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
-static CALLS: AtomicUsize = AtomicUsize::new(0);
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-
-fn record(new: usize, old: usize) {
-    CALLS.fetch_add(1, Relaxed);
-    let live = LIVE.fetch_add(new.wrapping_sub(old), Relaxed) - old + new;
-    PEAK.fetch_max(live, Relaxed);
-}
-
-// SAFETY: forward each operation unchanged to System. Counters allocate nothing
-// and only account for successful calls. The benchmark itself is single-threaded.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let ptr = unsafe { System.alloc(layout) };
-        if !ptr.is_null() {
-            record(layout.size(), 0);
-        }
-        ptr
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Relaxed);
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        let out = unsafe { System.realloc(ptr, layout, size) };
-        if !out.is_null() {
-            record(size, layout.size());
-        }
-        out
-    }
-}
+use counting::{CALLS, LIVE, PEAK};
+use std::sync::atomic::Ordering::Relaxed;
 
 fn main() {
     perf::run(|case, run| {

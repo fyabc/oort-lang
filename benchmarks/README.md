@@ -143,6 +143,29 @@ Python 用带槽的数据类和模式匹配模拟 ADT。原生 Rust 使用机器
 以及相对调用前的最大存活请求字节增量。计数包含宿主适配层。预载数据、已复用的帧、
 进程驻留内存及 CPython 堆均不计入增量。零增量仍可能持有大量常驻数据。
 
+### 独立 GC 原型
+
+在仓库根目录运行。脚本用 Cargo 自动构建两个 release 版本的 `gc_lab`，不需要 Python 扩展。
+
+```bash
+uv run --frozen python benchmarks/gc_lab.py
+uv run --frozen python benchmarks/gc_lab.py --repeat 3 --json
+```
+
+这是 [Design 22 第 5.4 节](../docs/design/22-gc-roots-safepoints.md#54-回收暂停与实例内存)
+的独立实验，不加载字节码。每种配置默认运行三个独立进程。普通构建测 `Store::collect`
+的墙钟时间，`gc-lab-heap` 构建复用 `typed_heap` 的分配计数器。两边校验对象规模、
+回收总数和槽表容量。内存组还核对各进程结果是否一致。
+
+- **暂停**。每组先收集一次，再预热五次，随后记录 100 次完整回收。汇总所有进程的热样本，
+  按最近秩计算 p50、p95、p99。JSON 的 `runs` 保留每个进程的首次、热样本和清空根后的耗时，单位 ns。
+- **内存**。`peak` 覆盖实例生命周期，`hot_peak` 只覆盖热样本及其补充分配，
+  `hot_live` 是最后一次热回收后的存量，`idle` 是解除所有根并回收后的存量，
+  `after_drop` 是销毁实例后的净增量。均相对创建实例前，以请求字节计。`table_bytes`
+  单列最终槽表与空闲表容量，已包含在 `idle` 中。`allocations` 统计成功分配与重分配次数。
+- **残留**。`drop` 记录直接销毁和先清扫再销毁两组分别在第 1、100、1,000 次后的净增字节。
+  验证不依赖时间阈值。原始 JSON 留在本机。
+
 ### Python 与 Rust 的 object → core 调用
 
 按 [B3 实现笔记](../docs/implementation/10-typed-backend.md#b3-进程内-rust-边界) 构建扩展并设置 `PYTHONPATH`，然后运行
