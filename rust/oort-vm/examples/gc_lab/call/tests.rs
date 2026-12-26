@@ -608,3 +608,237 @@ fn wrong_return_slot_unwinds_before_retry() -> Result<()> {
     }
     Ok(())
 }
+
+fn backing(s: &Store, raw: Value) -> &[Value] {
+    match s.heap.get(raw.id()).unwrap() {
+        Object::List(items) | Object::FixedList { items, .. } => items,
+        _ => panic!("expected a list backing"),
+    }
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn slices_clone_only_the_outer_list() -> Result<()> {
+    let image = Image::load()?;
+    for storage in [Storage::Uniform, Storage::Specialized] {
+        let mut vm = image.with_dispatch(Dispatch::Indexed, true);
+        vm.registry.storage = storage;
+        let x = list(&mut vm.store, vec![Int(7)])?;
+        let y = list(&mut vm.store, vec![Int(8)])?;
+        let rows = list(&mut vm.store, vec![x, y])?;
+        let view = vm.call("checked", &[rows])?;
+        vm.store.slots().push(view);
+        let reversed = vm.call("select", &[rows, Int(-1)])?;
+        vm.store.slots().push(reversed);
+        assert_eq!(backing(&vm.store, reversed).len(), 2);
+        assert!(
+            message(vm.call("change", &[reversed, Text("bad")]).unwrap_err()).contains("write[0]")
+        );
+        let child = vm.call("fetch", &[reversed])?;
+        vm.store.slots().push(child);
+        assert!(
+            message(vm.call("change", &[child, Text("bad")]).unwrap_err()).contains("write[0]")
+        );
+        vm.call("change", &[y, Int(42)])?;
+        assert_eq!(vm.call("fetch", &[child])?, Int(42));
+        let none = vm.call("portion", &[view, Int(99), Int(-1), Int(-1)])?;
+        assert!(backing(&vm.store, none).is_empty());
+        vm.call("change", &[y, Text("bad")])?;
+        assert!(message(vm.call("fetch", &[reversed]).unwrap_err()).contains("read[0][0]"));
+        let err = message(
+            vm.call("portion", &[view, Int(-99), Int(99), Int(1)])
+                .unwrap_err(),
+        );
+        assert!(err.contains("read[1][0]"));
+        let part = vm.call("portion", &[view, Int(-99), Int(1), Int(1)])?;
+        vm.store.slots().push(part);
+        let protected = vm.call("fetch", &[part])?;
+        vm.store.slots().push(protected);
+        assert!(
+            message(vm.call("change", &[protected, Text("bad")]).unwrap_err()).contains("write[0]")
+        );
+        vm.call("change", &[part, Text("free")])?;
+        assert_eq!(backing(&vm.store, rows), &[x, y]);
+        vm.call("change", &[y, Int(9)])?;
+        vm.call("change", &[reversed, x])?;
+        assert_eq!(backing(&vm.store, rows), &[x, y]);
+        assert!(message(vm.call("select", &[rows, Int(0)]).unwrap_err())
+            .contains("slice step cannot be zero"));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn slice_updates_snapshot_aliases_and_preserve_backing() -> Result<()> {
+    let image = Image::load()?;
+    for entry in ["splice", "patch"] {
+        let mut vm = image.instantiate();
+        vm.registry.storage = Storage::Specialized;
+        let raw = list(&mut vm.store, vec![Int(1), Int(2), Int(3)])?;
+        let rows = list(&mut vm.store, vec![raw])?;
+        let view = vm.call("keep", &[rows])?;
+        vm.store.slots().push(view);
+        let pair = list(&mut vm.store, vec![Int(5), Int(6)])?;
+        let empty = list(&mut vm.store, vec![])?;
+        vm.call(entry, &[view, Int(99), Int(-99), Int(-1), raw])?;
+        assert_eq!(backing(&vm.store, raw), &[Int(3), Int(2), Int(1)]);
+        vm.call(entry, &[view, Int(1), Int(0), Int(1), pair])?;
+        assert_eq!(
+            backing(&vm.store, raw),
+            &[Int(3), Int(5), Int(6), Int(2), Int(1)]
+        );
+        vm.call(entry, &[view, Int(1), Int(-1), Int(1), empty])?;
+        assert_eq!(backing(&vm.store, raw), &[Int(3), Int(1)]);
+        for (step, msg) in [(2, "extended slice"), (0, "slice step cannot be zero")] {
+            let error = message(
+                vm.call(entry, &[view, Int(0), Int(2), Int(step), pair])
+                    .unwrap_err(),
+            );
+            assert!(error.contains(msg), "{error}");
+            assert_eq!(backing(&vm.store, raw), &[Int(3), Int(1)]);
+        }
+        assert_eq!(vm.call("fetch", &[view])?, Int(3));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn bulk_update_checks_both_sides_before_publishing() -> Result<()> {
+    let image = Image::load()?;
+    let mut vm = image.instantiate();
+    let x = list(&mut vm.store, vec![Int(7)])?;
+    let y = list(&mut vm.store, vec![Int(8)])?;
+    let rows = list(&mut vm.store, vec![x])?;
+    let view = vm.call("checked", &[rows])?;
+    vm.store.slots().push(view);
+    let bad = list(&mut vm.store, vec![y, Text("bad")])?;
+    let before = vm.store.heap.len();
+    assert!(message(vm.call("fill", &[view, bad]).unwrap_err()).contains("write[1]"));
+    assert_eq!(backing(&vm.store, rows), &[x]);
+    assert_eq!(vm.store.heap.len(), before);
+    let good = list(&mut vm.store, vec![y, x])?;
+    vm.call("fill", &[view, good])?;
+    let child = vm.call("fetch", &[rows])?;
+    assert!(message(vm.call("change", &[child, Text("bad")]).unwrap_err()).contains("write[0]"));
+    vm.call("change", &[x, Text("bad")])?;
+    let plain = list(&mut vm.store, vec![Int(4)])?;
+    assert!(message(vm.call("fill", &[plain, view]).unwrap_err()).contains("read[1][0]"));
+    assert_eq!(backing(&vm.store, plain), &[Int(4)]);
+    let empty = list(&mut vm.store, vec![])?;
+    vm.call("fill", &[view, empty])?;
+    let cycle = list(&mut vm.store, vec![rows])?;
+    assert!(message(vm.call("fill", &[view, cycle]).unwrap_err()).contains("alias conflict"));
+    assert!(backing(&vm.store, rows).is_empty());
+    let fixed = vm.call("create", &[])?;
+    vm.call("fill", &[fixed, plain])?;
+    let invalid = list(&mut vm.store, vec![Int(1), Text("bad")])?;
+    assert!(message(vm.call("fill", &[fixed, invalid]).unwrap_err()).contains("write[1]"));
+    assert_eq!(backing(&vm.store, fixed), &[Int(4)]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn iterators_trace_the_snapshot_after_source_clear() -> Result<()> {
+    use crate::{Module, Signature, Value as Host};
+    let image = Image::load()?;
+    let mut reference = Module::load(&fixture("lib.obc"))
+        .unwrap()
+        .instantiate()
+        .unwrap();
+    let rows_type = Type::List(Box::new(Type::List(Box::new(Type::Int))));
+    let drain = reference
+        .bind(
+            "drain",
+            &Signature {
+                params: vec![rows_type.clone(), rows_type],
+                result: Type::Int,
+            },
+        )
+        .unwrap();
+    let input = Host::List(
+        [7, 8, 9]
+            .into_iter()
+            .map(|n| Host::List(vec![Host::Int(n.into())]))
+            .collect(),
+    );
+    assert_eq!(
+        reference
+            .call(&drain, &[input, Host::List(vec![])])
+            .unwrap(),
+        Host::Int(24.into())
+    );
+    for entry in ["last", "consume"] {
+        for storage in [Storage::Uniform, Storage::Specialized] {
+            let mut vm = image.with_dispatch(Dispatch::Indexed, true);
+            vm.registry.storage = storage;
+            let mut children = vec![];
+            for n in [7, 8, 9] {
+                children.push(list(&mut vm.store, vec![Int(n)])?);
+            }
+            let rows = list(&mut vm.store, children)?;
+            let view = vm.call("checked", &[rows])?;
+            *vm.store.slots() = vec![view];
+            let empty = list(&mut vm.store, vec![])?;
+            let result = vm.call(entry, &[view, empty])?;
+            assert!(backing(&vm.store, rows).is_empty());
+            if entry == "last" {
+                vm.store.slots().push(result);
+                assert_eq!(vm.call("fetch", &[result])?, Int(9));
+                assert!(
+                    message(vm.call("change", &[result, Text("bad")]).unwrap_err())
+                        .contains("write[0]")
+                );
+            } else {
+                assert_eq!(result, Int(24));
+            }
+            vm.store.slots().clear();
+            vm.store.collect(Unit)?;
+            assert_eq!(vm.store.heap.len(), 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn iterators_check_only_yielded_children_at_yield_time() -> Result<()> {
+    let image = Image::load()?;
+    let mut vm = image.instantiate();
+    let x = list(&mut vm.store, vec![Int(7)])?;
+    let y = list(&mut vm.store, vec![Int(8)])?;
+    let rows = list(&mut vm.store, vec![x, y])?;
+    let view = vm.call("checked", &[rows])?;
+    vm.store.slots().push(view);
+    let err = message(vm.call("invalidate", &[view, y, Text("bad")]).unwrap_err());
+    assert!(err.contains("iterate[1][0]"), "{err}");
+    assert_eq!(vm.call("fetch", &[y])?, Text("bad"));
+    let first = vm.call("first", &[view])?;
+    assert_eq!(vm.call("fetch", &[first])?, Int(7));
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn bulk_update_rejects_incompatible_aliases_across_elements() -> Result<()> {
+    let image = Image::load()?;
+    let mut vm = image.instantiate();
+    let target = list(&mut vm.store, vec![])?;
+    let ty = (0..3).fold(Type::Int, |inner, _| Type::List(Box::new(inner)));
+    let view = contracts::protect(&mut vm.store, target, &ty, "input")?;
+    vm.store.slots().push(view);
+    let empty = list(&mut vm.store, vec![])?;
+    let nested = list(&mut vm.store, vec![empty])?;
+    let rhs = list(&mut vm.store, vec![empty, nested])?;
+    // Each item is valid alone. Together they require two incompatible
+    // writable types for the same empty list.
+    let error = message(vm.call("fill", &[view, rhs]).unwrap_err());
+    assert!(
+        error.contains("write[0] List[List[Int]] vs write[1][0] List[Int]"),
+        "{error}"
+    );
+    assert!(backing(&vm.store, target).is_empty());
+    Ok(())
+}

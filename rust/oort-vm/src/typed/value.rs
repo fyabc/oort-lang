@@ -342,14 +342,14 @@ pub(crate) fn typed_contains(container: &TypedValue, value: &TypedValue) -> TRes
 // Like slice.indices: an omitted negative stop is *before* index 0,
 // whereas an explicit -1 names the last element. Clamp BigInts before
 // stepping so enormous bounds and increments do not overflow.
-struct SliceRange {
+pub(super) struct SliceRange {
     start: i128,
     stop: i128,
     step: i128,
 }
 
 impl SliceRange {
-    fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+    pub(super) fn indices(&self) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(Some(self.start), |i| Some(i + self.step))
             .take_while(|i| {
                 if self.step > 0 {
@@ -360,9 +360,31 @@ impl SliceRange {
             })
             .map(|i| i as usize)
     }
+
+    // Callers snapshot and check all replacement values before this commit.
+    pub(super) fn assign<T>(&self, items: &mut Vec<T>, values: Vec<T>) -> TResult<()> {
+        if self.step == 1 {
+            items.splice(
+                self.start as usize..self.stop.max(self.start) as usize,
+                values,
+            );
+        } else {
+            let count = self.indices().count();
+            if count != values.len() {
+                return Err(format!(
+                    "attempt to assign sequence of size {} to extended slice of size {count}",
+                    values.len()
+                ));
+            }
+            for (i, value) in self.indices().zip(values) {
+                items[i] = value;
+            }
+        }
+        Ok(())
+    }
 }
 
-fn slice_range(
+pub(super) fn slice_range(
     len: usize,
     start: Option<&TypedValue>,
     stop: Option<&TypedValue>,
@@ -415,20 +437,7 @@ pub(crate) fn typed_slice(
         let values = source.borrow().clone(); // may alias the destination
         let mut items = items.borrow_mut();
         let r = range(items.len())?;
-        if r.step == 1 {
-            items.splice(r.start as usize..r.stop.max(r.start) as usize, values);
-        } else {
-            let count = r.indices().count();
-            if count != values.len() {
-                return Err(format!(
-                    "attempt to assign sequence of size {} to extended slice of size {count}",
-                    values.len()
-                ));
-            }
-            for (i, value) in r.indices().zip(values) {
-                items[i] = value;
-            }
-        }
+        r.assign(&mut items, values)?;
         return Ok(TypedValue::Unit);
     }
     match container {

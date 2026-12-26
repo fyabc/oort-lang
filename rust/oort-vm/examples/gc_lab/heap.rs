@@ -43,7 +43,15 @@ pub enum Object {
         target: Id,
         ty: Box<Type>,
     },
-    Iterator(Vec<Value>),
+    #[allow(dead_code)] // BUILD_SLICE in the dynamic call lab.
+    Slice([Option<i64>; 3]),
+    Iterator {
+        items: Vec<Value>,
+        #[allow(dead_code)]
+        index: usize,
+        #[allow(dead_code)]
+        element: Option<Box<Type>>,
+    },
     Class {
         methods: Vec<Value>,
     },
@@ -76,7 +84,8 @@ impl Object {
             Self::List(_) => "list",
             Self::FixedList { .. } => "fixed list",
             Self::View { .. } => "checked view",
-            Self::Iterator(_) => "iterator",
+            Self::Slice(_) => "slice",
+            Self::Iterator { .. } => "iterator",
             Self::Class { .. } => "class",
             Self::Method { .. } => "method",
             Self::Cell(_) => "cell",
@@ -88,7 +97,8 @@ impl Object {
         let (field, values, extra): (_, &[Value], _) = match self {
             Self::List(v) | Self::FixedList { items: v, .. } => ("item", v, None),
             Self::View { target, .. } => ("", &[][..], Some(("target", *target))),
-            Self::Iterator(v) => ("snapshot", v, None),
+            Self::Slice(_) => ("", &[], None),
+            Self::Iterator { items, .. } => ("snapshot", items, None),
             Self::Class { methods } => ("method", methods, None),
             Self::Method { owner } => ("", &[][..], Some(("defining_type", *owner))),
             Self::Cell(value) => ("contents", std::slice::from_ref(value), None),
@@ -274,6 +284,18 @@ impl Heap {
         *items
             .get_mut(index)
             .ok_or(Fault::Guest("index out of bounds"))? = value;
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub fn advance_iterator(&mut self, id: Id) -> Result<()> {
+        let arena = self.check(id)?;
+        let Some(Object::Iterator { index, .. }) =
+            self.arenas[arena].slots[id.slot].object.as_deref_mut()
+        else {
+            return Err(Fault::Guest("iterator expected"));
+        };
+        *index += 1;
         Ok(())
     }
 

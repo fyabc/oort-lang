@@ -156,11 +156,15 @@ pub fn iterate(s: &mut Store) -> Result<Vec<Value>> {
     s.enter(typed("loop", vec![]), |s| {
         let xs = rows(s)?.id();
         s.slots().push(Ref(xs));
-        let iter = s.alloc(Object::Iterator(list(s, xs)?))?;
+        let iter = s.alloc(Object::Iterator {
+            items: list(s, xs)?,
+            index: 0,
+            element: None,
+        })?;
         s.slots().push(Ref(iter));
         for i in 0..3 {
             overwrite(s, xs)?;
-            let Object::Iterator(items) = s.heap.get(iter)? else {
+            let Object::Iterator { items, .. } = s.heap.get(iter)? else {
                 unreachable!()
             };
             output.push(list(s, items[i].id())?[0]);

@@ -1,5 +1,5 @@
 #lang oort-object
-from "./lib" import inspect, fail, escape, conflict, nested, fixed, swap, remember, recall, forget, countdown as descend, rememberNumber
+from "./lib" import inspect, fail, escape, conflict, nested, fixed, swap, remember, recall, forget, countdown as descend, rememberNumber, selectRows, edit, drain, checkedRows
 def run(x) { inspect(x, x) }
 def retry(x, n) { fail(x, n) }
 def keep(rows) { escape(rows) }
@@ -17,3 +17,37 @@ def readSaved(n) { recall(n) }
 def clearSaved() { forget() }
 def count(n) { descend(n) }
 def saveNumber(n, base) { rememberNumber(n, base) }
+
+def select(xs, step) { selectRows(xs, step) }
+def splice(xs, start, stop, step, ys) { edit(xs, start, stop, step, ys) }
+def consume(xs, empty) { drain(xs, empty) }
+def checked(xs) { checkedRows(xs) }
+def portion(xs, start, stop, step) { xs[start:stop:step] }
+def patch(xs, start, stop, step, ys) {
+    xs[start:stop:step] = ys
+    xs
+}
+def fill(xs, ys) {
+    xs[:] = ys
+    xs
+}
+def first(xs) {
+    for x in xs { return x }
+    0
+}
+def last(xs, ys) {
+    var out = 0
+    for x in xs {
+        xs[:] = ys
+        out = x
+    }
+    out
+}
+def invalidate(rows, alias, bad) {
+    var out = 0
+    for row in rows {
+        alias[0] = bad
+        out = row
+    }
+    out
+}

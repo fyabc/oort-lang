@@ -23,6 +23,10 @@ pub(super) fn supported(p: &TypedProto) -> bool {
         | t::MOVE
         | t::RET
         | t::NEW_LIST
+        | t::FRESH_CELL
+        | t::SLICE
+        | t::OPEN_ITER
+        | t::ITER_NEXT
         | t::GET_ITEM
         | t::SET_ITEM
         | t::FLOORDIV_I
@@ -347,6 +351,38 @@ impl<'a> Frame<'a> {
                             .map(|_| Int(num_integer::Integer::div_floor(&x, &y))),
                     };
                     s.write(a, value.ok_or(Fault::Guest("outside lab integer range"))?)?;
+                }
+                t::FRESH_CELL => {
+                    let cell = s.alloc(Object::Cell(Unit))?;
+                    s.write(a, Ref(cell))?;
+                }
+                t::OPEN_ITER => {
+                    let iter = contracts::open_iter(s, s.read(b))?;
+                    s.write(a, iter)?;
+                }
+                t::ITER_NEXT => {
+                    let (value, valid) = contracts::iter_next(s, s.read(b))?;
+                    s.write(a, value)?;
+                    s.write(c, Bool(valid))?;
+                }
+                t::SLICE => {
+                    let last = usize::BITS as usize - b.leading_zeros() as usize;
+                    if b > 15
+                        || a + last >= p.register_count as usize
+                        || c >= p.register_count as usize
+                    {
+                        return Err(Fault::Guest("invalid typed SLICE window"));
+                    }
+                    let parts = contracts::bounds(b & 7, |i| s.read(a + 1 + i))?;
+                    let replacement = (b & 8 != 0).then(|| s.read(a + 4));
+                    let result_type = if replacement.is_none() {
+                        let slot = p.register_types[c].ok_or(Fault::Guest("missing slice type"))?;
+                        Some(&p.types[slot as usize])
+                    } else {
+                        None
+                    };
+                    let value = contracts::slice(s, s.read(a), parts, replacement, result_type)?;
+                    s.write(c, value)?;
                 }
                 t::GET_ITEM => {
                     let (base, index) = (s.read(b), s.read(c));

@@ -40,3 +40,17 @@ def rememberNumber(n: Int, base: Int) -> Unit {
     val adjustment = base + 1
     saved = do() -> Int { n + adjustment }
 }
+
+def selectRows(rows: List[List[Int]], step: Int) -> List[List[Int]] { rows[::step] }
+def edit(xs: List[Int], start: Int, stop: Int, step: Int, ys: List[Int]) -> Unit {
+    xs[start:stop:step] = ys
+}
+def drain(rows: List[List[Int]], empty: List[List[Int]]) -> Int {
+    var total = 0
+    for row in rows {
+        rows[:] = empty
+        total = total + row[0]
+    }
+    total
+}
+def checkedRows(rows: List[List[Int]]) -> List[List[Int]] { rows }

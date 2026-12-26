@@ -114,6 +114,12 @@ impl Image {
                         d::LOAD_K
                             | d::LOAD_G
                             | d::LOAD_L
+                            | d::STORE_L
+                            | d::BUILD_SLICE
+                            | d::OPEN_ITER
+                            | d::ITER_NEXT
+                            | d::JUMP
+                            | d::JUMP_FALSE
                             | d::MOVE
                             | d::CALL
                             | d::RET
@@ -264,16 +270,49 @@ impl Instance<'_> {
         }
         s.enter(frame(Kind::Dynamic, p.register_count, args), |s| {
             image.bind(s, registry)?;
-            for (pc, &word) in p.code.iter().enumerate() {
+            let mut pc = 0;
+            while let Some(&word) = p.code.get(pc) {
+                let here = pc;
+                pc += 1;
                 let [_, a, b, c] = word.to_be_bytes().map(usize::from);
                 let bx = (word & 0xffff) as usize;
-                let at = |err| site(err, &p.name, "caller.ort", p.positions.get(pc));
+                let at = |err| site(err, &p.name, "caller.ort", p.positions.get(here));
                 match word >> 24 {
                     d::LOAD_K => {
-                        let Constant::Int(n) = p.constants[bx] else {
-                            return Err(at(Fault::Guest("unsupported dynamic constant")));
+                        s.slots()[a] = match p.constants[bx] {
+                            Constant::Int(n) => Int(n),
+                            Constant::Null => Unit,
+                            _ => return Err(at(Fault::Guest("unsupported dynamic constant"))),
                         };
-                        s.slots()[a] = Int(n);
+                    }
+                    d::BUILD_SLICE => {
+                        let parts = contracts::bounds(c, |i| s.slots()[b + i]).map_err(at)?;
+                        s.slots()[a] = Ref(s.alloc(Object::Slice(parts)).map_err(at)?);
+                    }
+                    d::OPEN_ITER => {
+                        let base = s.slots()[b];
+                        s.slots()[a] = contracts::open_iter(s, base).map_err(at)?;
+                    }
+                    d::ITER_NEXT => {
+                        let iter = s.slots()[b];
+                        let (value, valid) = contracts::iter_next(s, iter).map_err(at)?;
+                        s.slots()[a] = value;
+                        s.slots()[c] = Value::Bool(valid);
+                    }
+                    d::JUMP | d::JUMP_FALSE => {
+                        let jump = if word >> 24 == d::JUMP {
+                            true
+                        } else {
+                            let Value::Bool(valid) = s.slots()[a] else {
+                                return Err(at(Fault::Guest("expected Bool")));
+                            };
+                            !valid
+                        };
+                        if jump {
+                            pc = pc
+                                .checked_add_signed(bx as isize - 0x8000)
+                                .ok_or_else(|| at(Fault::Guest("invalid jump")))?;
+                        }
                     }
                     d::GET_ITEM => {
                         let (base, index) = (s.slots()[b], s.slots()[c]);
@@ -288,7 +327,7 @@ impl Instance<'_> {
                         let imports = &registry.bindings.as_ref().unwrap().imports;
                         s.slots()[a] = Export(imports.load(ordinal, bx, &p.constants).map_err(at)?);
                     }
-                    d::MOVE | d::LOAD_L => s.slots()[a] = s.slots()[b],
+                    d::MOVE | d::LOAD_L | d::STORE_L => s.slots()[a] = s.slots()[b],
                     d::CALL => {
                         let Export(index) = s.slots()[a] else {
                             return Err(Fault::Guest("not callable"));
@@ -313,6 +352,10 @@ fn signature_matches(p: &TypedProto) -> bool {
     let list = |t| List(Box::new(t));
     let ints = || list(Int);
     let (args, result) = match p.name.as_str() {
+        "checkedRows" => (vec![list(ints())], list(ints())),
+        "drain" => (vec![list(ints()), list(ints())], Int),
+        "edit" => (vec![ints(), Int, Int, Int, ints()], Type::Unit),
+        "selectRows" => (vec![list(ints()), Int], list(ints())),
         "rememberNumber" => (vec![Int, Int], Type::Unit),
         "countdown" => (vec![Int], Int),
         "remember" => (vec![ints()], Type::Unit),

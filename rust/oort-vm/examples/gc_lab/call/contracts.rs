@@ -1,8 +1,9 @@
 //! List contracts for the controlled bytecode subset. A path is diagnostic
 //! data only. It must never become a second source of GC roots.
+use super::super::value::{slice_range, TypedValue};
 use super::heap::{Fault, Id, Object, Result};
 use super::roots::Value::{self, Int, Ref, Text};
-use super::{Store, Type};
+use super::{Kind, Scope, Store, Type};
 use std::collections::HashMap;
 
 struct List<'a> {
@@ -109,6 +110,14 @@ pub(super) fn protect(s: &mut Store, value: Value, ty: &Type, path: &str) -> Res
     wrap(s, value, ty)
 }
 
+fn element(list: &List<'_>) -> Result<Option<Type>> {
+    match list.contract {
+        Some(Type::List(ty)) => Ok(Some(ty.as_ref().clone())),
+        None => Ok(None),
+        _ => Err(Fault::Guest("invalid list contract")),
+    }
+}
+
 fn access(s: &Store, base: Value, index: Value) -> Result<(Id, usize, Option<Type>)> {
     let list = list(s, base, "index")?;
     let Int(i) = index else {
@@ -119,15 +128,41 @@ fn access(s: &Store, base: Value, index: Value) -> Result<(Id, usize, Option<Typ
     if !(0..len).contains(&i) {
         return Err(Fault::Guest("list index out of bounds"));
     }
-    let element = match list.contract {
-        Some(Type::List(ty)) => Some(ty.as_ref().clone()),
-        None => None,
-        _ => return Err(Fault::Guest("invalid list contract")),
-    };
-    Ok((list.target, i as usize, element))
+    Ok((list.target, i as usize, element(&list)?))
+}
+
+pub(super) fn bounds(
+    flags: usize,
+    mut get: impl FnMut(usize) -> Value,
+) -> Result<[Option<i64>; 3]> {
+    let mut parts = [None; 3];
+    if flags > 7 {
+        return Err(Fault::Guest("invalid slice flags"));
+    }
+    for (i, part) in parts.iter_mut().enumerate() {
+        if flags & (1 << i) != 0 {
+            let Int(n) = get(i) else {
+                return Err(Fault::Guest("expected Int slice bound"));
+            };
+            *part = Some(n);
+        }
+    }
+    Ok(parts)
+}
+
+fn slice_index(s: &Store, index: Value) -> Result<Option<[Option<i64>; 3]>> {
+    if let Ref(id) = index {
+        if let Object::Slice(parts) = s.heap.get(id)? {
+            return Ok(Some(*parts));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn read(s: &mut Store, base: Value, index: Value) -> Result<Value> {
+    if let Some(parts) = slice_index(s, index)? {
+        return slice(s, base, parts, None, None);
+    }
     let (_, i, element) = access(s, base, index)?;
     let value = list(s, base, "read")?.items[i];
     match element {
@@ -136,12 +171,140 @@ pub(super) fn read(s: &mut Store, base: Value, index: Value) -> Result<Value> {
     }
 }
 
+impl Check {
+    // Seed the destination identity without reading the values being replaced.
+    // Otherwise an empty list could pass as its own child under another type.
+    fn for_write(target: Id, element: Option<&Type>) -> Self {
+        let mut check = Self::default();
+        if let Some(ty @ Type::List(_)) = element {
+            check
+                .0
+                .insert(target, (Type::List(Box::new(ty.clone())), "target".into()));
+        }
+        check
+    }
+
+    fn prepare(
+        &mut self,
+        s: &mut Store,
+        element: Option<&Type>,
+        value: Value,
+        i: usize,
+    ) -> Result<Value> {
+        let Some(ty) = element else {
+            return Ok(value);
+        };
+        self.require(s, value, ty, &format!("write[{i}]"))?;
+        wrap(s, value, ty)
+    }
+}
+
 pub(super) fn write(s: &mut Store, base: Value, index: Value, value: Value) -> Result<()> {
+    if let Some(parts) = slice_index(s, index)? {
+        return slice(s, base, parts, Some(value), None).map(|_| ());
+    }
     let (id, i, element) = access(s, base, index)?;
-    let value = match element {
-        Some(ty) => protect(s, value, &ty, &format!("write[{i}]"))?,
-        None => value,
-    };
+    let value = Check::for_write(id, element.as_ref()).prepare(s, element.as_ref(), value, i)?;
     // No collection between creating a child view and installing it.
     s.heap.set_list_item(id, i, value)
+}
+
+pub(super) fn slice(
+    s: &mut Store,
+    base: Value,
+    parts: [Option<i64>; 3],
+    replacement: Option<Value>,
+    result_type: Option<&Type>,
+) -> Result<Value> {
+    let dest = list(s, base, "slice")?;
+    let target = dest.target;
+    let ty = element(&dest)?;
+    let [start, stop, step] = parts.map(|part| part.map(|n| TypedValue::Int(n.into())));
+    let range = slice_range(
+        dest.items.len(),
+        start.as_ref(),
+        stop.as_ref(),
+        step.as_ref(),
+    )
+    .map_err(Fault::Boundary)?;
+    if result_type.is_some() && result_type != dest.contract {
+        return Err(Fault::Guest("unexpected slice result type"));
+    }
+
+    // Guest registers hold both operands. Native slots trace the shallow
+    // snapshot, including newly created child views, through every poll.
+    s.enter(Scope::new(Kind::Native, "slice", vec![]), |s| {
+        if let Some(source) = replacement {
+            let len = list(s, source, "replacement")?.items.len();
+            let mut check = Check::for_write(target, ty.as_ref());
+            for i in 0..len {
+                let value = read(s, source, Int(i as i64))?;
+                s.slots().push(value);
+                s.slots()[i] = check.prepare(s, ty.as_ref(), value, i)?;
+            }
+            // No writes until both contracts and the extended length pass.
+            let mut items = list(s, base, "slice")?.items.to_vec();
+            range
+                .assign(&mut items, std::mem::take(s.slots()))
+                .map_err(Fault::Boundary)?;
+            let updated = match s.heap.get(target)? {
+                Object::List(_) => Object::List(items),
+                Object::FixedList { ty, .. } => Object::FixedList {
+                    items,
+                    ty: ty.clone(),
+                },
+                _ => return Err(Fault::Guest("invalid slice target")),
+            };
+            s.heap.replace(target, updated)?;
+            Ok(Value::Unit)
+        } else {
+            for i in range.indices() {
+                let value = read(s, base, Int(i as i64))?;
+                s.slots().push(value);
+            }
+            let items = s.slots().clone();
+            let result = match result_type {
+                Some(ty) => Object::FixedList {
+                    items,
+                    ty: Box::new(ty.clone()),
+                },
+                None => Object::List(items),
+            };
+            Ok(Ref(s.alloc(result)?))
+        }
+    })
+}
+
+pub(super) fn open_iter(s: &mut Store, base: Value) -> Result<Value> {
+    let source = list(s, base, "iterate")?;
+    let iter = Object::Iterator {
+        items: source.items.to_vec(),
+        index: 0,
+        element: element(&source)?.map(Box::new),
+    };
+    Ok(Ref(s.alloc(iter)?))
+}
+
+pub(super) fn iter_next(s: &mut Store, iter: Value) -> Result<(Value, bool)> {
+    let Ref(id) = iter else {
+        return Err(Fault::Guest("iterator expected"));
+    };
+    let Object::Iterator {
+        items,
+        index,
+        element,
+    } = s.heap.get(id)?
+    else {
+        return Err(Fault::Guest("iterator expected"));
+    };
+    let Some(&value) = items.get(*index) else {
+        return Ok((Value::Unit, false));
+    };
+    // An alias can change the contents of a mutable child after OPEN_ITER.
+    let value = match element.clone() {
+        Some(ty) => protect(s, value, &ty, &format!("iterate[{index}]"))?,
+        None => value,
+    };
+    s.heap.advance_iterator(id)?;
+    Ok((value, true))
 }
