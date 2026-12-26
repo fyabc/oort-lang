@@ -87,13 +87,19 @@ def main() -> None:
     group.add_argument(
         "--dispatch-bench", action="store_true", help="compare named and indexed calls in release"
     )
+    group.add_argument(
+        "--slots-bench",
+        action="store_true",
+        help="compare uniform and specialized typed slots in release",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         filters = ["typed::call_lab::tests::"]
         builds: list[list[str]] = [[]]
-        if args.dispatch_bench:
-            filters = ["typed::call_lab::timing::dispatch"]
+        if args.dispatch_bench or args.slots_bench:
+            case = "slots" if args.slots_bench else "dispatch"
+            filters = [f"typed::call_lab::timing::{case}"]
             builds = [["--release"], ["--release", "--features", "gc-lab-heap"]]
         elif not args.calls_only:
             compile_root_cases(work)

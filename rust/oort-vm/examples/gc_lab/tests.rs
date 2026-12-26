@@ -171,7 +171,7 @@ fn nested_sort_and_iterator_keep_the_original_rows() -> Result<()> {
             visits += 1;
             let marks = s.heap.mark(&s.roots, Unit)?;
             let outer = &s.roots.stack[1];
-            for (i, row) in outer.slots.iter().enumerate() {
+            for (i, row) in outer.slots.tagged().iter().enumerate() {
                 let path = marks.path(row.id()).unwrap();
                 assert!(path.starts_with(&format!("native[1].sorted[{i}]")));
             }
@@ -194,7 +194,7 @@ fn omitting_the_outer_snapshot_loses_exactly_the_first_and_last_rows() -> Result
     let mut s = Store::new(true);
     let mut checked = false;
     nested(&mut s, false, |s| {
-        let snapshot = std::mem::take(&mut s.roots.stack[1].slots);
+        let snapshot = std::mem::take(s.roots.stack[1].slots.uniform_mut());
         // Negative control on the actual mark input, without sweeping it.
         let marks = s.heap.mark(&s.roots, Unit)?;
         assert_eq!(snapshot.len(), 3);
@@ -204,7 +204,7 @@ fn omitting_the_outer_snapshot_loses_exactly_the_first_and_last_rows() -> Result
             .unwrap()
             .starts_with("typed[2].key[0]"));
         assert!(marks.path(snapshot[2].id()).is_none());
-        s.roots.stack[1].slots = snapshot;
+        *s.roots.stack[1].slots.uniform_mut() = snapshot;
         checked = true;
         Ok(())
     })?;
@@ -300,5 +300,50 @@ fn deep_chains_do_not_recurse_or_move_live_payloads() -> Result<()> {
     assert_eq!(s.collect(Ref(head))?, 0);
     assert_eq!(addr, std::ptr::from_ref(s.heap.get(first)?));
     assert_eq!(s.collect(Unit)?, 50_001);
+    Ok(())
+}
+
+#[test]
+fn scalar_slots_preserve_unit_and_logical_root_numbers() -> Result<()> {
+    use crate::roots::{
+        slots::{Plan, Scalar, Slots, Split},
+        Value::{self, Bool},
+    };
+    use std::mem::size_of;
+    eprintln!(
+        "slot bytes: Value={} scalar={} Split={} Slots={}",
+        size_of::<Value>(),
+        size_of::<Option<i64>>(),
+        size_of::<Split>(),
+        size_of::<Slots>()
+    );
+    let plan = Plan::new([Some(Scalar::Int), Some(Scalar::Bool), None].into_iter());
+    let mut slots = Slots::new(3, plan.as_ref());
+    assert_eq!(slots.tagged().len(), 1);
+    assert_eq!(slots.read(0), Unit);
+    for n in [i64::MIN, 0, i64::MAX] {
+        slots.write(0, Int(n))?;
+        assert_eq!(slots.read(0), Int(n));
+    }
+    slots.write(1, Bool(false))?;
+    assert!(slots.write(1, Int(1)).is_err());
+    assert_eq!(slots.read(1), Bool(false));
+    slots.write(1, Unit)?;
+    assert_eq!(slots.read(1), Unit);
+    let mut s = Store::new(true);
+    let cell = s.alloc(Object::Cell(Int(42)))?;
+    assert!(slots.write(0, Ref(cell)).is_err());
+    assert_eq!(slots.read(0), Int(i64::MAX));
+    slots.write(2, Ref(cell))?;
+    s.push(Scope {
+        kind: Kind::Typed { closure: None },
+        name: "probe",
+        slots,
+    })?;
+    let path = s.heap.mark(&s.roots, Unit)?.path(cell).unwrap();
+    assert!(path.starts_with("typed[0].probe[2]"), "{path}");
+    s.roots.stack[0].slots.write(2, Unit)?;
+    assert_eq!(s.collect(Unit)?, 1);
+    s.leave(Ok(Unit))?;
     Ok(())
 }

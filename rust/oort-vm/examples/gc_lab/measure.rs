@@ -157,7 +157,7 @@ fn retained_pairs_survive_reuse_after_a_burst() -> Result<()> {
             .iter()
             .zip([("class", "method"), ("cell", "closure")])
         {
-            let first = frame.slots[0].id();
+            let first = frame.slots.read(0).id();
             let object = s.heap.get(first)?;
             let second = s.heap.get(object.edges().next().unwrap().1)?;
             assert_eq!((object.kind(), second.kind()), expected);

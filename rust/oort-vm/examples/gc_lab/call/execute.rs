@@ -1,6 +1,6 @@
 //! Two ways to suspend the same typed interpreter. Only Store scopes hold roots.
 use super::*;
-use bindings::{Table, Target};
+use bindings::Target;
 use heap::Id;
 use Value::{Bool, Function};
 
@@ -41,7 +41,37 @@ pub(super) fn supported(p: &TypedProto) -> bool {
 #[derive(Clone, Copy)]
 struct Code<'a> {
     module: &'a TypedModule,
-    globals: &'a Table<Target>,
+    bindings: &'a Bindings,
+}
+
+impl Code<'_> {
+    fn scope(
+        self,
+        index: usize,
+        count: u16,
+        closure: Option<Id>,
+        args: impl Iterator<Item = Value>,
+    ) -> Result<Scope> {
+        let mut slots = self.bindings.slots(index, count);
+        for (reg, arg) in args.enumerate() {
+            slots.write(reg, arg)?;
+        }
+        Ok(Scope {
+            kind: Kind::Typed { closure },
+            name: "call",
+            slots,
+        })
+    }
+}
+
+impl Store {
+    fn read(&self, reg: usize) -> Value {
+        self.roots.stack.last().unwrap().slots.read(reg)
+    }
+
+    fn write(&mut self, reg: usize, value: Value) -> Result<()> {
+        self.roots.stack.last_mut().unwrap().slots.write(reg, value)
+    }
 }
 
 struct Frame<'a> {
@@ -61,7 +91,7 @@ impl Engine {
         self,
         s: &mut Store,
         module: &TypedModule,
-        globals: &Table<Target>,
+        bindings: &Bindings,
         function: Option<usize>,
         args: &[Value],
     ) -> Result<Value> {
@@ -75,8 +105,8 @@ impl Engine {
             pc: 0,
             dest: 0,
         };
-        let code = Code { module, globals };
-        let scope = frame(Kind::Typed { closure: None }, p.register_count, args);
+        let code = Code { module, bindings };
+        let scope = code.scope(index, p.register_count, None, args.iter().copied())?;
         match self {
             Self::Recursive => recursive(s, code, root, scope, 1),
             Self::Explicit => explicit(s, code, root, scope),
@@ -100,7 +130,7 @@ fn recursive<'a>(
                 }
                 let dest = child.dest;
                 let result = recursive(s, code, child, scope, depth + 1)?;
-                s.slots()[dest] = result;
+                s.write(dest, result)?;
             }
             Flow::Return(value) => return Ok(value),
         }
@@ -131,7 +161,9 @@ fn explicit<'a>(s: &mut Store, code: Code<'a>, root: Frame<'a>, scope: Scope) ->
                 if stack.is_empty() {
                     return Ok(value);
                 }
-                s.slots()[finished.dest] = value;
+                if let Err(e) = s.write(finished.dest, value) {
+                    break e;
+                }
             }
             Err(e) => break e,
         }
@@ -189,9 +221,9 @@ impl<'a> Frame<'a> {
         };
         if self.pc == 0 {
             for &slot in &p.cells {
-                let value = s.slots()[slot as usize];
+                let value = s.read(slot as usize);
                 let cell = s.alloc(Object::Cell(value))?;
-                s.slots()[slot as usize] = Ref(cell);
+                s.write(slot as usize, Ref(cell))?;
             }
         }
         while let Some(&word) = p.code.get(self.pc) {
@@ -206,12 +238,12 @@ impl<'a> Frame<'a> {
                         Constant::Str(name) if name.as_ref() == "saved" => SAVED,
                         _ => return Err(Fault::Guest("unsupported typed global")),
                     };
-                    let value = s.slots()[a];
+                    let value = s.read(a);
                     s.roots.globals.insert(key, value);
                 }
                 t::LOAD_G => {
-                    let target = code.globals.load(self.index, bx, &p.constants)?;
-                    s.slots()[a] = match target {
+                    let target = code.bindings.typed.load(self.index, bx, &p.constants)?;
+                    let value = match target {
                         Target::Function(index) => Function(index),
                         Target::Global(key) => *s
                             .roots
@@ -219,41 +251,43 @@ impl<'a> Frame<'a> {
                             .get(key)
                             .ok_or(Fault::Guest("uninitialized global"))?,
                     };
+                    s.write(a, value)?;
                 }
                 t::LOAD_K => {
-                    s.slots()[a] = match p.constants[bx] {
+                    let value = match p.constants[bx] {
                         Constant::Int(n) => Int(n),
                         Constant::Null => Unit,
                         _ => return Err(Fault::Guest("unsupported typed constant")),
-                    }
+                    };
+                    s.write(a, value)?;
                 }
                 t::LOAD_L => {
-                    let v = s.slots()[b];
-                    s.slots()[a] = uncell(s, v)?;
+                    let v = s.read(b);
+                    s.write(a, uncell(s, v)?)?;
                 }
                 t::STORE_L => {
-                    let (target, v) = (s.slots()[a], s.slots()[b]);
+                    let (target, v) = (s.read(a), s.read(b));
                     if let Ref(id) = target {
                         if matches!(s.heap.get(id)?, Object::Cell(_)) {
                             s.heap.replace(id, Object::Cell(uncell(s, v)?))?;
                             continue;
                         }
                     }
-                    s.slots()[a] = v;
+                    s.write(a, v)?;
                 }
-                t::MOVE => s.slots()[a] = s.slots()[b],
+                t::MOVE => s.write(a, s.read(b))?,
                 t::MK_CLOSURE => {
-                    let snapshot = s.slots().clone().into_boxed_slice();
+                    let snapshot = (0..p.register_count as usize).map(|i| s.read(i)).collect();
                     let id = s.alloc(Object::Closure {
                         proto: Some(bx as u32),
                         snapshot,
                         parent: closure,
                     })?;
-                    s.slots()[a] = Ref(id);
+                    s.write(a, Ref(id))?;
                 }
-                t::LOAD_OUTER => s.slots()[a] = outer(s, closure, b, c)?,
+                t::LOAD_OUTER => s.write(a, outer(s, closure, b, c)?)?,
                 t::CALL => {
-                    let (index, closure) = match s.slots()[a] {
+                    let (index, closure) = match s.read(a) {
                         Function(index) => (index, None),
                         Ref(id) => {
                             let Object::Closure {
@@ -274,11 +308,12 @@ impl<'a> Frame<'a> {
                     if b != p.param_types.len() {
                         return Err(Fault::Guest("wrong typed arity"));
                     }
-                    let scope = frame(
-                        Kind::Typed { closure },
+                    let scope = code.scope(
+                        index,
                         p.register_count,
-                        &s.slots()[a + 1..a + 1 + b],
-                    );
+                        closure,
+                        (a + 1..a + 1 + b).map(|i| s.read(i)),
+                    )?;
                     return Ok(Flow::Call(
                         Frame {
                             index,
@@ -291,7 +326,7 @@ impl<'a> Frame<'a> {
                 }
                 t::JMP => self.pc = bx,
                 t::JMP_FALSE => {
-                    let Bool(flag) = s.slots()[a] else {
+                    let Bool(flag) = s.read(a) else {
                         return Err(Fault::Guest("expected Bool"));
                     };
                     if !flag {
@@ -299,7 +334,7 @@ impl<'a> Frame<'a> {
                     }
                 }
                 t::EQ_I | t::ADD_I | t::SUB_I | t::FLOORDIV_I => {
-                    let (Int(x), Int(y)) = (s.slots()[b], s.slots()[c]) else {
+                    let (Int(x), Int(y)) = (s.read(b), s.read(c)) else {
                         return Err(Fault::Guest("expected Int operands"));
                     };
                     let value = match word >> 24 {
@@ -311,19 +346,19 @@ impl<'a> Frame<'a> {
                             .checked_div(y)
                             .map(|_| Int(num_integer::Integer::div_floor(&x, &y))),
                     };
-                    s.slots()[a] = value.ok_or(Fault::Guest("outside lab integer range"))?;
+                    s.write(a, value.ok_or(Fault::Guest("outside lab integer range"))?)?;
                 }
                 t::GET_ITEM => {
-                    let (base, index) = (s.slots()[b], s.slots()[c]);
+                    let (base, index) = (s.read(b), s.read(c));
                     let value = contracts::read(s, base, index)?;
-                    s.slots()[a] = value;
+                    s.write(a, value)?;
                 }
                 t::SET_ITEM => {
-                    let (base, index, value) = (s.slots()[a], s.slots()[b], s.slots()[c]);
+                    let (base, index, value) = (s.read(a), s.read(b), s.read(c));
                     contracts::write(s, base, index, value)?;
                 }
                 t::NEW_LIST => {
-                    let items = s.slots()[a..a + b].to_vec();
+                    let items: Vec<_> = (a..a + b).map(|i| s.read(i)).collect();
                     let slot = p.register_types[c].ok_or(Fault::Guest("missing list type"))?;
                     let ty = p.types[slot as usize].clone();
                     if ty != Type::List(Box::new(Type::Int))
@@ -335,10 +370,10 @@ impl<'a> Frame<'a> {
                         items,
                         ty: Box::new(ty),
                     })?;
-                    s.slots()[c] = Ref(id);
+                    s.write(c, Ref(id))?;
                 }
                 t::RET => {
-                    let value = s.slots()[a];
+                    let value = s.read(a);
                     return contracts::protect(s, value, &p.ret_type, "return").map(Flow::Return);
                 }
                 _ => return Err(Fault::Guest("unsupported typed instruction")),

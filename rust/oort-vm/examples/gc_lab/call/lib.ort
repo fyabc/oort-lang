@@ -35,3 +35,8 @@ def recall(n: Int) -> Int {
 def countdown(n: Int) -> Int {
     if n == 0 { 0 } else { countdown(n - 1) + 1 }
 }
+
+def rememberNumber(n: Int, base: Int) -> Unit {
+    val adjustment = base + 1
+    saved = do() -> Int { n + adjustment }
+}

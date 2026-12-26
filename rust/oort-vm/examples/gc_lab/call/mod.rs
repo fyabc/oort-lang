@@ -26,11 +26,19 @@ mod timing;
 use bindings::{Bindings, Dispatch};
 use execute::Engine;
 use heap::{Fault, Object, Result};
+use roots::slots::{Plan, Scalar, Slots};
 use roots::{
     Kind, Scope,
     Value::{self, Export, Int, Ref, Unit},
 };
 use store::Store;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Storage {
+    #[default]
+    Uniform,
+    Specialized,
+}
 
 const SAVED: &str = "lib.ort::saved";
 const SHARED: &str = "lib.ort::shared";
@@ -41,6 +49,7 @@ const SHARED: &str = "lib.ort::shared";
 struct Registry {
     engine: Engine,
     dispatch: Dispatch,
+    storage: Storage,
     bindings: Option<Bindings>,
     initializations: usize,
     calls: usize,
@@ -165,11 +174,8 @@ impl Image {
             }
         }
         // Stage bindings until the typed initializer has returned successfully.
-        let bindings = Bindings::build(self, registry.dispatch, exports)?;
-        if let Err(error) = registry
-            .engine
-            .run(s, &self.core, &bindings.typed, None, &[])
-        {
+        let bindings = Bindings::build(self, registry.dispatch, registry.storage, exports)?;
+        if let Err(error) = registry.engine.run(s, &self.core, &bindings, None, &[]) {
             s.roots.globals.remove(SHARED);
             s.roots.globals.remove(SAVED);
             return Err(error);
@@ -205,7 +211,7 @@ impl Image {
             registry.engine.run(
                 s,
                 &self.core,
-                &registry.bindings.as_ref().unwrap().typed,
+                registry.bindings.as_ref().unwrap(),
                 Some(index),
                 &prepared,
             )
@@ -307,6 +313,7 @@ fn signature_matches(p: &TypedProto) -> bool {
     let list = |t| List(Box::new(t));
     let ints = || list(Int);
     let (args, result) = match p.name.as_str() {
+        "rememberNumber" => (vec![Int, Int], Type::Unit),
         "countdown" => (vec![Int], Int),
         "remember" => (vec![ints()], Type::Unit),
         "recall" => (vec![Int], Int),

@@ -60,7 +60,7 @@ impl Store {
     }
 
     pub fn slots(&mut self) -> &mut Vec<Value> {
-        &mut self.roots.stack.last_mut().unwrap().slots
+        self.roots.stack.last_mut().unwrap().slots.uniform_mut()
     }
 
     /// A single exit path covers successful return, guest error and failed

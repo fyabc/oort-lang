@@ -1,5 +1,5 @@
 #lang oort-object
-from "./lib" import inspect, fail, escape, conflict, nested, fixed, swap, remember, recall, forget, countdown as descend
+from "./lib" import inspect, fail, escape, conflict, nested, fixed, swap, remember, recall, forget, countdown as descend, rememberNumber
 def run(x) { inspect(x, x) }
 def retry(x, n) { fail(x, n) }
 def keep(rows) { escape(rows) }
@@ -16,3 +16,4 @@ def save(xs) { remember(xs) }
 def readSaved(n) { recall(n) }
 def clearSaved() { forget() }
 def count(n) { descend(n) }
+def saveNumber(n, base) { rememberNumber(n, base) }

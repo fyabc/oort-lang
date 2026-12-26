@@ -3,6 +3,11 @@ use std::collections::BTreeMap;
 
 use super::heap::{Id, Result};
 
+#[allow(dead_code)] // The standalone graph harness only needs uniform slots.
+#[path = "slots.rs"]
+pub mod slots;
+use slots::Slots;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Value {
     Unit,
@@ -51,12 +56,16 @@ impl Kind {
 pub struct Scope {
     pub kind: Kind,
     pub name: &'static str,
-    pub slots: Vec<Value>,
+    pub slots: Slots,
 }
 
 impl Scope {
     pub fn new(kind: Kind, name: &'static str, slots: Vec<Value>) -> Self {
-        Self { kind, name, slots }
+        Self {
+            kind,
+            name,
+            slots: Slots::Uniform(slots),
+        }
     }
 }
 
@@ -82,10 +91,8 @@ impl Roots {
             if let Kind::Typed { closure: Some(id) } = scope.kind {
                 emit(format_args!("typed[{depth}].{}.closure", scope.name), id)?;
             }
-            for (slot, value) in scope.slots.iter().enumerate() {
-                if let Value::Ref(id) = value {
-                    emit(format_args!("{kind}[{depth}].{}[{slot}]", scope.name), *id)?;
-                }
+            for (slot, id) in scope.slots.references() {
+                emit(format_args!("{kind}[{depth}].{}[{slot}]", scope.name), id)?;
             }
         }
         if let Value::Ref(id) = result {

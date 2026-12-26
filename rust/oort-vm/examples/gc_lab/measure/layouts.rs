@@ -30,7 +30,7 @@ fn links(s: &mut Store) -> Result<Id> {
         Vec::new(),
     ));
     for i in 0..LIVE / 2 {
-        let list = s.roots.stack[0].slots[i];
+        let list = s.roots.stack[0].slots.read(i);
         let cell = s.alloc(Object::Cell(list))?;
         s.slots().push(Ref(cell));
         s.heap
@@ -42,7 +42,7 @@ fn links(s: &mut Store) -> Result<Id> {
 
 fn verify(s: &Store, first: Id) -> Result<usize> {
     let mut checksum = 0;
-    for (i, value) in s.roots.stack[0].slots.iter().enumerate() {
+    for (i, value) in s.roots.stack[0].slots.tagged().iter().enumerate() {
         let Object::Cell(list) = s.heap.get(value.id())? else {
             panic!("lost cell")
         };

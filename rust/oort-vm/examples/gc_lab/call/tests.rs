@@ -269,16 +269,18 @@ fn exercise_capture(
     image: &Image,
     engine: Engine,
     dispatch: Dispatch,
+    storage: Storage,
 ) -> Result<(String, usize, usize)> {
     let mut vm = image.with_engine(engine, true);
     vm.registry.dispatch = dispatch;
+    vm.registry.storage = storage;
     let x = list(&mut vm.store, vec![Int(7)])?;
     assert_eq!(vm.call("save", &[x])?, Unit);
     vm.store.slots().clear();
     vm.store.collect(Unit)?;
     let s = &vm.store;
     let path = s.heap.mark(&s.roots, Unit)?.path(x.id()).unwrap();
-    eprintln!("{engine:?}/{dispatch:?}: {path}");
+    eprintln!("{engine:?}/{dispatch:?}/{storage:?}: {path}");
     for part in ["global.lib.ort::saved", "capture[0]", "contents", "target"] {
         assert!(path.contains(part), "{path}");
     }
@@ -315,13 +317,14 @@ fn exercise_capture(
 #[ignore = "run scripts/check_vm_roots.py"]
 fn compiled_capture_and_suspended_roots() -> Result<()> {
     let image = Image::load()?;
-    let reference = exercise_capture(&image, Engine::Recursive, Dispatch::Named)?;
-    for (engine, dispatch) in [
-        (Engine::Explicit, Dispatch::Named),
-        (Engine::Recursive, Dispatch::Indexed),
-        (Engine::Explicit, Dispatch::Indexed),
-    ] {
-        assert_eq!(reference, exercise_capture(&image, engine, dispatch)?);
+    let mut reference = None;
+    for engine in [Engine::Recursive, Engine::Explicit] {
+        for dispatch in [Dispatch::Named, Dispatch::Indexed] {
+            for storage in [Storage::Uniform, Storage::Specialized] {
+                let result = exercise_capture(&image, engine, dispatch, storage)?;
+                assert_eq!(&result, reference.get_or_insert_with(|| result.clone()));
+            }
+        }
     }
     Ok(())
 }
@@ -347,20 +350,23 @@ fn frame_limits_unwind_and_allow_retry() -> Result<()> {
 #[ignore = "run scripts/check_vm_roots.py"]
 fn deep_explicit_calls() -> Result<()> {
     let image = Image::load()?;
-    for (n, stress) in [(96, true), (4096, false)] {
-        let mut vm = image.with_engine(Engine::Explicit, stress);
-        let x = list(&mut vm.store, vec![Int(9)])?;
-        vm.call("save", &[x])?;
-        vm.store.slots().clear();
-        assert_eq!(vm.call("readSaved", &[Int(n)])?, Int(9 + n * (n + 1) / 2));
-        assert_eq!(vm.store.roots.stack.len(), 1);
-        vm.store.collect(Unit)?;
-        assert_eq!(vm.store.reclaimed, n as usize);
-        assert_eq!(vm.store.heap.len(), 5);
-        eprintln!(
-            "explicit n={n}, stress={stress}, reclaimed={}",
-            vm.store.reclaimed
-        );
+    for storage in [Storage::Uniform, Storage::Specialized] {
+        for (n, stress) in [(96, true), (4096, false)] {
+            let mut vm = image.with_engine(Engine::Explicit, stress);
+            vm.registry.storage = storage;
+            let x = list(&mut vm.store, vec![Int(9)])?;
+            vm.call("save", &[x])?;
+            vm.store.slots().clear();
+            assert_eq!(vm.call("readSaved", &[Int(n)])?, Int(9 + n * (n + 1) / 2));
+            assert_eq!(vm.store.roots.stack.len(), 1);
+            vm.store.collect(Unit)?;
+            assert_eq!(vm.store.reclaimed, n as usize);
+            assert_eq!(vm.store.heap.len(), 5);
+            eprintln!(
+                "explicit {storage:?} n={n}, stress={stress}, reclaimed={}",
+                vm.store.reclaimed
+            );
+        }
     }
     Ok(())
 }
@@ -516,6 +522,89 @@ fn missing_targets_rejected_before_initialization() -> Result<()> {
                 assert_eq!(read(&mut vm.store, x, Int(0))?, Int(7));
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn captured_int_stays_tagged_and_snapshot_preserves_register_order() -> Result<()> {
+    let image = Image::load()?;
+    for storage in [Storage::Uniform, Storage::Specialized] {
+        let mut vm = image.with_dispatch(Dispatch::Indexed, true);
+        vm.registry.storage = storage;
+        vm.call("saveNumber", &[Int(7), Int(34)])?;
+        vm.store.collect(Unit)?;
+        let saved = vm.store.roots.globals[SAVED].id();
+        let Object::Closure { snapshot, .. } = vm.store.heap.get(saved)? else {
+            unreachable!()
+        };
+        assert_eq!(snapshot[1], Int(34));
+        for (reg, n) in [(0, 7), (5, 35)] {
+            assert!(
+                matches!(vm.store.heap.get(snapshot[reg].id())?, Object::Cell(Int(x)) if *x == n)
+            );
+        }
+        assert_eq!(vm.call("readSaved", &[Int(0)])?, Int(42));
+        assert_eq!(vm.store.heap.len(), 4);
+        vm.call("clearSaved", &[])?;
+        assert_eq!(vm.store.heap.len(), 1);
+        let bindings = vm.registry.bindings.as_ref().unwrap();
+        for (name, specialized_count) in [("countdown", 2), ("recall", 7), ("rememberNumber", 4)] {
+            let (i, p) = image
+                .core
+                .functions
+                .iter()
+                .enumerate()
+                .find(|(_, p)| p.name == name)
+                .unwrap();
+            let slots = bindings.slots(i, p.register_count);
+            let scanned = slots.tagged().len();
+            eprintln!("{name} {storage:?}: {scanned}/{} tagged", slots.len());
+            assert_eq!(
+                scanned,
+                if storage == Storage::Uniform {
+                    slots.len()
+                } else {
+                    specialized_count
+                }
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn wrong_return_slot_unwinds_before_retry() -> Result<()> {
+    // Corrupt only the destination metadata. The child has already left
+    // when the caller detects that its Bool slot cannot hold the returned Int.
+    let mut image = Image::load()?;
+    let countdown = image
+        .core
+        .functions
+        .iter_mut()
+        .find(|p| p.name == "countdown")
+        .unwrap();
+    let p = std::rc::Rc::make_mut(countdown);
+    let word = p.code.iter().find(|word| *word >> 24 == t::CALL).unwrap();
+    let dest = (word & 255) as usize;
+    p.register_types[dest] = Some(p.types.iter().position(|t| *t == Type::Bool).unwrap() as u16);
+    for engine in [Engine::Recursive, Engine::Explicit] {
+        let mut vm = image.with_engine(engine, true);
+        vm.registry.storage = Storage::Specialized;
+        let error = message(vm.call("count", &[Int(3)]).unwrap_err());
+        assert!(
+            error.contains(&format!("wrong value for scalar R{dest}")),
+            "{error}"
+        );
+        assert!(
+            error.contains("called from count at caller.ort:"),
+            "{error}"
+        );
+        assert_eq!(vm.store.roots.stack.len(), 1);
+        assert_eq!(vm.store.heap.len(), 1);
+        assert_eq!(vm.call("count", &[Int(0)])?, Int(0));
     }
     Ok(())
 }
