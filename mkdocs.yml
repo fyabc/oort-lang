@@ -134,6 +134,7 @@ nav:
       - 类型化模块 ABI: design/19-typed-module-abi.md
       - Python typed VM 退役条件: design/20-typed-vm-retirement.md
       - 两种方言共享 Rust 运行时: design/21-shared-runtime.md
+      - GC 根枚举与安全点: design/22-gc-roots-safepoints.md
   - 实现:
       - 实现笔记: implementation/index.md
       - 从源码到 Rust VM: implementation/11-execution-map.md

@@ -96,6 +96,7 @@ rust/target/release/oort-vm --trace rust/target/hello.obc
 | `RET` 和 `FramePool::release` | 返回后还留下什么？ | 结果交给调用者，清除帧中的值并复用向量容量。闭包快照或其他别名仍可保留对象 |
 
 这里的帧是每次调用使用的寄存器向量。当前 `call` 会递归进入 `execute`。统一帧管理、共享堆和非移动标记清扫属于 [Design 21](../design/21-shared-runtime.md) 的后续工作。
+空闲帧回到 `FramePool` 后寄存器已清空。要找回调期间仍需保留的调用者和排序快照，见 [GC 根枚举与安全点](../design/22-gc-roots-safepoints.md)。
 
 ### 谁在调用 core 函数
 

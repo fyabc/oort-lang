@@ -35,6 +35,7 @@
 | [19-typed-module-abi.md](19-typed-module-abi.md) | typed module ABI：artifact、export/import、符号重定位、loader 与 P1c 阶段记录 |
 | [20-typed-vm-retirement.md](20-typed-vm-retirement.md) | Python typed VM 退役条件、独立语义验证与迁移顺序 |
 | [21-shared-runtime.md](21-shared-runtime.md) | Rust VM v2 预研，跨方言调用、共享堆、GC 根和两类引用环的实测 |
+| [22-gc-roots-safepoints.md](22-gc-roots-safepoints.md) | 两种帧的根枚举、原生回调、返回值交接和安全点验证方案 |
 
 ## 使用注意
 
