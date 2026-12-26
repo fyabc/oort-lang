@@ -5,7 +5,11 @@ use crate::obc::{self, Constant, SourcePos};
 use crate::{opcodes as d, Type};
 use std::collections::HashMap;
 
+mod bindings;
 mod contracts;
+#[cfg(feature = "gc-lab-heap")]
+#[path = "../../counting/mod.rs"]
+mod counting;
 mod execute;
 #[allow(dead_code)]
 #[path = "../heap.rs"]
@@ -17,7 +21,9 @@ mod roots;
 #[path = "../store.rs"]
 mod store;
 mod tests;
+mod timing;
 
+use bindings::{Bindings, Dispatch};
 use execute::Engine;
 use heap::{Fault, Object, Result};
 use roots::{
@@ -34,7 +40,8 @@ const SHARED: &str = "lib.ort::shared";
 #[derive(Default)]
 struct Registry {
     engine: Engine,
-    exports: HashMap<String, usize>,
+    dispatch: Dispatch,
+    bindings: Option<Bindings>,
     initializations: usize,
     calls: usize,
 }
@@ -84,7 +91,7 @@ impl Image {
     }
 
     fn bind(&self, s: &mut Store, registry: &mut Registry) -> Result<()> {
-        if registry.initializations != 0 {
+        if registry.bindings.is_some() {
             return Ok(());
         }
         // Reject unsupported instructions before either module performs writes.
@@ -158,13 +165,17 @@ impl Image {
             }
         }
         // Stage bindings until the typed initializer has returned successfully.
-        if let Err(error) = registry.engine.run(s, &self.core, &self.core.main, &[]) {
+        let bindings = Bindings::build(self, registry.dispatch, exports)?;
+        if let Err(error) = registry
+            .engine
+            .run(s, &self.core, &bindings.typed, None, &[])
+        {
             s.roots.globals.remove(SHARED);
             s.roots.globals.remove(SAVED);
             return Err(error);
         }
         registry.initializations += 1;
-        registry.exports = exports;
+        registry.bindings = Some(bindings);
         Ok(())
     }
 
@@ -191,12 +202,24 @@ impl Image {
             drop(check);
             let prepared = s.slots().clone();
             registry.calls += 1;
-            registry.engine.run(s, &self.core, proto, &prepared)
+            registry.engine.run(
+                s,
+                &self.core,
+                &registry.bindings.as_ref().unwrap().typed,
+                Some(index),
+                &prepared,
+            )
         })
     }
 
     fn instantiate(&self) -> Instance<'_> {
         self.with_engine(Engine::Explicit, true)
+    }
+
+    fn with_dispatch(&self, dispatch: Dispatch, stress: bool) -> Instance<'_> {
+        let mut vm = self.with_engine(Engine::Explicit, stress);
+        vm.registry.dispatch = dispatch;
+        vm
     }
 
     fn with_engine(&self, engine: Engine, stress: bool) -> Instance<'_> {
@@ -223,11 +246,12 @@ impl Instance<'_> {
             store: s,
             registry,
         } = self;
-        let p = image
+        let (ordinal, p) = image
             .caller
             .functions
             .iter()
-            .find(|p| p.name == entry)
+            .enumerate()
+            .find(|(_, p)| p.name == entry)
             .ok_or(Fault::Guest("missing dynamic entry"))?;
         if args.len() != p.params.len() {
             return Err(Fault::Guest("invalid dynamic frame"));
@@ -255,15 +279,8 @@ impl Instance<'_> {
                         contracts::write(s, base, index, value).map_err(at)?;
                     }
                     d::LOAD_G => {
-                        let Constant::Str(name) = &p.constants[bx] else {
-                            return Err(Fault::Guest("invalid global"));
-                        };
-                        s.slots()[a] = Export(
-                            *registry
-                                .exports
-                                .get(name.as_ref())
-                                .ok_or(Fault::Guest("missing binding"))?,
-                        );
+                        let imports = &registry.bindings.as_ref().unwrap().imports;
+                        s.slots()[a] = Export(imports.load(ordinal, bx, &p.constants).map_err(at)?);
                     }
                     d::MOVE | d::LOAD_L => s.slots()[a] = s.slots()[b],
                     d::CALL => {
@@ -290,6 +307,7 @@ fn signature_matches(p: &TypedProto) -> bool {
     let list = |t| List(Box::new(t));
     let ints = || list(Int);
     let (args, result) = match p.name.as_str() {
+        "countdown" => (vec![Int], Int),
         "remember" => (vec![ints()], Type::Unit),
         "recall" => (vec![Int], Int),
         "forget" => (vec![], Type::Unit),

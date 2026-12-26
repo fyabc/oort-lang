@@ -82,34 +82,44 @@ def compile_root_cases(work: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--calls-only", action="store_true", help="run just the shared-heap calls")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--calls-only", action="store_true", help="run just the shared-heap calls")
+    group.add_argument(
+        "--dispatch-bench", action="store_true", help="compare named and indexed calls in release"
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         filters = ["typed::call_lab::tests::"]
-        if not args.calls_only:
+        builds: list[list[str]] = [[]]
+        if args.dispatch_bench:
+            filters = ["typed::call_lab::timing::dispatch"]
+            builds = [["--release"], ["--release", "--features", "gc-lab-heap"]]
+        elif not args.calls_only:
             compile_root_cases(work)
             filters.append("root_audit::real_bytecode")
         fixtures = ROOT / "rust/oort-vm/examples/gc_lab/call"
         compile_to_obc((fixtures / "caller.ort").read_text(encoding="utf-8"), work / "caller.obc")
         source = (fixtures / "lib.ort").read_text(encoding="utf-8")
         write_linked_bundle(build_linked_program(source, "lib.ort"), work / "lib.obc")
-        subprocess.run(
-            [
-                "cargo",
-                "test",
-                "--locked",
-                "--lib",
-                "--",
-                "--ignored",
-                "--nocapture",
-                "--test-threads=1",
-                *filters,
-            ],
-            cwd=ROOT / "rust",
-            env={**os.environ, "OORT_AUDIT_FIXTURES": directory},
-            check=True,
-        )
+        for flags in builds:
+            subprocess.run(
+                [
+                    "cargo",
+                    "test",
+                    "--locked",
+                    "--lib",
+                    *flags,
+                    "--",
+                    "--ignored",
+                    "--nocapture",
+                    "--test-threads=1",
+                    *filters,
+                ],
+                cwd=ROOT / "rust",
+                env={**os.environ, "OORT_AUDIT_FIXTURES": directory},
+                check=True,
+            )
 
 
 if __name__ == "__main__":

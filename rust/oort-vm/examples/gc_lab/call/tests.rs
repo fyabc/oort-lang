@@ -166,7 +166,7 @@ fn reject_wrong_signature_before_publication() -> Result<()> {
     let mut vm = image.instantiate();
     let x = list(&mut vm.store, vec![Int(7)])?;
     assert!(message(vm.call("run", &[x]).unwrap_err()).contains("signature mismatch: inspect"));
-    assert!(vm.registry.exports.is_empty());
+    assert!(vm.registry.bindings.is_none());
     assert_eq!(vm.registry.initializations, 0);
     assert!(vm.store.roots.globals.is_empty());
     assert_eq!(vm.registry.calls, 0);
@@ -212,7 +212,7 @@ fn failed_initializer_does_not_publish() -> Result<()> {
     let mut vm = image.instantiate();
     let error = message(vm.call("create", &[]).unwrap_err());
     assert!(error.contains("return: expected Unit"), "{error}");
-    assert!(vm.registry.exports.is_empty());
+    assert!(vm.registry.bindings.is_none());
     assert!(vm.store.roots.globals.is_empty());
     assert_eq!(vm.store.heap.len(), 0);
     Ok(())
@@ -265,15 +265,20 @@ fn unsupported_opcode_rejected_before_first_write() -> Result<()> {
 }
 
 // Run exactly the same bytecode and collections with both control stacks.
-fn exercise_capture(image: &Image, engine: Engine) -> Result<(String, usize, usize)> {
+fn exercise_capture(
+    image: &Image,
+    engine: Engine,
+    dispatch: Dispatch,
+) -> Result<(String, usize, usize)> {
     let mut vm = image.with_engine(engine, true);
+    vm.registry.dispatch = dispatch;
     let x = list(&mut vm.store, vec![Int(7)])?;
     assert_eq!(vm.call("save", &[x])?, Unit);
     vm.store.slots().clear();
     vm.store.collect(Unit)?;
     let s = &vm.store;
     let path = s.heap.mark(&s.roots, Unit)?.path(x.id()).unwrap();
-    eprintln!("{engine:?}: {path}");
+    eprintln!("{engine:?}/{dispatch:?}: {path}");
     for part in ["global.lib.ort::saved", "capture[0]", "contents", "target"] {
         assert!(path.contains(part), "{path}");
     }
@@ -310,10 +315,14 @@ fn exercise_capture(image: &Image, engine: Engine) -> Result<(String, usize, usi
 #[ignore = "run scripts/check_vm_roots.py"]
 fn compiled_capture_and_suspended_roots() -> Result<()> {
     let image = Image::load()?;
-    assert_eq!(
-        exercise_capture(&image, Engine::Recursive)?,
-        exercise_capture(&image, Engine::Explicit)?
-    );
+    let reference = exercise_capture(&image, Engine::Recursive, Dispatch::Named)?;
+    for (engine, dispatch) in [
+        (Engine::Explicit, Dispatch::Named),
+        (Engine::Recursive, Dispatch::Indexed),
+        (Engine::Explicit, Dispatch::Indexed),
+    ] {
+        assert_eq!(reference, exercise_capture(&image, engine, dispatch)?);
+    }
     Ok(())
 }
 
@@ -405,6 +414,108 @@ fn replacing_captures_matches_production_typed_vm() -> Result<()> {
         }
         assert_eq!(vm.store.heap.len(), 5);
         assert_eq!(vm.store.roots.stack.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn aliased_import_and_recursive_lookup_counts() -> Result<()> {
+    let image = Image::load()?;
+    let mut totals = Vec::new();
+    for mode in [Dispatch::Named, Dispatch::Indexed] {
+        let mut vm = image.with_dispatch(mode, true);
+        for n in 0..=16 {
+            assert_eq!(vm.call("count", &[Int(n)])?, Int(n));
+        }
+        let plan = vm.registry.bindings.as_ref().unwrap();
+        let counts = (plan.imports.counts(), plan.typed.counts());
+        // One aliased import per call, n recursive loads, and one load of
+        // zero in the initializer. Host entry selection is common to both.
+        let expected = match mode {
+            Dispatch::Named => ((17, 0), (137, 0)),
+            Dispatch::Indexed => ((0, 17), (0, 137)),
+        };
+        assert_eq!(counts, expected);
+        assert_eq!(vm.registry.initializations, 1);
+        assert_eq!(vm.store.heap.len(), 1);
+        eprintln!(
+            "{mode:?}: (names, indices) imports={:?} typed={:?}",
+            counts.0, counts.1
+        );
+        totals.push((vm.store.collections, vm.store.reclaimed));
+    }
+    assert_eq!(totals[0], totals[1]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn indexed_bindings_keep_neither_guest_values_nor_preflight_results() -> Result<()> {
+    let image = Image::load()?;
+    let mut a = image.with_dispatch(Dispatch::Indexed, true);
+    let mut b = image.with_dispatch(Dispatch::Indexed, true);
+    let x = list(&mut a.store, vec![Int(7)])?;
+    let y = list(&mut b.store, vec![Int(8)])?;
+    a.call("save", &[x])?;
+    b.call("save", &[y])?;
+    assert_eq!(a.call("run", &[x])?, Int(99));
+    assert_eq!(a.call("readSaved", &[Int(0)])?, Int(99));
+    assert_eq!(b.call("readSaved", &[Int(0)])?, Int(8));
+    a.call("change", &[x, Text("bad")])?;
+    let calls = a.registry.calls;
+    assert!(message(a.call("run", &[x]).unwrap_err()).contains("inspect arg[0][0]"));
+    assert_eq!(a.registry.calls, calls);
+    let next = list(&mut a.store, vec![Int(12)])?;
+    a.call("save", &[next])?;
+    a.store.slots().clear();
+    a.store.collect(Unit)?;
+    assert!(matches!(a.store.heap.get(x.id()), Err(Fault::Stale(_))));
+    assert_eq!(a.store.heap.len(), 5);
+    assert_eq!(a.call("readSaved", &[Int(0)])?, Int(12));
+    assert_eq!(b.call("readSaved", &[Int(0)])?, Int(8));
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn missing_targets_rejected_before_initialization() -> Result<()> {
+    use std::rc::Rc;
+    for typed in [false, true] {
+        let mut image = Image::load()?;
+        let (constants, key) = if typed {
+            let p = image
+                .core
+                .functions
+                .iter_mut()
+                .find(|p| p.name == "countdown")
+                .unwrap();
+            (&mut Rc::make_mut(p).constants, "countdown")
+        } else {
+            let p = image
+                .caller
+                .functions
+                .iter_mut()
+                .find(|p| p.name == "count")
+                .unwrap();
+            (&mut Rc::make_mut(p).constants, "descend")
+        };
+        *constants
+            .iter_mut()
+            .find(|k| matches!(k, Constant::Str(s) if s.as_ref() == key))
+            .unwrap() = Constant::Str(Rc::from("missing"));
+        for mode in [Dispatch::Named, Dispatch::Indexed] {
+            let mut vm = image.with_dispatch(mode, true);
+            let x = list(&mut vm.store, vec![Int(7)])?;
+            for _ in 0..2 {
+                let err = message(vm.call("run", &[x]).unwrap_err());
+                assert!(err.contains("unbound global 'missing'"), "{err}");
+                assert!(vm.registry.bindings.is_none());
+                assert_eq!(vm.registry.initializations, 0);
+                assert!(vm.store.roots.globals.is_empty());
+                assert_eq!(read(&mut vm.store, x, Int(0))?, Int(7));
+            }
+        }
     }
     Ok(())
 }

@@ -1,5 +1,6 @@
 //! Two ways to suspend the same typed interpreter. Only Store scopes hold roots.
 use super::*;
+use bindings::{Table, Target};
 use heap::Id;
 use Value::{Bool, Function};
 
@@ -37,7 +38,14 @@ pub(super) fn supported(p: &TypedProto) -> bool {
     })
 }
 
+#[derive(Clone, Copy)]
+struct Code<'a> {
+    module: &'a TypedModule,
+    globals: &'a Table<Target>,
+}
+
 struct Frame<'a> {
+    index: usize,
     p: &'a TypedProto,
     pc: usize,
     dest: usize, // return slot in the suspended caller
@@ -53,14 +61,25 @@ impl Engine {
         self,
         s: &mut Store,
         module: &TypedModule,
-        p: &TypedProto,
+        globals: &Table<Target>,
+        function: Option<usize>,
         args: &[Value],
     ) -> Result<Value> {
-        let root = Frame { p, pc: 0, dest: 0 };
+        let (index, p) = match function {
+            Some(i) => (i, &module.functions[i]),
+            None => (module.functions.len(), &module.main),
+        };
+        let root = Frame {
+            index,
+            p,
+            pc: 0,
+            dest: 0,
+        };
+        let code = Code { module, globals };
         let scope = frame(Kind::Typed { closure: None }, p.register_count, args);
         match self {
-            Self::Recursive => recursive(s, module, root, scope, 1),
-            Self::Explicit => explicit(s, module, root, scope),
+            Self::Recursive => recursive(s, code, root, scope, 1),
+            Self::Explicit => explicit(s, code, root, scope),
         }
     }
 }
@@ -68,19 +87,19 @@ impl Engine {
 // Conservative lab limits. Never probe the native stack to exhaustion.
 fn recursive<'a>(
     s: &mut Store,
-    module: &'a TypedModule,
+    code: Code<'a>,
     mut current: Frame<'a>,
     scope: Scope,
     depth: usize,
 ) -> Result<Value> {
     s.enter(scope, |s| loop {
-        match current.resume(s, module)? {
+        match current.resume(s, code)? {
             Flow::Call(child, scope) => {
                 if depth >= 32 {
                     return Err(Fault::Guest("typed frame limit"));
                 }
                 let dest = child.dest;
-                let result = recursive(s, module, child, scope, depth + 1)?;
+                let result = recursive(s, code, child, scope, depth + 1)?;
                 s.slots()[dest] = result;
             }
             Flow::Return(value) => return Ok(value),
@@ -89,16 +108,11 @@ fn recursive<'a>(
     .map_err(|e| current.annotate(e))
 }
 
-fn explicit<'a>(
-    s: &mut Store,
-    module: &'a TypedModule,
-    root: Frame<'a>,
-    scope: Scope,
-) -> Result<Value> {
+fn explicit<'a>(s: &mut Store, code: Code<'a>, root: Frame<'a>, scope: Scope) -> Result<Value> {
     s.push(scope)?;
     let mut stack = vec![root];
     let mut error = loop {
-        match stack.last_mut().unwrap().resume(s, module) {
+        match stack.last_mut().unwrap().resume(s, code) {
             Ok(Flow::Call(child, scope)) => {
                 if stack.len() >= 16384 {
                     break Fault::Guest("typed frame limit");
@@ -168,7 +182,7 @@ impl<'a> Frame<'a> {
         )
     }
 
-    fn resume(&mut self, s: &mut Store, module: &'a TypedModule) -> Result<Flow<'a>> {
+    fn resume(&mut self, s: &mut Store, code: Code<'a>) -> Result<Flow<'a>> {
         let p = self.p;
         let Kind::Typed { closure } = s.roots.stack.last().unwrap().kind else {
             unreachable!()
@@ -186,35 +200,25 @@ impl<'a> Frame<'a> {
             let bx = (word & 0xffff) as usize;
             match word >> 24 {
                 t::DEF_FUN if p.is_main => {}
-                t::STORE_G | t::LOAD_G => {
-                    let Constant::Str(name) = &p.constants[bx] else {
-                        return Err(Fault::Guest("invalid typed name"));
-                    };
-                    let key = match name.as_ref() {
-                        "shared" => SHARED,
-                        "saved" => SAVED,
-                        name if word >> 24 == t::LOAD_G => {
-                            let index = module
-                                .functions
-                                .iter()
-                                .position(|p| p.name == name)
-                                .ok_or(Fault::Guest("unknown typed function"))?;
-                            s.slots()[a] = Function(index);
-                            continue;
-                        }
+                t::STORE_G => {
+                    let key = match &p.constants[bx] {
+                        Constant::Str(name) if name.as_ref() == "shared" => SHARED,
+                        Constant::Str(name) if name.as_ref() == "saved" => SAVED,
                         _ => return Err(Fault::Guest("unsupported typed global")),
                     };
-                    if word >> 24 == t::STORE_G {
-                        let value = s.slots()[a];
-                        s.roots.globals.insert(key, value);
-                    } else {
-                        let value = *s
+                    let value = s.slots()[a];
+                    s.roots.globals.insert(key, value);
+                }
+                t::LOAD_G => {
+                    let target = code.globals.load(self.index, bx, &p.constants)?;
+                    s.slots()[a] = match target {
+                        Target::Function(index) => Function(index),
+                        Target::Global(key) => *s
                             .roots
                             .globals
                             .get(key)
-                            .ok_or(Fault::Guest("uninitialized global"))?;
-                        s.slots()[a] = value;
-                    }
+                            .ok_or(Fault::Guest("uninitialized global"))?,
+                    };
                 }
                 t::LOAD_K => {
                     s.slots()[a] = match p.constants[bx] {
@@ -262,7 +266,8 @@ impl<'a> Frame<'a> {
                         }
                         _ => return Err(Fault::Guest("not callable")),
                     };
-                    let p = module
+                    let p = code
+                        .module
                         .functions
                         .get(index)
                         .ok_or(Fault::Guest("invalid function"))?;
@@ -274,7 +279,15 @@ impl<'a> Frame<'a> {
                         p.register_count,
                         &s.slots()[a + 1..a + 1 + b],
                     );
-                    return Ok(Flow::Call(Frame { p, pc: 0, dest: c }, scope));
+                    return Ok(Flow::Call(
+                        Frame {
+                            index,
+                            p,
+                            pc: 0,
+                            dest: c,
+                        },
+                        scope,
+                    ));
                 }
                 t::JMP => self.pc = bx,
                 t::JMP_FALSE => {

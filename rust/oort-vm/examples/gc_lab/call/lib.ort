@@ -31,3 +31,7 @@ def recall(n: Int) -> Int {
         recall(n - 1) + held[0]
     }
 }
+
+def countdown(n: Int) -> Int {
+    if n == 0 { 0 } else { countdown(n - 1) + 1 }
+}
