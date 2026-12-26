@@ -1,0 +1,88 @@
+//! Physical roots only. No source types, borrowed slices or stack addresses.
+use std::collections::BTreeMap;
+
+use crate::heap::{Id, Result};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Value {
+    Unit,
+    Int(i64),
+    Ref(Id),
+}
+
+impl Value {
+    pub fn id(self) -> Id {
+        let Self::Ref(id) = self else {
+            panic!("expected reference, got {self:?}")
+        };
+        id
+    }
+}
+
+#[derive(Debug)]
+pub enum Kind {
+    Dynamic,
+    Typed { closure: Option<Id> },
+    Native,
+    Host,
+}
+
+impl Kind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Dynamic => "dynamic",
+            Self::Typed { .. } => "typed",
+            Self::Native => "native",
+            Self::Host => "host",
+        }
+    }
+}
+
+/// A frame owns its initialized registers. Native and host scopes own their
+/// temporary slots, including partial conversion results and snapshot elements.
+pub struct Scope {
+    pub kind: Kind,
+    pub name: &'static str,
+    pub slots: Vec<Value>,
+}
+
+impl Scope {
+    pub fn new(kind: Kind, name: &'static str, slots: Vec<Value>) -> Self {
+        Self { kind, name, slots }
+    }
+}
+
+#[derive(Default)]
+pub struct Roots {
+    pub globals: BTreeMap<&'static str, Value>,
+    pub stack: Vec<Scope>,
+}
+
+impl Roots {
+    pub fn visit(
+        &self,
+        result: Value,
+        mut emit: impl FnMut(std::fmt::Arguments<'_>, Id) -> Result<()>,
+    ) -> Result<()> {
+        for (name, value) in &self.globals {
+            if let Value::Ref(id) = value {
+                emit(format_args!("global.{name}"), *id)?;
+            }
+        }
+        for (depth, scope) in self.stack.iter().enumerate() {
+            let kind = scope.kind.name();
+            if let Kind::Typed { closure: Some(id) } = scope.kind {
+                emit(format_args!("typed[{depth}].{}.closure", scope.name), id)?;
+            }
+            for (slot, value) in scope.slots.iter().enumerate() {
+                if let Value::Ref(id) = value {
+                    emit(format_args!("{kind}[{depth}].{}[{slot}]", scope.name), *id)?;
+                }
+            }
+        }
+        if let Value::Ref(id) = result {
+            emit(format_args!("return"), id)?;
+        }
+        Ok(())
+    }
+}

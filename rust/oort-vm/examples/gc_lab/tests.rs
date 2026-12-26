@@ -1,0 +1,296 @@
+use crate::cases::{class, counter, factory, iterate, nested, read_rows, typed};
+use crate::heap::{Fault, Object, Result};
+use crate::roots::{
+    Kind, Scope,
+    Value::{Int, Ref, Unit},
+};
+use crate::store::Store;
+
+#[test]
+fn cycles_die_only_after_the_last_root_is_gone() -> Result<()> {
+    let mut s = Store::new(false);
+    class(&mut s)?;
+    factory(&mut s, true)?;
+    let before = s.snapshot()?;
+    let objects = before["objects"].as_array().unwrap();
+    assert_eq!(objects.len(), 4);
+    for node in objects {
+        let live = matches!(node["kind"].as_str(), Some("class" | "method"));
+        assert_eq!(node["path"].is_string(), live);
+        assert_eq!(node["edges"].as_array().unwrap().len(), 1);
+    }
+    assert_eq!(s.collect(Unit)?, 2);
+    assert_eq!(s.heap.len(), 2);
+    s.roots.globals.clear();
+    assert_eq!(s.collect(Unit)?, 2);
+    assert_eq!(s.collect(Unit)?, 0);
+    // Keeping snapshots alive must not change reachability.
+    assert_eq!(objects.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn repeated_calls_leave_no_closure_cycles() -> Result<()> {
+    let mut s = Store::new(true);
+    for _ in 0..1000 {
+        factory(&mut s, true)?;
+        assert_eq!(s.heap.len(), 0);
+    }
+    assert_eq!(s.reclaimed, 2000);
+    Ok(())
+}
+
+#[test]
+fn cutting_the_back_edge_releases_only_the_closure() -> Result<()> {
+    let mut s = Store::new(true);
+    let f = factory(&mut s, false)?.id();
+    let Object::Closure { snapshot, .. } = s.heap.get(f)? else {
+        unreachable!()
+    };
+    let cell = snapshot[0].id();
+    s.heap.replace(cell, Object::Cell(Ref(f)))?;
+    assert_eq!(s.collect(Ref(cell))?, 0);
+    s.heap.replace(cell, Object::Cell(Int(0)))?;
+    assert_eq!(s.collect(Ref(cell))?, 1);
+    assert!(matches!(s.heap.get(f), Err(Fault::Stale(_))));
+    assert_eq!(s.collect(Unit)?, 1);
+    Ok(())
+}
+
+#[test]
+fn all_three_node_graphs_agree_with_independent_reachability() -> Result<()> {
+    // 9 possible directed edges (including self loops) and 3 possible roots.
+    // Compute transitive closure on bit masks, independently of Object::edges.
+    for graph in 0u16..512 {
+        let edges = [graph & 7, (graph >> 3) & 7, (graph >> 6) & 7];
+        for roots in 0u16..8 {
+            let mut s = Store::new(false);
+            let mut ids = Vec::new();
+            for _ in 0..3 {
+                ids.push(s.alloc(Object::List(vec![]))?);
+            }
+            let refs = |bits: u16| {
+                ids.iter()
+                    .enumerate()
+                    .filter(|(i, _)| bits & (1 << i) != 0)
+                    .map(|(_, id)| Ref(*id))
+                    .collect()
+            };
+            for (i, id) in ids.iter().enumerate() {
+                s.heap.replace(*id, Object::List(refs(edges[i])))?;
+            }
+            s.roots.stack.push(typed("graph", refs(roots)));
+            let mut live = roots;
+            for _ in 0..2 {
+                let previous = live;
+                for (i, mask) in edges.iter().enumerate() {
+                    if previous & (1 << i) != 0 {
+                        live |= mask;
+                    }
+                }
+            }
+            s.collect(Unit)?;
+            for (i, id) in ids.iter().enumerate() {
+                assert_eq!(
+                    s.heap.get(*id).is_ok(),
+                    live & (1 << i) != 0,
+                    "graph={graph} roots={roots} node={i}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn return_handoff_and_captured_cell_survive_every_poll() -> Result<()> {
+    let mut s = Store::new(true);
+    let f = factory(&mut s, false)?.id();
+    assert!(s.heap.get(f).is_ok());
+    assert_eq!(s.heap.len(), 2);
+    assert_eq!(counter(&mut s)?, [1, 2, 3]);
+    assert_eq!(s.heap.len(), 0);
+    assert!(matches!(s.heap.get(f), Err(Fault::Stale(_))));
+    Ok(())
+}
+
+#[test]
+fn suspended_dynamic_frame_and_current_typed_closure_share_one_walk() -> Result<()> {
+    let mut s = Store::new(true);
+    s.enter(Scope::new(Kind::Dynamic, "caller", vec![]), |s| {
+        let receiver = s.alloc(Object::List(vec![]))?;
+        s.slots().push(Ref(receiver));
+        let parent = factory(s, false)?.id();
+        s.slots().push(Ref(parent));
+        let child = s.alloc(Object::Closure {
+            snapshot: vec![],
+            parent: Some(parent),
+        })?;
+        s.slots().pop();
+        s.enter(
+            Scope::new(
+                Kind::Typed {
+                    closure: Some(child),
+                },
+                "inner",
+                vec![],
+            ),
+            |s| {
+                let marks = s.heap.mark(&s.roots, Unit)?;
+                assert!(marks
+                    .path(receiver)
+                    .unwrap()
+                    .starts_with("dynamic[0].caller[0]"));
+                let path = marks.path(parent).unwrap();
+                assert!(path.starts_with("typed[1].inner.closure") && path.contains("parent"));
+                assert_eq!(s.heap.len(), 4);
+                Ok(Unit)
+            },
+        )?;
+        assert_eq!(s.heap.len(), 1);
+        Ok(Unit)
+    })?;
+    assert_eq!(s.heap.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn nested_sort_and_iterator_keep_the_original_rows() -> Result<()> {
+    for stress in [false, true] {
+        let mut s = Store::new(stress);
+        let mut visits = 0;
+        let sorted = nested(&mut s, false, |s| {
+            visits += 1;
+            let marks = s.heap.mark(&s.roots, Unit)?;
+            let outer = &s.roots.stack[1];
+            for (i, row) in outer.slots.iter().enumerate() {
+                let path = marks.path(row.id()).unwrap();
+                assert!(path.starts_with(&format!("native[1].sorted[{i}]")));
+            }
+            Ok(())
+        })?;
+        assert_eq!(visits, 1);
+        assert_eq!(read_rows(&s, sorted.id())?, [Int(1), Int(2), Int(3)]);
+        assert_eq!(iterate(&mut s)?, [Int(3), Int(1), Int(2)]);
+        if !stress {
+            assert_eq!(s.collections, 0);
+        }
+        s.collect(Unit)?;
+        assert_eq!(s.heap.len(), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn omitting_the_outer_snapshot_loses_exactly_the_first_and_last_rows() -> Result<()> {
+    let mut s = Store::new(true);
+    let mut checked = false;
+    nested(&mut s, false, |s| {
+        let snapshot = std::mem::take(&mut s.roots.stack[1].slots);
+        // Negative control on the actual mark input, without sweeping it.
+        let marks = s.heap.mark(&s.roots, Unit)?;
+        assert_eq!(snapshot.len(), 3);
+        assert!(marks.path(snapshot[0].id()).is_none());
+        assert!(marks
+            .path(snapshot[1].id())
+            .unwrap()
+            .starts_with("typed[2].key[0]"));
+        assert!(marks.path(snapshot[2].id()).is_none());
+        s.roots.stack[1].slots = snapshot;
+        checked = true;
+        Ok(())
+    })?;
+    assert!(checked);
+    Ok(())
+}
+
+#[test]
+fn unwind_restores_outer_host_scope_and_allows_retry() -> Result<()> {
+    let mut s = Store::new(true);
+    s.enter(Scope::new(Kind::Host, "call", vec![]), |s| {
+        let arg = s.alloc(Object::List(vec![]))?;
+        s.slots().push(Ref(arg));
+        let error = nested(s, true, |_| Ok(())).unwrap_err();
+        assert_eq!(error, Fault::Guest("division by zero"));
+        assert_eq!(s.roots.stack.len(), 1);
+        assert_eq!(s.slots(), &[Ref(arg)]);
+        assert_eq!(s.heap.len(), 1);
+        let result = nested(s, false, |_| Ok(()))?;
+        assert_eq!(read_rows(s, result.id())?, [Int(1), Int(2), Int(3)]);
+        Ok(Unit)
+    })?;
+    assert_eq!(s.heap.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn conversion_failure_drops_partial_results_but_not_globals() -> Result<()> {
+    let mut s = Store::new(true);
+    class(&mut s)?;
+    let err = s.enter(Scope::new(Kind::Host, "copy_in", vec![]), |s| {
+        for _ in 0..3 {
+            let part = s.alloc(Object::List(vec![]))?;
+            s.slots().push(Ref(part));
+        }
+        assert_eq!(s.heap.len(), 5);
+        Err(Fault::Guest("argument type"))
+    });
+    assert_eq!(err, Err(Fault::Guest("argument type")));
+    assert_eq!(s.heap.len(), 2);
+    s.roots.globals.insert("Box", Unit);
+    assert_eq!(s.collect(Unit)?, 2);
+    assert_eq!(counter(&mut s)?, [1, 2, 3]);
+    Ok(())
+}
+
+#[test]
+fn stale_or_foreign_handles_abort_before_sweep_even_on_a_marked_slot() -> Result<()> {
+    let mut s = Store::new(false);
+    let old = s.alloc(Object::List(vec![]))?;
+    s.collect(Unit)?;
+    let current = s.alloc(Object::Cell(Int(1)))?;
+    let garbage = s.alloc(Object::Cell(Int(2)))?;
+    s.roots.globals.insert("current", Ref(current));
+    s.roots.globals.insert("old", Ref(old));
+    assert_eq!(s.collect(Unit), Err(Fault::Stale(old)));
+    assert!(s.heap.get(garbage).is_ok());
+    s.roots.globals.remove("old");
+    let foreign = Store::new(false).alloc(Object::List(vec![]))?;
+    assert_eq!(
+        s.heap.replace(current, Object::Cell(Ref(foreign))),
+        Err(Fault::Foreign(foreign))
+    );
+    assert_eq!(s.collect(Ref(foreign)), Err(Fault::Foreign(foreign)));
+    assert_eq!(s.heap.len(), 2);
+    assert_eq!(s.collect(Unit)?, 1);
+    assert_eq!(s.heap.get(current)?.kind(), "cell");
+    Ok(())
+}
+
+#[test]
+fn failed_entry_is_unregistered_and_unprotected_operands_are_detected() -> Result<()> {
+    let mut s = Store::new(true);
+    let id = s.alloc(Object::Cell(Unit))?;
+    assert_eq!(s.alloc(Object::Cell(Ref(id))), Err(Fault::Stale(id)));
+    assert_eq!(
+        s.enter(typed("bad", vec![Ref(id)]), |_| panic!("entered")),
+        Err(Fault::Stale(id))
+    );
+    assert!(s.roots.stack.is_empty());
+    Ok(())
+}
+
+#[test]
+fn deep_chains_do_not_recurse_or_move_live_payloads() -> Result<()> {
+    let mut s = Store::new(false);
+    let first = s.alloc(Object::Cell(Int(0)))?;
+    let addr = std::ptr::from_ref(s.heap.get(first)?);
+    let mut head = first;
+    for _ in 0..50_000 {
+        head = s.alloc(Object::Cell(Ref(head)))?;
+    }
+    assert_eq!(s.collect(Ref(head))?, 0);
+    assert_eq!(addr, std::ptr::from_ref(s.heap.get(first)?));
+    assert_eq!(s.collect(Unit)?, 50_001);
+    Ok(())
+}

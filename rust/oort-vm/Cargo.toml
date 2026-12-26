@@ -9,6 +9,11 @@ publish = false
 name = "oort-vm"
 path = "src/main.rs"
 
+[[example]]
+name = "gc_lab"
+path = "examples/gc_lab/main.rs"
+test = true
+
 [features]
 python = ["dep:pyo3"]
 
