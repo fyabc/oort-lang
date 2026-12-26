@@ -30,6 +30,7 @@ pub use num_bigint::BigInt;
 pub use typed::embed::{
     Error, ErrorKind, Export, Function, Instance, Module, Signature, Type, Value,
 };
+pub use typed::stats::{Allocations, BoundaryStats, ExecutionStats};
 
 enum Code {
     Dynamic(obc::Module),
@@ -77,6 +78,22 @@ impl Program {
         }
     }
 
+    /// Whether this program runs on the typed VM.
+    pub fn is_typed(&self) -> bool {
+        matches!(self.0, Code::Typed(_))
+    }
+
+    /// Run a typed program. Resets counters first, preserving partial counts on failure.
+    pub fn run_with_stats(self, trace: bool, stats: &mut ExecutionStats) -> Result<String, String> {
+        *stats = ExecutionStats::default();
+        let Code::Typed(m) = self.0 else {
+            return Err("error: execution statistics require typed bytecode".into());
+        };
+        let mut vm = typed::TypedVm::new(m);
+        vm.set_trace(trace);
+        vm.run_main(stats).map(|value| vm::display(&value))
+    }
+
     /// Run with CLI stdout/trace semantics and format the final value.
     pub fn run(self, trace: bool) -> Result<String, String> {
         let result = match self.0 {
@@ -88,7 +105,7 @@ impl Program {
             Code::Typed(m) => {
                 let mut vm = typed::TypedVm::new(m);
                 vm.set_trace(trace);
-                vm.run_main()
+                vm.run_main(&mut ())
             }
         };
         result.map(|value| vm::display(&value))

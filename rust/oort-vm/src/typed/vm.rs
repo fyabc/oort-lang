@@ -13,6 +13,7 @@ use crate::obc::{annotate_error, Constant};
 use crate::vm::{float_divmod, Value};
 
 use super::opcodes::*;
+use super::stats::Meter;
 use super::value::{
     adt_constructor, as_bool, as_float, as_index, as_int, as_str, closure_slot, constant_value,
     dict_set, display_typed, get_item, guard, iterator_next, mixed_cmp, normalize_index,
@@ -55,6 +56,38 @@ impl FramePool {
         // Keep the allocation but release the last host arguments.
         frame.clear();
         self.frames.push(frame);
+    }
+}
+
+/// Borrow the pool for one execution, including native-to-guest callbacks.
+struct Run<'a, M> {
+    pool: &'a mut FramePool,
+    meter: &'a mut M,
+    depth: u64,
+}
+
+impl<'a, M: Meter> Run<'a, M> {
+    fn new(pool: &'a mut FramePool, meter: &'a mut M) -> Self {
+        Self {
+            pool,
+            meter,
+            depth: 0,
+        }
+    }
+
+    fn acquire(&mut self, len: usize) -> Vec<TypedValue> {
+        self.meter.record(|s| {
+            self.depth += 1;
+            s.max_depth = s.max_depth.max(self.depth);
+            s.frames += 1;
+            s.frame_reuses += u64::from(!self.pool.frames.is_empty());
+        });
+        self.pool.acquire(len)
+    }
+
+    fn release(&mut self, frame: Vec<TypedValue>) {
+        self.meter.record(|_| self.depth -= 1);
+        self.pool.release(frame);
     }
 }
 
@@ -215,7 +248,7 @@ impl TypedVm {
 
     pub(super) fn embedded(module: &TypedModule) -> TResult<Self> {
         let mut vm = Self::create(module, true);
-        vm.execute_main()?;
+        vm.execute_main(&mut ())?;
         Ok(vm)
     }
 
@@ -226,7 +259,7 @@ impl TypedVm {
     ) -> TResult<Self> {
         let mut vm = Self::create(module, false);
         vm.globals.print = print;
-        vm.execute_main()?;
+        vm.execute_main(&mut ())?;
         Ok(vm)
     }
 
@@ -268,35 +301,40 @@ impl TypedVm {
         self.trace = trace;
     }
 
-    pub(super) fn invoke(&mut self, index: usize, args: &[TypedValue]) -> TResult<TypedValue> {
+    pub(super) fn invoke(
+        &mut self,
+        index: usize,
+        args: &[TypedValue],
+        meter: &mut impl Meter,
+    ) -> TResult<TypedValue> {
         call::<false>(
             &self.functions,
             &self.globals,
             &self.adt_decls,
-            &mut self.pool,
+            &mut Run::new(&mut self.pool, meter),
             TypedValue::Function(index),
             args,
         )
     }
 
-    pub fn run_main(&mut self) -> TResult<Value> {
-        self.execute_main().and_then(to_value)
+    pub fn run_main(&mut self, meter: &mut impl Meter) -> TResult<Value> {
+        self.execute_main(meter).and_then(to_value)
     }
 
-    fn execute_main(&mut self) -> TResult<TypedValue> {
+    fn execute_main(&mut self, meter: &mut impl Meter) -> TResult<TypedValue> {
         let functions = &self.functions;
         let main = &self.main;
         let globals = &self.globals;
         let adt_decls = &self.adt_decls;
         let trace = self.trace;
-        let pool = &mut self.pool;
-        let mut frame = pool.acquire(main.proto.register_count as usize);
+        let run = &mut Run::new(&mut self.pool, meter);
+        let mut frame = run.acquire(main.proto.register_count as usize);
         let result = if trace {
-            execute::<true>(main, functions, globals, adt_decls, pool, &mut frame, None)
+            execute::<true>(main, functions, globals, adt_decls, run, &mut frame, None)
         } else {
-            execute::<false>(main, functions, globals, adt_decls, pool, &mut frame, None)
+            execute::<false>(main, functions, globals, adt_decls, run, &mut frame, None)
         };
-        pool.release(frame);
+        run.release(frame);
         result
     }
 }
@@ -325,23 +363,31 @@ fn execute<const TRACE: bool>(
     functions: &[ResolvedProto],
     globals: &GlobalTable,
     adt_decls: &[TypedAdtDecl],
-    pool: &mut FramePool,
+    run: &mut Run<'_, impl Meter>,
     registers: &mut [TypedValue],
     closure: Option<&Rc<TypedClosure>>,
 ) -> TResult<TypedValue> {
     let proto = &resolved.proto;
+    run.meter.record(|s| {
+        if !proto.is_main {
+            s.calls += 1;
+            s.closure_calls += u64::from(closure.is_some());
+        }
+    });
     // Frame entry: share the slots captured by lambdas. Parameters already
     // hold their argument values; wrapping keeps those values observable
     // through the cell.
     for &slot in &proto.cells {
         let index = slot as usize;
         if index < registers.len() {
+            run.meter.record(|s| s.allocations.cells += 1);
             registers[index] = TypedValue::Cell(Rc::new(RefCell::new(registers[index].clone())));
         }
     }
     let mut pc = 0usize;
     while pc < proto.code.len() {
         let word = proto.code[pc];
+        run.meter.record(|s| s.instructions += 1);
         let op = word >> 24;
         let a = ((word >> 16) & 0xFF) as usize;
         let b = ((word >> 8) & 0xFF) as usize;
@@ -396,6 +442,7 @@ fn execute<const TRACE: bool>(
                     }
                     // Snapshot the whole frame: captured slots are already cells,
                     // so the snapshot shares them; other slots are inert copies.
+                    run.meter.record(|s| s.allocations.closures += 1);
                     registers[a] = TypedValue::Closure(Rc::new(TypedClosure {
                         index,
                         snapshot: registers.to_vec(),
@@ -416,6 +463,7 @@ fn execute<const TRACE: bool>(
                 FRESH_CELL => {
                     // Loop entry: give each iteration its own cell so closures
                     // created earlier keep the binding they captured.
+                    run.meter.record(|s| s.allocations.cells += 1);
                     registers[a] = TypedValue::Cell(Rc::new(RefCell::new(TypedValue::Unit)));
                 }
                 MOVE => {
@@ -538,10 +586,12 @@ fn execute<const TRACE: bool>(
                 }
                 NEW_LIST => {
                     let items = registers[a..a + b].to_vec();
+                    run.meter.record(|s| s.allocations.lists += 1);
                     registers[c] = TypedValue::List(Rc::new(RefCell::new(items)));
                 }
                 NEW_TUPLE => {
                     let items = registers[a..a + b].to_vec();
+                    run.meter.record(|s| s.allocations.tuples += 1);
                     registers[c] = TypedValue::Tuple(Rc::from(items));
                 }
                 NEW_ADT => {
@@ -565,6 +615,7 @@ fn execute<const TRACE: bool>(
                     if !matches!(type_, TypedType::Adt(_, _)) {
                         return Err("typed ADT target is not an ADT type".into());
                     }
+                    run.meter.record(|s| s.allocations.adts += 1);
                     registers[c] = TypedValue::Adt(Rc::new(TypedAdt {
                         type_,
                         variant: ctor_index,
@@ -602,6 +653,7 @@ fn execute<const TRACE: bool>(
                     for value in &registers[a..a + b] {
                         set_insert(&mut items, value.clone())?;
                     }
+                    run.meter.record(|s| s.allocations.sets += 1);
                     registers[c] = TypedValue::Set(Rc::new(RefCell::new(items)));
                 }
                 NEW_DICT => {
@@ -611,6 +663,7 @@ fn execute<const TRACE: bool>(
                         let value = registers[a + 2 * index + 1].clone();
                         dict_set(&mut entries, key, value)?;
                     }
+                    run.meter.record(|s| s.allocations.dicts += 1);
                     registers[c] = TypedValue::Dict(Rc::new(RefCell::new(entries)));
                 }
                 GET_ITEM => {
@@ -618,6 +671,7 @@ fn execute<const TRACE: bool>(
                 }
                 OPEN_ITER => {
                     registers[a] = open_iterator(&registers[b])?;
+                    run.meter.record(|s| s.allocations.iterators += 1);
                 }
                 ITER_NEXT => {
                     let (value, valid) = iterator_next(&registers[b])?;
@@ -658,9 +712,15 @@ fn execute<const TRACE: bool>(
                     let step = (b & 4 != 0).then(|| &registers[a + 3]);
                     let replacement = (b & 8 != 0).then(|| &registers[a + 4]);
                     registers[c] = typed_slice(&registers[a], start, stop, step, replacement)?;
+                    run.meter.record(|s| match &registers[c] {
+                        TypedValue::List(_) => s.allocations.lists += 1,
+                        TypedValue::Tuple(_) => s.allocations.tuples += 1,
+                        _ => {}
+                    });
                 }
                 SET_UNION | SET_INTERSECT | SET_DIFFERENCE | SET_SYMMETRIC => {
                     registers[a] = typed_set_op(op, &registers[b], &registers[c])?;
+                    run.meter.record(|s| s.allocations.sets += 1);
                 }
                 SET_SUBSET | SET_PROPER_SUBSET | SET_SUPERSET | SET_PROPER_SUPERSET => {
                     registers[a] =
@@ -674,6 +734,7 @@ fn execute<const TRACE: bool>(
                 }
                 LIST_CONCAT => {
                     registers[a] = typed_list_concat(&registers[b], &registers[c])?;
+                    run.meter.record(|s| s.allocations.lists += 1);
                 }
                 EQ_LIST | NE_LIST | EQ_TUPLE | NE_TUPLE | EQ_SET | NE_SET | EQ_DICT | NE_DICT
                 | EQ_ADT | NE_ADT => {
@@ -715,7 +776,7 @@ fn execute<const TRACE: bool>(
                         functions,
                         globals,
                         adt_decls,
-                        pool,
+                        run,
                         callee,
                         &registers[a + 1..a + 1 + b],
                     )?;
@@ -807,10 +868,12 @@ fn call<const TRACE: bool>(
     functions: &[ResolvedProto],
     globals: &GlobalTable,
     adt_decls: &[TypedAdtDecl],
-    pool: &mut FramePool,
+    run: &mut Run<'_, impl Meter>,
     callee: TypedValue,
     arguments: &[TypedValue],
 ) -> TResult<TypedValue> {
+    run.meter
+        .record(|s| s.native_calls += u64::from(matches!(callee, TypedValue::Native(_))));
     match callee {
         TypedValue::Closure(closure) => {
             let resolved = functions
@@ -829,7 +892,7 @@ fn call<const TRACE: bool>(
                 guard(expected, value)
                     .map_err(|e| format!("argument {index} of '{}': {e}", proto.name))?;
             }
-            let mut frame = pool.acquire(proto.register_count as usize);
+            let mut frame = run.acquire(proto.register_count as usize);
             for (slot, value) in frame.iter_mut().zip(arguments) {
                 *slot = value.clone();
             }
@@ -838,11 +901,11 @@ fn call<const TRACE: bool>(
                 functions,
                 globals,
                 adt_decls,
-                pool,
+                run,
                 &mut frame,
                 Some(&closure),
             );
-            pool.release(frame);
+            run.release(frame);
             result
         }
         TypedValue::Function(index) => {
@@ -860,14 +923,14 @@ fn call<const TRACE: bool>(
                 guard(expected, value)
                     .map_err(|e| format!("argument {index} of '{}': {e}", proto.name))?;
             }
-            let mut frame = pool.acquire(proto.register_count as usize);
+            let mut frame = run.acquire(proto.register_count as usize);
             for (slot, value) in frame.iter_mut().zip(arguments) {
                 *slot = value.clone();
             }
             let result = execute::<TRACE>(
-                resolved, functions, globals, adt_decls, pool, &mut frame, None,
+                resolved, functions, globals, adt_decls, run, &mut frame, None,
             );
-            pool.release(frame);
+            run.release(frame);
             result
         }
         TypedValue::Bound(obj, index) => {
@@ -877,7 +940,7 @@ fn call<const TRACE: bool>(
                 functions,
                 globals,
                 adt_decls,
-                pool,
+                run,
                 TypedValue::Function(index),
                 &args,
             )
@@ -893,6 +956,7 @@ fn call<const TRACE: bool>(
                 };
                 methods.insert(key.clone(), *index);
             }
+            run.meter.record(|s| s.allocations.objects += 1);
             Ok(TypedValue::Object(Rc::new(TypedObject {
                 name: name.clone(),
                 methods,
@@ -962,7 +1026,7 @@ fn call<const TRACE: bool>(
                             functions,
                             globals,
                             adt_decls,
-                            pool,
+                            run,
                             f.clone(),
                             std::slice::from_ref(&value),
                         )?,
@@ -985,6 +1049,7 @@ fn call<const TRACE: bool>(
                 });
                 values = keyed.into_iter().map(|(_, v)| v).collect();
             }
+            run.meter.record(|s| s.allocations.lists += 1);
             Ok(TypedValue::List(Rc::new(RefCell::new(values))))
         }
         _ => Err("typed bytecode call target is not callable".into()),
@@ -1139,11 +1204,18 @@ mod tests {
         };
         let mut pool = FramePool::new();
         let mut frame = vec![TypedValue::Unit; 3];
-        let error =
-            match execute::<false>(&resolved, &[], &globals, &[], &mut pool, &mut frame, None) {
-                Err(error) => error,
-                Ok(_) => panic!("expected a runtime error"),
-            };
+        let error = match execute::<false>(
+            &resolved,
+            &[],
+            &globals,
+            &[],
+            &mut Run::new(&mut pool, &mut ()),
+            &mut frame,
+            None,
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("expected a runtime error"),
+        };
         assert!(error.starts_with("main.ort:7:5: error: "), "{error}");
     }
 

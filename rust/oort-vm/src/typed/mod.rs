@@ -17,6 +17,7 @@
 //! - `decode.rs`: proto / bundle / artifact decoding;
 //! - `embed.rs`: instance management, function binding and host value conversion;
 //! - `link.rs`: module artifact linker (import checks, ADT merge, id relocation);
+//! - `stats.rs`: per-run execution and host boundary counters;
 //! - `value.rs`: runtime values and opcode helpers;
 //! - `opcodes.rs`: typed opcode numbers;
 //! - `vm.rs`: globals, frame pool, `execute` and the opcode dispatch loop.
@@ -27,6 +28,7 @@ mod decode;
 pub(crate) mod embed;
 mod link;
 pub(crate) mod opcodes;
+pub(crate) mod stats;
 mod value;
 mod vm;
 

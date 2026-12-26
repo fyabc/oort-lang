@@ -85,6 +85,23 @@ fn classify(bytes: &[u8]) -> Result<(), oort_vm::Error> {
 - **适用范围**。仅加载可信编译产物。嵌入模式不提供 `print`，请让模块通过返回值交付结果。
   当前没有完整的字节码安全验证、执行预算或内存限额，Rust API 仍处于实验阶段。
 
+### 统计一次宿主调用
+
+把 `instance.call(&f, &args)` 换成 `instance.call_with_stats(&f, &args, &mut stats)`，其中
+`stats` 用 `oort_vm::ExecutionStats::default()` 创建。每次调用开始时清零，出错后也能读取部分统计。
+加载、顶层初始化和绑定在计数区间外。执行字段见[执行地图](11-execution-map.md#rust-typed-vm-执行统计)。
+
+编译好上文的 `rules.obc` 后，用示例测一次 `windows` 调用。
+
+```bash
+cargo run --manifest-path rust/Cargo.toml --locked --release --example embed -- rust/target/rules.obc --stats
+```
+
+`input` 和 `output` 分方向记录 Rust 值转换。每访问一个值与预期类型的组合，`checks` 加一。
+转换成功后 `copies` 加一，标量和容器本身各算一个值。两个长度为 12 的列表共 26 个输入值，
+返回的三元组共 4 个输出值。如果列表第二个元素类型错误，输入检查已访问列表和两个元素，
+只有第一个元素完成复制。类型守卫、内部寄存器赋值和 PyO3 适配器不属于这组计数。
+
 ## B3 进程内 Rust 边界
 
 对象侧 `-t vm` 和 `-t eval` 共用同一个导入入口。Python 编译器把链接后的程序编码成

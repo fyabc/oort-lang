@@ -1,4 +1,5 @@
 //! Host calls on trusted linked bundles. No CLI or file I/O.
+use super::stats::{ExecutionStats, Meter};
 pub use super::TypedType as Type;
 use super::{decode, value::TypedValue, TypedModule, TypedVm};
 use num_bigint::BigInt;
@@ -223,6 +224,27 @@ impl Instance {
 
     /// Copy arguments and results. Runtime errors do not roll back global writes.
     pub fn call(&mut self, function: &Function, args: &[Value]) -> Result<Value, Error> {
+        self.call_inner(function, args, &mut ())
+    }
+
+    /// As `call`, resetting the counters on entry and retaining partial work on errors.
+    /// Loading, initialization and binding are outside the measured interval.
+    pub fn call_with_stats(
+        &mut self,
+        function: &Function,
+        args: &[Value],
+        stats: &mut ExecutionStats,
+    ) -> Result<Value, Error> {
+        *stats = ExecutionStats::default();
+        self.call_inner(function, args, stats)
+    }
+
+    fn call_inner(
+        &mut self,
+        function: &Function,
+        args: &[Value],
+        meter: &mut impl Meter,
+    ) -> Result<Value, Error> {
         if !function.owner.ptr_eq(&Rc::downgrade(&self.token)) {
             return Err(self.module.error(
                 ErrorKind::WrongInstance,
@@ -244,45 +266,48 @@ impl Instance {
             .zip(params)
             .enumerate()
             .map(|(i, (v, t))| {
-                copy_in(v, t)
+                copy_in(v, t, meter)
                     .map_err(|e| self.diagnostic(exp, ErrorKind::Argument, format!("arg[{i}]{e}")))
             })
             .collect::<Result<Vec<_>, _>>()?;
         let out = self
             .vm
-            .invoke(exp.index, &values)
+            .invoke(exp.index, &values, meter)
             .map_err(|msg| self.module.error(ErrorKind::Runtime, &exp.name, msg))?;
-        copy_out(&out, &exp.signature.result)
+        copy_out(&out, &exp.signature.result, meter)
             .map_err(|e| self.diagnostic(exp, ErrorKind::Result, format!("result{e}")))
     }
 }
 
-fn copy_in(v: &Value, t: &Type) -> Result<TypedValue, String> {
-    Ok(match (v, t) {
+fn copy_in(v: &Value, t: &Type, meter: &mut impl Meter) -> Result<TypedValue, String> {
+    meter.record(|s| s.input.checks += 1);
+    let copied = match (v, t) {
         (Value::Unit, Type::Unit) => TypedValue::Unit,
         (Value::Bool(b), Type::Bool) => TypedValue::Bool(*b),
         (Value::Int(n), Type::Int) => TypedValue::Int(n.clone()),
         (Value::Float(n), Type::Float) => TypedValue::Float(*n),
         (Value::String(s), Type::String) => TypedValue::Str(Rc::from(s.as_str())),
         (Value::List(items), Type::List(element)) => {
-            let items = items
-                .iter()
-                .enumerate()
-                .map(|(i, v)| copy_in(v, element).map_err(|e| format!("[{i}]{e}")))
-                .collect::<Result<_, _>>()?;
-            TypedValue::List(Rc::new(RefCell::new(items)))
+            // The final length is known even though each conversion is fallible.
+            let mut values = Vec::with_capacity(items.len());
+            for (i, item) in items.iter().enumerate() {
+                values.push(copy_in(item, element, meter).map_err(|e| format!("[{i}]{e}"))?);
+            }
+            TypedValue::List(Rc::new(RefCell::new(values)))
         }
         (Value::Tuple(items), Type::Tuple(types)) if items.len() == types.len() => {
             let items = items
                 .iter()
                 .zip(types)
                 .enumerate()
-                .map(|(i, (v, t))| copy_in(v, t).map_err(|e| format!("[{i}]{e}")))
+                .map(|(i, (v, t))| copy_in(v, t, meter).map_err(|e| format!("[{i}]{e}")))
                 .collect::<Result<_, _>>()?;
             TypedValue::Tuple(items)
         }
         _ => return Err(format!(": expected {t:?}, got {}", v.kind())),
-    })
+    };
+    meter.record(|s| s.input.copies += 1);
+    Ok(copied)
 }
 
 impl Value {
@@ -299,8 +324,9 @@ impl Value {
     }
 }
 
-fn copy_out(v: &TypedValue, t: &Type) -> Result<Value, String> {
-    Ok(match (v, t) {
+fn copy_out(v: &TypedValue, t: &Type, meter: &mut impl Meter) -> Result<Value, String> {
+    meter.record(|s| s.output.checks += 1);
+    let copied = match (v, t) {
         (TypedValue::Unit, Type::Unit) => Value::Unit,
         (TypedValue::Bool(b), Type::Bool) => Value::Bool(*b),
         (TypedValue::Int(n), Type::Int) => Value::Int(n.clone()),
@@ -311,7 +337,7 @@ fn copy_out(v: &TypedValue, t: &Type) -> Result<Value, String> {
                 .borrow()
                 .iter()
                 .enumerate()
-                .map(|(i, v)| copy_out(v, element).map_err(|e| format!("[{i}]{e}")))
+                .map(|(i, v)| copy_out(v, element, meter).map_err(|e| format!("[{i}]{e}")))
                 .collect::<Result<_, _>>()?,
         ),
         (TypedValue::Tuple(items), Type::Tuple(types)) if items.len() == types.len() => {
@@ -320,12 +346,14 @@ fn copy_out(v: &TypedValue, t: &Type) -> Result<Value, String> {
                     .iter()
                     .zip(types)
                     .enumerate()
-                    .map(|(i, (v, t))| copy_out(v, t).map_err(|e| format!("[{i}]{e}")))
+                    .map(|(i, (v, t))| copy_out(v, t, meter).map_err(|e| format!("[{i}]{e}")))
                     .collect::<Result<_, _>>()?,
             )
         }
         _ => return Err(format!(": expected {t:?}")),
-    })
+    };
+    meter.record(|s| s.output.copies += 1);
+    Ok(copied)
 }
 
 #[cfg(feature = "python")]

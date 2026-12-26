@@ -1,6 +1,7 @@
 use super::*;
 use crate::obc::{Constant, SourcePos};
 use crate::typed::{opcodes::*, TypedProto};
+use crate::BoundaryStats;
 
 // A minimal linked program, independent of Python or external fixture files.
 // main sets count = 10. step(n) stores count + 10 // n and returns it.
@@ -127,8 +128,8 @@ fn copies_are_deep_and_integers_are_lossless() {
         Value::String("星".into()),
     ]);
     let ty = Type::Tuple(vec![Type::List(Box::new(Type::Int)), Type::String]);
-    let guest = copy_in(&value, &ty).unwrap();
-    let back = copy_out(&guest, &ty).unwrap();
+    let guest = copy_in(&value, &ty, &mut ()).unwrap();
+    let back = copy_out(&guest, &ty, &mut ()).unwrap();
     let TypedValue::Tuple(items) = &guest else {
         panic!()
     };
@@ -137,10 +138,11 @@ fn copies_are_deep_and_integers_are_lossless() {
     };
     numbers.borrow_mut().clear();
     assert_eq!(value, back);
-    assert_ne!(copy_out(&guest, &ty).unwrap(), back);
+    assert_ne!(copy_out(&guest, &ty, &mut ()).unwrap(), back);
     assert!(copy_in(
         &value,
-        &Type::Tuple(vec![Type::List(Box::new(Type::Bool)), Type::String])
+        &Type::Tuple(vec![Type::List(Box::new(Type::Bool)), Type::String]),
+        &mut ()
     )
     .err()
     .unwrap()
@@ -159,4 +161,71 @@ fn invalid_headers_fail_at_load_time() {
     ] {
         assert_eq!(Module::load(invalid).err().unwrap().kind, ErrorKind::Load);
     }
+}
+
+#[test]
+fn stats_reset_between_calls_and_survive_errors() {
+    let mut vm = counter(false).instantiate().unwrap();
+    let f = vm.bind("step", &signature()).unwrap();
+    let mut stats = ExecutionStats::default();
+
+    assert_eq!(
+        vm.call_with_stats(&f, &[int(2)], &mut stats).unwrap(),
+        int(15)
+    );
+    // The initialization frame is reusable but its three words are outside the call.
+    assert_eq!(stats.instructions, 6);
+    assert_eq!(
+        (stats.calls, stats.native_calls, stats.max_depth),
+        (1, 0, 1)
+    );
+    assert_eq!((stats.frames, stats.frame_reuses), (1, 1));
+    assert_eq!((stats.input.checks, stats.input.copies), (1, 1));
+    assert_eq!((stats.output.checks, stats.output.copies), (1, 1));
+
+    let err = vm.call_with_stats(&f, &[int(0)], &mut stats).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Runtime);
+    assert_eq!(stats.instructions, 2); // LOAD_K and the failing FLOORDIV_I.
+    assert_eq!(stats.output, BoundaryStats::default());
+    let err = vm
+        .call_with_stats(&f, &[Value::Bool(true)], &mut stats)
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Argument);
+    assert_eq!(stats.input.checks, 1);
+    assert_eq!(stats.input.copies, 0);
+    assert_eq!(
+        (stats.frames, stats.instructions, stats.max_depth),
+        (0, 0, 0)
+    );
+    assert_eq!(vm.call(&f, &[int(1)]).unwrap(), int(25));
+}
+
+#[test]
+fn boundary_counts_nodes_including_partial_input() {
+    let ty = Type::List(Box::new(Type::Int));
+    let list = Value::List(vec![int(3), int(5)]);
+    let mut stats = ExecutionStats::default();
+    let guest = copy_in(&list, &ty, &mut stats).unwrap();
+    assert_eq!(copy_out(&guest, &ty, &mut stats).unwrap(), list);
+    assert_eq!(
+        stats.input,
+        BoundaryStats {
+            checks: 3,
+            copies: 3
+        }
+    );
+    assert_eq!(stats.output, stats.input);
+    assert_eq!(stats.allocations, crate::Allocations::default());
+
+    let mut partial = ExecutionStats::default();
+    let bad = Value::List(vec![int(3), Value::Bool(false), int(5)]);
+    assert!(copy_in(&bad, &ty, &mut partial).is_err());
+    // Visited list, first item and failing second item. Only the first item was copied.
+    assert_eq!(
+        partial.input,
+        BoundaryStats {
+            checks: 3,
+            copies: 1
+        }
+    );
 }

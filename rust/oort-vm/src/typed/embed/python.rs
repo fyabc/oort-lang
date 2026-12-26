@@ -144,7 +144,7 @@ impl CoreFunction {
             .vm
             .try_borrow_mut()
             .map_err(|_| PyRuntimeError::new_err("reentrant core call"))?
-            .invoke(self.index, &values)
+            .invoke(self.index, &values, &mut ())
             .map_err(PyRuntimeError::new_err)?;
         self.boundary.pack(py, &result)
     }

@@ -16,6 +16,7 @@ Usage:
 import argparse
 import contextlib
 import io
+import re
 import statistics
 import subprocess
 import sys
@@ -1063,6 +1064,113 @@ def trace_check(rust_bin: Path) -> bool:
         return True
 
 
+def stats_check(rust_bin: Path) -> bool:
+    """Cross-check counters with hand-counted frames and the independent trace."""
+    print("\n== typed execution statistics (Rust --stats) ==")
+    cases = [
+        (
+            "add",
+            "def add(a: Int, b: Int) -> Int { a + b }\nprint(add(2, 3))",
+            # main has 13 words, add has two loads, ADD_I and RET.
+            {"instructions": 17, "calls": 1, "native_calls": 1, "frames": 2, "max_depth": 2},
+        ),
+        (
+            "recursive",
+            "def down(n: Int) -> Int { if n == 0 { 0 } else { down(n-1) } }\nprint(down(3))",
+            {"calls": 4, "frames": 5, "frame_reuses": 0, "max_depth": 5},
+        ),
+        (
+            "alias",
+            "def put(a: List[Int], b: List[Int]) -> Int { a[0] = 99\n b[0] }\n"
+            "val xs = [7]\nprint(put(xs, xs), xs)",
+            {"calls": 1, "lists": 1, "max_depth": 2},
+        ),
+        (
+            "counter",
+            "def counter() -> () -> Int { var n = 0\n do() -> Int { n = n + 1; n } }\n"
+            "def use() -> Int { val c = counter()\n c() + c() + c() }\nprint(use())",
+            {
+                "calls": 5,
+                "closure_calls": 3,
+                "closures": 1,
+                "cells": 1,
+                "max_depth": 3,
+                "frame_reuses": 3,
+            },
+        ),
+        (
+            "allocations",
+            "enum Item { Entry(n: Int) }\nclass Box { def read() -> Int { 1 } }\n"
+            "val xs = [1]\nfor x in xs { print(x) }\n"
+            "print(Box().read(), xs[:], xs + xs, (1, 2), {. 1 .}, {: 1: 2 :}, Entry(1))",
+            # The list literal, slice and concatenation each create one list.
+            {
+                "lists": 3,
+                "tuples": 1,
+                "sets": 1,
+                "dicts": 1,
+                "adts": 1,
+                "objects": 1,
+                "iterators": 1,
+            },
+        ),
+        (
+            "callback",
+            "def key(x: Int) -> Int { x }\nprint(sorted([2, 1], key=key))",
+            {"calls": 2, "native_calls": 2, "max_depth": 2, "lists": 2},
+        ),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        obc = Path(tmp) / "stats.obc"
+        for name, source, expected in cases:
+            compile_to_linked_bundle(f"#lang oort-core\n{source}\n", obc)
+            plain = rust_result(rust_bin, obc)
+            measured = rust_result(rust_bin, obc, ["--stats"])
+            run = rust_result(rust_bin, obc, ["--trace", "--stats"])
+            lines = run.stderr.splitlines()
+            stats = {
+                k: int(v)
+                for line in lines
+                if line.startswith("stats:")
+                for k, v in re.findall(r"(\w+)=(\d+)", line)
+            }
+            traced = sum(line.startswith("[") for line in lines)
+            if (
+                plain.returncode
+                or run.returncode
+                or measured.returncode
+                or measured.stdout != plain.stdout
+                or run.stdout != plain.stdout
+                or not run.stderr.endswith(measured.stderr)
+                or "stats:" in plain.stderr
+                or not measured.stderr.endswith(plain.stderr)
+                or stats.get("instructions") != traced
+                or any(stats.get(k) != v for k, v in expected.items())
+            ):
+                print(f"  {name} FAIL expected {expected}, trace {traced}, got {run.stderr}")
+                return False
+            print(f"  {name:16s} OK")
+        compile_to_typed_obc("#lang oort-core\nval xs = [1]\nprint(xs[2])\n", obc)
+        plain = rust_result(rust_bin, obc)
+        failed = rust_result(rust_bin, obc, ["--stats"])
+        if (
+            failed.returncode != 1
+            or plain.returncode != 1
+            or "stats: instructions=" not in failed.stderr
+            or "lists=1 " not in failed.stderr
+            or not failed.stderr.endswith(plain.stderr)
+        ):
+            print(f"  partial counts FAIL {failed.stderr}")
+            return False
+        compile_to_obc("print(42)\n", obc)
+        for flags in (["--stats"], ["--stats", "--disasm"]):
+            invalid = rust_result(rust_bin, obc, flags)
+            if invalid.returncode != 2 or invalid.stdout or "--stats" not in invalid.stderr:
+                print(f"  invalid options FAIL {invalid}")
+                return False
+    return True
+
+
 def disasm_check(rust_bin: Path) -> bool:
     print("\n== disassembly (Rust --disasm) ==")
     cases = [
@@ -1144,6 +1252,7 @@ def main() -> int:
         ok = typed_differential(rust_bin) and ok
         ok = error_differential(rust_bin) and ok
         ok = trace_check(rust_bin) and ok
+        ok = stats_check(rust_bin) and ok
         ok = disasm_check(rust_bin) and ok
     if not options.diff_only:
         benchmark(rust_bin, options.repeat)

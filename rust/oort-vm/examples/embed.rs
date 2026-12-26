@@ -1,6 +1,6 @@
-//! Usage: cargo run --release --example embed -- rules.obc [--bench]
+//! Usage: cargo run --release --example embed -- rules.obc [--bench | --stats]
 //! Compile rules.ort with scripts/compile_obc.py --bundle first.
-use oort_vm::{ErrorKind, Module, Signature, Type, Value};
+use oort_vm::{ErrorKind, ExecutionStats, Module, Signature, Type, Value};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -141,13 +141,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bytes = std::fs::read(args.next().ok_or("expected path to rules.obc")?)?;
     let module = Module::load(&bytes)?;
     check(&module)?;
-    if args.next().as_deref() == Some("--bench") {
-        bench(&bytes, &module)?;
-    } else {
-        println!(
+    match args.next().as_deref() {
+        Some("--stats") => {
+            let mut instance = module.instantiate()?;
+            let windows = instance.bind("windows", &windows_signature())?;
+            let mut stats = ExecutionStats::default();
+            let args = inputs(0b1011);
+            let value = instance.call_with_stats(&windows, &args, &mut stats)?;
+            assert_eq!(value, instance.call(&windows, &args)?);
+            // Each list counts once plus twelve children. The result is a triple.
+            assert_eq!((stats.input.checks, stats.input.copies), (26, 26));
+            assert_eq!((stats.output.checks, stats.output.copies), (4, 4));
+            eprintln!("{stats}");
+        }
+        Some("--bench") => bench(&bytes, &module)?,
+        _ => println!(
             "{}: 81 classifications, 4096 circular windows OK",
             module.id()
-        );
+        ),
     }
     Ok(())
 }

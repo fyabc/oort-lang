@@ -114,6 +114,36 @@ Rust 宿主
 
 当前 B1 对每个容器参数复制，B3 在 PyO3 转换时复制。E1 走自己的宿主值与实例归属检查，相关测试见 `typed/embed/tests.rs`。同一次 core 内部调用可以共享列表。[OP 0034](../proposals/0034-container-contracts.md) 将改变方言之间的容器行为，当前结果仍按 [Spec 07](../spec/07-modules.md#跨方言函数调用) 解读。
 
+## Rust typed VM 执行统计
+
+先用 `--stats` 看整次运行，再加 `--trace` 看具体指令。以下命令在仓库根目录运行。
+
+```bash
+cargo build --manifest-path rust/Cargo.toml --locked --release
+uv run --frozen python scripts/compile_obc.py --bundle examples/08_core/08_22_typed_function_values.ort -o rust/target/08_22.obc
+rust/target/release/oort-vm --stats rust/target/08_22.obc
+```
+
+`--stats` 适用于 typed 单模块、已链接的 bundle 和 `--link`。程序输出仍在 stdout，统计写到 stderr。执行失败时保留出错前的累计值和原错误。加载或链接失败尚未进入执行阶段，没有统计。动态字节码和 `--disasm` 不能使用此开关。
+
+| 字段 | 怎么数 |
+|---|---|
+| `instructions` | 每次派发一条字节码加一，包括跳转、返回和报错的指令。循环中的同一个位置可以计多次 |
+| `calls`、`closure_calls` | 每次进入字节码函数加一，排除 `<main>`。闭包调用是其中的子集。绑定方法转发只算一次 |
+| `native_calls` | 进入 `print`、`len`、`sorted` 或内部对象辅助函数的次数。原生函数没有字节码帧。`sorted` 调用用户提供的键函数会另计入 `calls` |
+| `frames`、`max_depth` | 累计取得的帧数和同时活跃的帧数峰值。CLI 的 `<main>` 占第一帧，深度为 1。Rust 宿主直接调用时导出函数是第一帧 |
+| `frame_reuses` | 从帧池取到旧寄存器向量的次数。旧向量仍可能扩容 |
+| `allocations` | 执行期间新建的列表、元组、集合、字典、ADT 实例、对象、迭代器、闭包和 cell。别名和共享引用的克隆不增加计数。列表切片读取会新建列表，切片赋值不增加列表数 |
+| `boundary` | [Rust 宿主调用](10-typed-backend.md#rust-宿主调用)的输入与输出检查和复制。CLI 直接运行的程序没有经过该接口，四项均为零 |
+
+**手算一个小程序**。`scripts/rust_vm_check.py` 的 `stats_check` 用 `def add(a: Int, b: Int) -> Int { a + b }` 和 `print(add(2, 3))` 做对照。当前编译器生成的主函数执行 13 条指令，`add` 执行两次加载、一次加法和一次返回，共 17 条。`calls=1`、`native_calls=1`，最深时 `<main>` 和 `add` 同时活跃，`max_depth=2`。成功时可按 `--trace` 的指令行数复核。出错的指令可能没有对应的完成记录。
+
+**读闭包样例**。只看 `use_counter` 及其内部调用，`counter()` 构建一份捕获环境和一个 cell。后面三次 `c()` 使用同一份状态。这段共进入五次字节码函数，包括 `use_counter` 自己。工厂返回后帧可复用，闭包仍能访问 cell。上方命令运行的是整个 `08_22`，还包括其他函数、循环捕获和嵌套调用。
+
+统计的是逻辑对象的创建次数。字符串、整数内部存储、临时向量、宿主转换、打印和返回值格式化不在 `allocations` 中。观察分配字节数和峰值时另用 `typed_heap`。对象是否仍存活、两次访问是否指向同一对象，不能靠累计次数判断。
+
+**源码入口**。`Program::run_with_stats` 接收 `&mut ExecutionStats`。`typed/vm.rs` 中的 `Run` 在一次执行期间借用帧池和计数器，递归调用及原生回调共享统计。`typed/stats.rs` 定义各个字段。普通 `run` 和 `call` 走空的 `Meter` 实现，编译器可在优化时消去记录操作。计数不依赖逐条格式化 trace。
+
 ## 跟一条写入指令
 
 在仓库根目录运行。已完成上面的动态练习时，可以跳过构建步骤。生成的 bundle 位于 `rust/target`。
