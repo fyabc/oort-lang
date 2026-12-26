@@ -3,7 +3,7 @@
 //! Keep only weak identities, and read mutable edges anew on every walk.
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::typed::TypedValue as T;
 use crate::vm::Value as D;
@@ -213,12 +213,20 @@ struct Sample {
     point: &'static str,
     scopes: Vec<String>,
     paths: Vec<String>,
+    // Before graph deduplication, including globals also held by a register.
+    globals: Vec<(usize, usize)>, // (instance number, object identity)
+}
+
+pub(crate) trait GlobalRoots {
+    fn visit(&self, links: &mut Links);
 }
 
 #[derive(Default)]
 struct Audit {
     scopes: Vec<(String, Links)>,
-    globals: Links,
+    dynamic_globals: Links,
+    instances: Vec<(usize, Weak<dyn GlobalRoots>)>,
+    next_instance: usize,
     pending: Option<(&'static str, Node)>,
     // Keep the Weak control blocks until the end to distinguish address reuse.
     known: HashMap<usize, Node>,
@@ -243,7 +251,27 @@ impl Audit {
                 queue.push_back((format!("{name}[{i}].{label}"), node.clone()));
             }
         }
-        queue.extend(self.globals.0.iter().cloned());
+        queue.extend(self.dynamic_globals.0.iter().cloned());
+        // A suspended or idle VM need not poll again before another VM
+        // allocates. Read its actual slots, not a copy of its last poll.
+        let mut globals = Vec::new();
+        let omit_outer = self.omit == Some("outer globals")
+            && point == "typed.list"
+            && self.scopes.iter().skip(1).any(|(name, _)| name == "host");
+        self.instances.retain(|(id, weak)| {
+            let Some(table) = weak.upgrade() else {
+                return false;
+            };
+            if !omit_outer || *id != 0 {
+                let mut links = Links::default();
+                table.visit(&mut links);
+                for (name, node) in links.0 {
+                    globals.push((*id, node.key));
+                    queue.push_back((format!("instance[{id}].{name}"), node));
+                }
+            }
+            true
+        });
         queue.extend(
             extra
                 .0
@@ -282,6 +310,7 @@ impl Audit {
             point,
             scopes: self.scopes.iter().map(|(name, _)| name.clone()).collect(),
             paths,
+            globals,
         });
     }
 }
@@ -315,6 +344,30 @@ pub(crate) fn register(name: &str, roots: impl FnOnce(&mut Links)) -> Scope {
     }))
 }
 
+pub(crate) fn track(table: &Rc<impl GlobalRoots + 'static>) {
+    ACTIVE.with_borrow_mut(|a| {
+        let Some(audit) = a else { return };
+        let weak = Rc::downgrade(table);
+        let weak: Weak<dyn GlobalRoots> = weak;
+        if !audit.instances.iter().any(|(_, old)| old.ptr_eq(&weak)) {
+            audit.instances.push((audit.next_instance, weak));
+            audit.next_instance += 1;
+        }
+    });
+}
+
+pub(crate) fn typed_poll(point: &'static str, result: Option<&T>) {
+    ACTIVE.with_borrow_mut(|a| {
+        if let Some(audit) = a {
+            let mut links = Links::default();
+            if let Some(value) = result {
+                links.typed("return", value);
+            }
+            audit.walk(point, links);
+        }
+    });
+}
+
 pub(crate) fn poll(
     point: &'static str,
     globals: impl FnOnce(&mut Links),
@@ -322,11 +375,15 @@ pub(crate) fn poll(
 ) {
     ACTIVE.with_borrow_mut(|a| {
         if let Some(audit) = a {
-            audit.globals.0.clear();
-            globals(&mut audit.globals);
+            audit.dynamic_globals.0.clear();
+            globals(&mut audit.dynamic_globals);
             let mut links = Links::default();
             extra(&mut links);
             audit.walk(point, links);
+            // A later typed run must not revisit the dynamic CLI's last snapshot.
+            if point == "main exit" {
+                audit.dynamic_globals.0.clear();
+            }
         }
     });
 }
@@ -334,9 +391,7 @@ pub(crate) fn poll(
 pub(crate) fn before_alloc(site: &'static str) {
     ACTIVE.with_borrow_mut(|a| {
         if let Some(audit) = a {
-            // STORE_G never allocates a guest object. The last instruction
-            // boundary (or callback exit) supplies the current global slots.
-            // The graph reachable from those slots is walked afresh.
+            // Dynamic STORE_G never allocates. Typed globals are reread by walk.
             audit.walk(site, Links::default());
             *audit.report.allocations.entry(site).or_default() += 1;
         }
@@ -564,7 +619,48 @@ fn real_bytecode() {
     assert!(report.samples.last().unwrap().paths.is_empty());
 
     check_coverage(&sites);
-    check_host(&Module::load(&load("host")).unwrap());
+    let host = Module::load(&load("host")).unwrap();
+    check_host(&host);
+    check_instance_lifetimes(&host, &Module::load(&load("failed_init")).unwrap());
+}
+
+fn check_instance_lifetimes(module: &crate::Module, broken: &crate::Module) {
+    let (_, report) = observe(None, || {
+        let a = module.instantiate().unwrap();
+        let b = module.instantiate().unwrap();
+        // The failing initializer has already published a list in its own table.
+        let err = broken.instantiate().err().unwrap();
+        assert_eq!(err.kind, crate::ErrorKind::Initialize);
+        typed_poll("after failure", None);
+        drop(a);
+        typed_poll("after first drop", None);
+        let c = module.instantiate().unwrap();
+        drop(b);
+        typed_poll("after second drop", None);
+        drop(c);
+        typed_poll("after last drop", None);
+    });
+    report.describe("instance lifetimes", None);
+    report.check("instance lifetimes");
+    let exits: Vec<_> = report
+        .samples
+        .iter()
+        .filter(|s| s.point == "main exit")
+        .collect();
+    assert_eq!(exits.len(), 4);
+    let [(0, a), (1, b), (2, failed)] = exits[2].globals[..] else {
+        panic!("missing root during failed initialization")
+    };
+    let [(1, kept), (3, c)] = exits[3].globals[..] else {
+        panic!("lost instance or reused instance number")
+    };
+    assert_eq!(b, kept);
+    assert_eq!(HashSet::from([a, b, failed, c]).len(), 4);
+    let at = |point| report.samples.iter().find(|s| s.point == point).unwrap();
+    assert_eq!(at("after failure").globals, [(0, a), (1, b)]);
+    assert_eq!(at("after first drop").globals, [(1, b)]);
+    assert_eq!(at("after second drop").globals, [(3, c)]);
+    assert!(at("after last drop").paths.is_empty());
 }
 
 fn check_coverage(sites: &HashSet<&str>) {
@@ -627,7 +723,7 @@ fn check_host(module: &crate::Module) {
     assert_eq!(idle.len(), 3);
     assert!(idle
         .iter()
-        .all(|s| s.scopes.is_empty() && s.paths == ["global.base/list"]));
+        .all(|s| s.scopes.is_empty() && s.paths == ["instance[0].global.base/list"]));
     assert_eq!(
         host.samples
             .iter()

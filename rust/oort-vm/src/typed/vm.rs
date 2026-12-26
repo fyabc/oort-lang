@@ -30,7 +30,11 @@ pub struct TypedVm {
     main: ResolvedProto,
     adt_decls: Vec<TypedAdtDecl>,
     pool: FramePool,
+    #[cfg(not(test))]
     globals: GlobalTable,
+    // Stable identity for the test auditor, even when the VM moves.
+    #[cfg(test)]
+    globals: Rc<GlobalTable>,
     trace: bool,
 }
 
@@ -118,8 +122,8 @@ struct GlobalTable {
     values: RefCell<Vec<TypedValue>>,
 }
 
-impl GlobalTable {
-    #[cfg(test)]
+#[cfg(test)]
+impl root_audit::GlobalRoots for GlobalTable {
     fn visit(&self, links: &mut root_audit::Links) {
         let values = self.values.borrow_mut();
         for (name, slot) in self.bindings.borrow_mut().iter() {
@@ -128,20 +132,9 @@ impl GlobalTable {
             }
         }
     }
+}
 
-    #[cfg(test)]
-    fn poll(&self, point: &'static str, result: Option<&TypedValue>) {
-        root_audit::poll(
-            point,
-            |links| self.visit(links),
-            |links| {
-                if let Some(value) = result {
-                    links.typed("return", value);
-                }
-            },
-        );
-    }
-
+impl GlobalTable {
     fn from_module(module: &TypedModule) -> Self {
         let mut bindings: HashMap<String, GlobalSlot> = module
             .functions
@@ -257,12 +250,13 @@ fn resolve_global(
 impl TypedVm {
     #[cfg(test)]
     pub(super) fn copy_scope(&self) -> root_audit::Scope {
-        root_audit::register("copy_in", |out| self.globals.visit(out))
+        root_audit::track(&self.globals);
+        root_audit::register("copy_in", |_| {})
     }
 
     #[cfg(test)]
     pub(super) fn copy_exit(&self) {
-        self.globals.poll("idle", None);
+        root_audit::typed_poll("idle", None);
     }
 
     pub fn new(module: TypedModule) -> Self {
@@ -281,7 +275,11 @@ impl TypedVm {
         print: fn(&str) -> TResult<()>,
     ) -> TResult<Self> {
         let mut vm = Self::create(module, false);
-        vm.globals.print = print;
+        #[cfg(not(test))]
+        let globals = &mut vm.globals;
+        #[cfg(test)]
+        let globals = Rc::get_mut(&mut vm.globals).unwrap();
+        globals.print = print;
         vm.execute_main(&mut ())?;
         Ok(vm)
     }
@@ -309,6 +307,8 @@ impl TypedVm {
             proto: Rc::clone(&module.main),
             globals: resolve_globals(&module.main, &globals),
         };
+        #[cfg(test)]
+        let globals = Rc::new(globals);
         TypedVm {
             functions,
             main,
@@ -341,7 +341,7 @@ impl TypedVm {
             args,
         );
         #[cfg(test)]
-        self.globals.poll("host exit", result.as_ref().ok());
+        root_audit::typed_poll("host exit", result.as_ref().ok());
         result
     }
 
@@ -350,6 +350,8 @@ impl TypedVm {
     }
 
     fn execute_main(&mut self, meter: &mut impl Meter) -> TResult<TypedValue> {
+        #[cfg(test)]
+        root_audit::track(&self.globals);
         let functions = &self.functions;
         let main = &self.main;
         let globals = &self.globals;
@@ -364,7 +366,7 @@ impl TypedVm {
         };
         run.release(frame);
         #[cfg(test)]
-        globals.poll("main exit", result.as_ref().ok());
+        root_audit::typed_poll("main exit", result.as_ref().ok());
         result
     }
 }
@@ -424,7 +426,7 @@ fn execute<const TRACE: bool>(
             #[cfg(test)]
             let _entry = register(registers);
             #[cfg(test)]
-            globals.poll("wrap cell", None);
+            root_audit::typed_poll("wrap cell", None);
             run.meter.record(|s| s.allocations.cells += 1);
             registers[index] = guest_alloc!(
                 "typed.cell",
@@ -440,7 +442,7 @@ fn execute<const TRACE: bool>(
         #[cfg(test)]
         let _frame = register(registers);
         #[cfg(test)]
-        globals.poll("typed", None);
+        root_audit::typed_poll("typed", None);
         let word = proto.code[pc];
         run.meter.record(|s| s.instructions += 1);
         run.meter.observe(|log| log.step(proto, pc, word));
@@ -884,7 +886,7 @@ fn execute<const TRACE: bool>(
                         &registers[a + 1..a + 1 + b],
                     );
                     #[cfg(test)]
-                    globals.poll("call exit", result.as_ref().ok());
+                    root_audit::typed_poll("call exit", result.as_ref().ok());
                     registers[c] = result?;
                 }
                 RET => {
@@ -1145,7 +1147,7 @@ fn call<const TRACE: bool>(
             #[cfg(test)]
             let _snapshot = root_audit::register("native.sorted", |out| out.typed_slots(&values));
             #[cfg(test)]
-            globals.poll("sorted", None);
+            root_audit::typed_poll("sorted", None);
             if options.is_empty() {
                 sort_typed_values(&mut values)?;
             } else {
@@ -1164,7 +1166,7 @@ fn call<const TRACE: bool>(
                                 std::slice::from_ref(&value),
                             );
                             #[cfg(test)]
-                            globals.poll("key exit", result.as_ref().ok());
+                            root_audit::typed_poll("key exit", result.as_ref().ok());
                             result?
                         }
                     };

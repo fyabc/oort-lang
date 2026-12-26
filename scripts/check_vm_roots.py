@@ -78,6 +78,7 @@ def compile_root_cases(work: Path) -> None:
     compile_to_linked_bundle(NESTED, work / "nested.obc")
     compile_to_linked_bundle(NESTED.replace("{ n }", "{ 6 // (n - 1) }"), work / "error.obc")
     compile_to_linked_bundle(HOST, work / "host.obc")
+    compile_to_linked_bundle(HOST + "val invalid = base[1]\n", work / "failed_init.obc")
 
 
 def main() -> None:

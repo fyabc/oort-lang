@@ -17,6 +17,22 @@ def echo(box: Box, xs: List[List[Int]], rest: Tuple[Dict[Int, List[Int]], Set[In
 }
 """
 
+NESTED_GLOBALS = """var base = [[7]]
+def ping() -> Int {
+    base[0][0] = base[0][0] + 10
+    base[0][0]
+}
+def advance(replace: Int, divisor: Int) -> Int {
+    val n = base[0][0] + 1
+    if replace == 1 {
+        base = [[n]]
+    } else {
+        base[0] = [n]
+    }
+    base[0][0] // divisor
+}
+"""
+
 
 def exercise(extension, checkpoint, nested: bool) -> None:
     from oort_lang.bytecode.typed_boundary import _rust_exports
@@ -24,14 +40,8 @@ def exercise(extension, checkpoint, nested: bool) -> None:
     from oort_lang.runtime.interpreter import ASTInterpreter
     from oort_lang.runtime.objects import OortDict, OortInt, OortList, OortSet, OortTuple
 
-    # The audit has one current global table. Use stateless instances for the
-    # nested run and force an allocation in the inner VM while the outer sleeps.
-    ping = (
-        "def ping() -> Int { [7][0] }"
-        if nested
-        else "val base = [7]\ndef ping() -> Int { base[0] }"
-    )
-    program = build_linked_program(SOURCE + ping + "\n")
+    globals_source = NESTED_GLOBALS if nested else "val base = [7]\ndef ping() -> Int { base[0] }\n"
+    program = build_linked_program(SOURCE + globals_source)
     runtime = ASTInterpreter(CompilerErrorHandler()).runtime
     with runtime.activate(), patch.dict(sys.modules, _oort_boundary=extension):
         exports = _rust_exports(program)
@@ -40,9 +50,11 @@ def exercise(extension, checkpoint, nested: bool) -> None:
         row = OortList([OortInt(2)])
         s = OortSet({OortInt(4)})
         seen = []
+        advances = 0
         original = OortList.__init__
 
         def callback(phase):
+            nonlocal advances
             seen.append(phase)
             checkpoint()
             try:
@@ -51,8 +63,19 @@ def exercise(extension, checkpoint, nested: bool) -> None:
                 assert str(err) == "reentrant core call"
             else:
                 raise AssertionError(f"same-instance reentry during {phase}")
-            if nested:
-                assert other["ping"](()).value == 7
+            if other is not None:
+                # Alternate replacing the whole binding and one nested edge.
+                advances += 1
+                # The next call must see the committed write even when the
+                # inner frame failed and the outer callback also unwound.
+                inner_failure = fail == phase == "print"
+                args = (OortInt(advances % 2), OortInt(0 if inner_failure else 1))
+                try:
+                    updated = other["advance"](args)
+                except RuntimeError as err:
+                    assert inner_failure and "zero" in str(err), str(err)
+                else:
+                    assert not inner_failure and updated.value == 7 + advances
             checkpoint()
             if fail == phase:
                 raise RuntimeError(f"stop {phase}")
@@ -78,7 +101,7 @@ def exercise(extension, checkpoint, nested: bool) -> None:
                 d.value.clear()
                 return super().__iter__()
 
-        for fail in ("input", "print", "output", None):
+        for attempt, fail in enumerate(("input", "print", "output", None), 1):
             d = OortDict({OortInt(3): OortList(MutatingInput(row.value)), OortInt(5): row})
             args = (box, OortList(Input()), OortTuple((d, s)))
             seen.clear()
@@ -98,7 +121,18 @@ def exercise(extension, checkpoint, nested: bool) -> None:
                     assert items.value == {OortInt(4)}
             phases = ["input", "print", "output"]
             assert seen == (phases[: phases.index(fail) + 1] if fail else phases)
-            assert exports["ping"](()).value == 7
+            assert exports["ping"](()).value == (7 + 10 * attempt if nested else 7)
+
+        if other is not None:
+            assert advances == 9
+            # One remaining PyO3 callable still owns its instance.
+            last = other["ping"]
+            other.clear()
+            checkpoint()
+            del last
+            checkpoint()
+            exports.clear()
+            checkpoint()
 
 
 def main() -> None:
