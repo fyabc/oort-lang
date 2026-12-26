@@ -14,6 +14,7 @@ mod execute;
 #[allow(dead_code)]
 #[path = "../heap.rs"]
 mod heap;
+mod packets;
 #[allow(dead_code)]
 #[path = "../roots.rs"]
 mod roots;
@@ -43,7 +44,7 @@ enum Storage {
 const SAVED: &str = "lib.ort::saved";
 const SHARED: &str = "lib.ort::shared";
 
-// One registry per Store. Only the declared ./lib import can be resolved.
+// One registry per Store. Each fixture has a single linked declaration table.
 // Function indices never cross the boundary as guest arguments or results.
 #[derive(Default)]
 struct Registry {
@@ -56,6 +57,7 @@ struct Registry {
 }
 
 struct Image {
+    source: String,
     caller: obc::Module,
     core: TypedModule,
     interface: decode::Interface,
@@ -89,10 +91,14 @@ fn fixture(name: &str) -> Vec<u8> {
 
 impl Image {
     fn load() -> Result<Self> {
-        let caller = obc::read_module(&fixture("caller.obc")).map_err(Fault::Boundary)?;
-        let (core, interface) =
-            decode::decode_bundle(&fixture("lib.obc")).map_err(Fault::Boundary)?;
+        Self::from_fixtures("caller.obc", "lib.obc")
+    }
+
+    fn from_fixtures(dynamic: &str, typed: &str) -> Result<Self> {
+        let caller = obc::read_module(&fixture(dynamic)).map_err(Fault::Boundary)?;
+        let (core, interface) = decode::decode_bundle(&fixture(typed)).map_err(Fault::Boundary)?;
         Ok(Self {
+            source: dynamic.replace(".obc", ".ort"),
             caller,
             core,
             interface,
@@ -135,6 +141,7 @@ impl Image {
             }
         }
         for p in self.core.functions.iter().chain([&self.core.main]) {
+            packets::preflight(&self.core, p)?;
             if !execute::supported(p) {
                 return Err(Fault::Boundary(format!(
                     "unsupported typed function {}",
@@ -152,8 +159,10 @@ impl Image {
                         return Err(Fault::Guest("invalid import"));
                     };
                     if !spec.is_from
-                        || spec.module_path != "./lib"
-                        || self.interface.module_id != "lib.ort"
+                        || !matches!(
+                            (spec.module_path.as_str(), self.interface.module_id.as_str()),
+                            ("./lib", "lib.ort") | ("./packets", "packets")
+                        )
                     {
                         return Err(Fault::Guest("unbound module"));
                     }
@@ -165,7 +174,12 @@ impl Image {
                             .find(|(i, _)| self.core.functions[*i].name == *name)
                             .ok_or(Fault::Guest("missing export"))?;
                         let proto = &self.core.functions[*index];
-                        if !signature_matches(proto) {
+                        let valid = if self.interface.module_id == "packets" {
+                            packets::signature_matches(&self.core, proto)?
+                        } else {
+                            signature_matches(proto)
+                        };
+                        if !valid {
                             return Err(Fault::Boundary(format!("signature mismatch: {name}")));
                         }
                         let local = alias.as_ref().unwrap_or(name).clone();
@@ -205,7 +219,7 @@ impl Image {
         s.enter(Scope::new(Kind::Native, "arguments", args.to_vec()), |s| {
             // The native slots keep prepared views live across later allocations.
             // No cached argument or check result survives this invocation.
-            let mut check = contracts::Check::default();
+            let mut check = contracts::Check::for_call(&self.core.adt_decls);
             for (i, (&arg, ty)) in args.iter().zip(&proto.param_types).enumerate() {
                 check.require(s, arg, ty, &format!("{} arg[{i}]", proto.name))?;
                 let prepared = contracts::wrap(s, arg, ty)?;
@@ -276,7 +290,7 @@ impl Instance<'_> {
                 pc += 1;
                 let [_, a, b, c] = word.to_be_bytes().map(usize::from);
                 let bx = (word & 0xffff) as usize;
-                let at = |err| site(err, &p.name, "caller.ort", p.positions.get(here));
+                let at = |err| site(err, &p.name, &image.source, p.positions.get(here));
                 match word >> 24 {
                     d::LOAD_K => {
                         s.slots()[a] = match p.constants[bx] {

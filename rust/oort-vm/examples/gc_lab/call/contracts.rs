@@ -1,6 +1,7 @@
 //! List contracts for the controlled bytecode subset. A path is diagnostic
 //! data only. It must never become a second source of GC roots.
 use super::super::value::{slice_range, TypedValue};
+use super::super::TypedAdtDecl;
 use super::heap::{Fault, Id, Object, Result};
 use super::roots::Value::{self, Int, Ref, Text};
 use super::{Kind, Scope, Store, Type};
@@ -42,7 +43,10 @@ fn list<'a>(s: &'a Store, value: Value, path: &str) -> Result<List<'a>> {
 }
 
 #[derive(Default)]
-pub(super) struct Check(HashMap<Id, (Type, String)>);
+pub(super) struct Check<'a> {
+    aliases: HashMap<Id, (Type, String)>,
+    decls: &'a [TypedAdtDecl],
+}
 
 fn name(ty: &Type) -> String {
     match ty {
@@ -51,13 +55,58 @@ fn name(ty: &Type) -> String {
     }
 }
 
-impl Check {
+impl<'a> Check<'a> {
+    pub fn for_call(decls: &'a [TypedAdtDecl]) -> Self {
+        Self {
+            decls,
+            ..Self::default()
+        }
+    }
+
+    fn describe(&self, ty: &Type) -> String {
+        if let Type::Adt(id, args) = ty {
+            if let Some(decl) = self.decls.get(*id as usize) {
+                let args = args.iter().map(name).collect::<Vec<_>>().join(", ");
+                return format!("{}.{}[{args}]", decl.origin, decl.name);
+            }
+        }
+        name(ty)
+    }
+
     pub fn require(&mut self, s: &Store, value: Value, ty: &Type, path: &str) -> Result<()> {
         match (ty, value) {
             (Type::Int, Int(_)) | (Type::String, Text(_)) | (Type::Unit, Value::Unit) => Ok(()),
+            (Type::Adt(_, args), Ref(id)) => {
+                let Object::Adt {
+                    ty: actual,
+                    tag,
+                    payload,
+                } = s.heap.get(id)?
+                else {
+                    return Err(Fault::Boundary(format!(
+                        "{path}: expected {}",
+                        self.describe(ty)
+                    )));
+                };
+                if actual.as_ref() != ty {
+                    return Err(Fault::Boundary(format!(
+                        "{path}: expected {}, got {}",
+                        self.describe(ty),
+                        self.describe(actual)
+                    )));
+                }
+                // Reuse this call's alias map for the payload and all later arguments.
+                match (*tag, payload.as_slice(), args.as_slice()) {
+                    (0, [], [_]) => Ok(()),
+                    (1, [child], [inner]) => {
+                        self.require(s, *child, inner, &format!("{path}.Packed[0]"))
+                    }
+                    _ => Err(Fault::Guest("invalid Packet payload")),
+                }
+            }
             (Type::List(element), _) => {
                 let list = list(s, value, path)?;
-                if let Some((other, first)) = self.0.get(&list.target) {
+                if let Some((other, first)) = self.aliases.get(&list.target) {
                     if other != ty {
                         return Err(Fault::Boundary(format!(
                             "alias conflict: {first} {} vs {path} {}",
@@ -75,10 +124,11 @@ impl Check {
                         )));
                     }
                 }
-                if self.0.contains_key(&list.target) {
+                if self.aliases.contains_key(&list.target) {
                     return Ok(());
                 }
-                self.0.insert(list.target, (ty.clone(), path.to_owned()));
+                self.aliases
+                    .insert(list.target, (ty.clone(), path.to_owned()));
                 for (i, &child) in list.items.iter().enumerate() {
                     self.require(s, child, element, &format!("{path}[{i}]"))?;
                 }
@@ -171,14 +221,14 @@ pub(super) fn read(s: &mut Store, base: Value, index: Value) -> Result<Value> {
     }
 }
 
-impl Check {
+impl Check<'_> {
     // Seed the destination identity without reading the values being replaced.
     // Otherwise an empty list could pass as its own child under another type.
     fn for_write(target: Id, element: Option<&Type>) -> Self {
         let mut check = Self::default();
         if let Some(ty @ Type::List(_)) = element {
             check
-                .0
+                .aliases
                 .insert(target, (Type::List(Box::new(ty.clone())), "target".into()));
         }
         check

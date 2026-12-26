@@ -842,3 +842,267 @@ fn bulk_update_rejects_incompatible_aliases_across_elements() -> Result<()> {
     assert!(backing(&vm.store, target).is_empty());
     Ok(())
 }
+
+fn packets_image() -> Result<Image> {
+    Image::from_fixtures("use_packets.obc", "packets.obc")
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn packet_identity_uses_origin_and_type_arguments_even_without_fields() -> Result<()> {
+    let image = packets_image()?;
+    let mut vm = image.instantiate();
+    let xs = list(&mut vm.store, vec![Int(7)])?;
+    let fallback = list(&mut vm.store, vec![Int(8)])?;
+    let foreign = vm.call("foreign", &[xs])?;
+    vm.store.slots().push(foreign);
+    let strings = vm.call("strings", &[])?;
+    vm.store.slots().push(strings);
+    for (invalid, actual) in [
+        (foreign, "other.Packet[List[Int]]"),
+        (strings, "packets.Packet[List[String]]"),
+    ] {
+        let before = vm.registry.calls;
+        let err = message(vm.call("take", &[invalid, fallback]).unwrap_err());
+        eprintln!("{err}");
+        assert!(err.contains("use_packets.ort:8:"));
+        assert!(
+            err.contains("unpack arg[0]: expected packets.Packet[List[Int]]")
+                && err.contains(actual),
+            "{err}"
+        );
+        assert_eq!(vm.registry.calls, before);
+    }
+    let empty = vm.call("empty", &[])?;
+    let selected = vm.call("take", &[empty, fallback])?;
+    assert_eq!(vm.call("fetch", &[selected])?, Int(8));
+    assert_eq!(vm.call("round", &[xs])?, Int(7));
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn packet_payload_stays_checked_across_escape_and_reentry() -> Result<()> {
+    let image = packets_image()?;
+    for storage in [Storage::Uniform, Storage::Specialized] {
+        let mut vm = image.with_dispatch(Dispatch::Indexed, true);
+        vm.registry.storage = storage;
+        let xs = list(&mut vm.store, vec![Int(7)])?;
+        let fallback = list(&mut vm.store, vec![])?;
+        let packet = vm.call("wrap", &[xs])?;
+        vm.store.slots().push(packet);
+        let view = vm.call("take", &[packet, fallback])?;
+        vm.store.slots().push(view);
+        assert_ne!(view, xs);
+        assert_eq!(vm.call("change", &[view, Int(42)])?, Int(42));
+        assert_eq!(vm.call("fetch", &[xs])?, Int(42));
+        assert!(message(vm.call("change", &[view, Text("bad")]).unwrap_err()).contains("write[0]"));
+        vm.call("change", &[xs, Text("bad")])?;
+        assert!(message(vm.call("fetch", &[view]).unwrap_err()).contains("read[0]"));
+        let calls = vm.registry.calls;
+        let err = message(vm.call("take", &[packet, fallback]).unwrap_err());
+        assert!(err.contains("unpack arg[0].Packed[0][0]"), "{err}");
+        assert_eq!(vm.registry.calls, calls);
+        vm.call("change", &[xs, Int(8)])?;
+        assert_eq!(vm.call("take", &[packet, fallback])?, view);
+
+        let fixed = vm.call("fixed", &[])?;
+        let child = vm.call("take", &[fixed, fallback])?;
+        vm.store.slots().push(child);
+        assert!(matches!(
+            vm.store.heap.get(child.id())?,
+            Object::FixedList { .. }
+        ));
+        assert!(
+            message(vm.call("change", &[child, Text("bad")]).unwrap_err()).contains("write[0]")
+        );
+        assert_eq!(vm.call("fetch", &[child])?, Int(13));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn packet_payload_aliases_share_argument_preflight() -> Result<()> {
+    let image = packets_image()?;
+    let mut vm = image.instantiate();
+    let xs = list(&mut vm.store, vec![])?;
+    let other = list(&mut vm.store, vec![])?;
+    let packet = vm.call("wrap", &[xs])?;
+    vm.store.slots().push(packet);
+    let calls = vm.registry.calls;
+    let err = message(vm.call("clash", &[packet, xs]).unwrap_err());
+    assert!(
+        err.contains(
+            "alias conflict: withOther arg[0].Packed[0] List[Int] vs withOther arg[1] List[String]"
+        ),
+        "{err}"
+    );
+    assert_eq!(vm.registry.calls, calls);
+    assert_eq!(vm.call("clash", &[packet, other])?, Int(1));
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn packet_traces_its_payload_and_releases_an_unrooted_cycle() -> Result<()> {
+    let image = packets_image()?;
+    for engine in [Engine::Explicit, Engine::Recursive] {
+        let mut vm = image.with_engine(engine, true);
+        let xs = list(&mut vm.store, vec![Int(7)])?;
+        let packet = vm.call("wrap", &[xs])?;
+        *vm.store.slots() = vec![packet];
+        vm.store.collect(Unit)?;
+        assert_eq!(vm.store.heap.len(), 3);
+        let path = vm
+            .store
+            .heap
+            .mark(&vm.store.roots, Unit)?
+            .path(xs.id())
+            .unwrap();
+        eprintln!("{engine:?} packet: {path}");
+        assert!(path.contains("payload[0]") && path.contains("target"));
+        let fallback = list(&mut vm.store, vec![])?;
+        let view = vm.call("take", &[packet, fallback])?;
+        *vm.store.slots() = vec![view];
+        assert_eq!(vm.store.collect(Unit)?, 2); // packet and fallback
+        assert!(matches!(
+            vm.store.heap.get(packet.id()),
+            Err(Fault::Stale(_))
+        ));
+        assert_eq!(vm.call("fetch", &[view])?, Int(7));
+
+        // A dynamic alias can create an ill-typed cycle. The collector
+        // still traces physical edges, independently of contract checks.
+        let cycle = vm.call("wrap", &[xs])?;
+        *vm.store.slots() = vec![cycle];
+        vm.call("change", &[xs, cycle])?;
+        vm.store.collect(Unit)?;
+        assert_eq!(vm.store.heap.len(), 3);
+        vm.store.slots().clear();
+        assert_eq!(vm.store.collect(Unit)?, 3);
+        assert_eq!(vm.store.heap.len(), 0);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn wrong_packet_constructor_rejected_before_initialization() -> Result<()> {
+    let mut image = packets_image()?;
+    let symbol = |p: &TypedProto| {
+        p.code
+            .iter()
+            .find(|w| **w >> 24 == t::NEW_ADT)
+            .unwrap()
+            .to_be_bytes()[2]
+    };
+    let foreign = symbol(
+        image
+            .core
+            .functions
+            .iter()
+            .find(|p| p.name == "packOther")
+            .unwrap(),
+    );
+    let p = std::rc::Rc::make_mut(
+        image
+            .core
+            .functions
+            .iter_mut()
+            .find(|p| p.name == "pack")
+            .unwrap(),
+    );
+    assert_ne!(symbol(p), foreign);
+    let word = p.code.iter_mut().find(|w| **w >> 24 == t::NEW_ADT).unwrap();
+    *word = (*word & !0xff00) | (u32::from(foreign) << 8);
+    let mut vm = image.instantiate();
+    let err = message(vm.call("empty", &[]).unwrap_err());
+    assert!(
+        err.contains("constructor and destination declaration disagree")
+            && err.contains("packets:5:"),
+        "{err}"
+    );
+    assert!(vm.registry.bindings.is_none());
+    assert_eq!(vm.registry.initializations, 0);
+    assert_eq!(vm.store.heap.len(), 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn packet_roundtrip_matches_production_typed_vm() -> Result<()> {
+    use crate::{Module, Signature, Value as Host};
+    let image = packets_image()?;
+    let mut vm = image.instantiate();
+    let mut reference = Module::load(&fixture("packets.obc"))
+        .unwrap()
+        .instantiate()
+        .unwrap();
+    let f = reference
+        .bind(
+            "roundtrip",
+            &Signature {
+                params: vec![Type::List(Box::new(Type::Int))],
+                result: Type::Int,
+            },
+        )
+        .unwrap();
+    for n in [7, 0, -42] {
+        let xs = list(&mut vm.store, vec![Int(n)])?;
+        let Int(result) = vm.call("round", &[xs])? else {
+            panic!("expected Int")
+        };
+        let expected = reference
+            .call(&f, &[Host::List(vec![Host::Int(n.into())])])
+            .unwrap();
+        assert_eq!(Host::Int(result.into()), expected);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn packet_opcodes_protect_fields_independently_of_argument_checks() -> Result<()> {
+    let image = packets_image()?;
+    let mut vm = image.instantiate();
+    image.bind(&mut vm.store, &mut vm.registry)?;
+    let xs = list(&mut vm.store, vec![Int(5)])?;
+    let fallback = list(&mut vm.store, vec![])?;
+    // Enter typed frames directly so argument conversion cannot hide a
+    // missing NEW_ADT wrapper or catch the bad element before ADT_FIELD.
+    let run = |vm: &mut Instance<'_>, name: &str, args: &[Value]| {
+        let index = image
+            .core
+            .functions
+            .iter()
+            .position(|p| p.name == name)
+            .unwrap();
+        vm.registry.engine.run(
+            &mut vm.store,
+            &image.core,
+            vm.registry.bindings.as_ref().unwrap(),
+            Some(index),
+            args,
+        )
+    };
+    let packet = run(&mut vm, "pack", &[xs])?;
+    vm.store.slots().push(packet);
+    let Object::Adt { payload, .. } = vm.store.heap.get(packet.id())? else {
+        panic!("expected packet")
+    };
+    assert!(
+        matches!(vm.store.heap.get(payload[0].id())?, Object::View { target,.. } if *target == xs.id())
+    );
+    vm.call("change", &[xs, Text("bad")])?;
+    let err = message(run(&mut vm, "unpack", &[packet, fallback]).unwrap_err());
+    assert!(
+        err.contains("Packed[0][0]") && err.contains("packets:10:"),
+        "{err}"
+    );
+    assert_eq!(vm.store.roots.stack.len(), 1);
+    vm.call("change", &[xs, Int(6)])?;
+    let child = run(&mut vm, "unpack", &[packet, fallback])?;
+    assert_eq!(vm.call("fetch", &[child])?, Int(6));
+    Ok(())
+}

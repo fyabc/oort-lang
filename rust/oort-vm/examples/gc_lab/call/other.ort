@@ -1,0 +1,3 @@
+#lang oort-core
+enum Packet[T] { Vacant, Packed(item: T) }
+def packOther(xs: List[Int]) -> Packet[List[Int]] { Packed(xs) }

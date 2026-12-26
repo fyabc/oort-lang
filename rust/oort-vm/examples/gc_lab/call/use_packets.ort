@@ -1,0 +1,15 @@
+#lang oort-object
+from "./packets" import pack, unpack, fromOther, vacantInts, vacantStrings, withOther, roundtrip, fixedPacket
+def wrap(xs) { pack(xs) }
+def foreign(xs) { fromOther(xs) }
+def empty() { vacantInts() }
+def strings() { vacantStrings() }
+def fixed() { fixedPacket() }
+def take(p, fallback) { unpack(p, fallback) }
+def clash(p, xs) { withOther(p, xs) }
+def round(xs) { roundtrip(xs) }
+def fetch(xs) { xs[0] }
+def change(xs, value) {
+    xs[0] = value
+    xs[0]
+}

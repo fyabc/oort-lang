@@ -1,0 +1,18 @@
+#lang oort-core
+import "./other"
+
+enum Packet[T] { Vacant, Packed(item: T) }
+def pack(xs: List[Int]) -> Packet[List[Int]] { Packed(xs) }
+def vacantInts() -> Packet[List[Int]] { Vacant }
+def vacantStrings() -> Packet[List[String]] { Vacant }
+def unpack(p: Packet[List[Int]], fallback: List[Int]) -> List[Int] {
+    match p {
+        Packed(xs) => xs,
+        Vacant => fallback,
+    }
+}
+def fixedPacket() -> Packet[List[Int]] { Packed([13]) }
+def withOther(p: Packet[List[Int]], other: List[String]) -> Int { 1 }
+
+def fromOther(xs: List[Int]) -> other.Packet[List[Int]] { other.packOther(xs) }
+def roundtrip(xs: List[Int]) -> Int { unpack(pack(xs), xs)[0] }

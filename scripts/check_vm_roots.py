@@ -11,6 +11,7 @@ from rust_vm_check import (
     ROOT,
     TYPED_DIFF_PROGRAMS,
     build_linked_program,
+    compile_files_to_bundle,
     compile_to_linked_bundle,
     compile_to_obc,
     compile_to_typed_obc,
@@ -109,6 +110,11 @@ def main() -> None:
         compile_to_obc((fixtures / "caller.ort").read_text(encoding="utf-8"), work / "caller.obc")
         source = (fixtures / "lib.ort").read_text(encoding="utf-8")
         write_linked_bundle(build_linked_program(source, "lib.ort"), work / "lib.obc")
+        if not (args.dispatch_bench or args.slots_bench):
+            compile_to_obc(
+                (fixtures / "use_packets.ort").read_text(encoding="utf-8"), work / "use_packets.obc"
+            )
+            compile_files_to_bundle(fixtures / "packets.ort", work / "packets.obc")
         for flags in builds:
             subprocess.run(
                 [

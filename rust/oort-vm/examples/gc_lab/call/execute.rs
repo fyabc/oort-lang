@@ -22,6 +22,9 @@ pub(super) fn supported(p: &TypedProto) -> bool {
         | t::STORE_L
         | t::MOVE
         | t::RET
+        | t::NEW_ADT
+        | t::ADT_TAG
+        | t::ADT_FIELD
         | t::NEW_LIST
         | t::FRESH_CELL
         | t::SLICE
@@ -69,7 +72,7 @@ impl Code<'_> {
 }
 
 impl Store {
-    fn read(&self, reg: usize) -> Value {
+    pub(super) fn read(&self, reg: usize) -> Value {
         self.roots.stack.last().unwrap().slots.read(reg)
     }
 
@@ -392,6 +395,16 @@ impl<'a> Frame<'a> {
                 t::SET_ITEM => {
                     let (base, index, value) = (s.read(a), s.read(b), s.read(c));
                     contracts::write(s, base, index, value)?;
+                }
+                t::NEW_ADT => {
+                    let ctor = packets::constructor(code.module, p, b, c)?;
+                    let packet = ctor.build(s, a)?;
+                    s.write(c, packet)?;
+                }
+                t::ADT_TAG | t::ADT_FIELD => {
+                    let field = (word >> 24 == t::ADT_FIELD).then_some(c);
+                    let value = packets::project(s, s.read(b), p, b, field, a)?;
+                    s.write(a, value)?;
                 }
                 t::NEW_LIST => {
                     let items: Vec<_> = (a..a + b).map(|i| s.read(i)).collect();

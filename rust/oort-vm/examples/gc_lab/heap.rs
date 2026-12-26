@@ -52,6 +52,12 @@ pub enum Object {
         #[allow(dead_code)]
         element: Option<Box<Type>>,
     },
+    #[allow(dead_code)] // Immutable typed packets in the call lab.
+    Adt {
+        ty: Box<Type>,
+        tag: u16,
+        payload: Vec<Value>,
+    },
     Class {
         methods: Vec<Value>,
     },
@@ -86,6 +92,7 @@ impl Object {
             Self::View { .. } => "checked view",
             Self::Slice(_) => "slice",
             Self::Iterator { .. } => "iterator",
+            Self::Adt { .. } => "adt",
             Self::Class { .. } => "class",
             Self::Method { .. } => "method",
             Self::Cell(_) => "cell",
@@ -99,6 +106,7 @@ impl Object {
             Self::View { target, .. } => ("", &[][..], Some(("target", *target))),
             Self::Slice(_) => ("", &[], None),
             Self::Iterator { items, .. } => ("snapshot", items, None),
+            Self::Adt { payload, .. } => ("payload", payload, None),
             Self::Class { methods } => ("method", methods, None),
             Self::Method { owner } => ("", &[][..], Some(("defining_type", *owner))),
             Self::Cell(value) => ("contents", std::slice::from_ref(value), None),
