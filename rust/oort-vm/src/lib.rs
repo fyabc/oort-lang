@@ -19,6 +19,19 @@
 //!     }).collect()
 //! }
 //! ```
+// One boundary for guest heap objects built by the interpreters. Outside
+// library tests this expands to the original constructor expression.
+macro_rules! guest_alloc {
+    ($site:literal, $new:expr $(,)?) => {{
+        #[cfg(test)]
+        $crate::root_audit::before_alloc($site);
+        let value = $new;
+        #[cfg(test)]
+        $crate::root_audit::allocated($site, &value);
+        value
+    }};
+}
+
 mod disasm;
 #[allow(dead_code)] // The dynamic VM currently executes a subset of spec 13.
 mod obc;

@@ -433,19 +433,24 @@ pub(crate) fn typed_slice(
     }
     match container {
         TypedValue::List(items) => {
-            let items = items.borrow();
-            let values = range(items.len())?
-                .indices()
-                .map(|i| items[i].clone())
-                .collect();
-            Ok(TypedValue::List(Rc::new(RefCell::new(values))))
+            let values = {
+                let items = items.borrow();
+                range(items.len())?
+                    .indices()
+                    .map(|i| items[i].clone())
+                    .collect()
+            };
+            Ok(guest_alloc!(
+                "typed.slice_list",
+                TypedValue::List(Rc::new(RefCell::new(values)))
+            ))
         }
         TypedValue::Tuple(items) => {
-            let values = range(items.len())?
-                .indices()
-                .map(|i| items[i].clone())
-                .collect();
-            Ok(TypedValue::Tuple(values))
+            let range = range(items.len())?;
+            Ok(guest_alloc!(
+                "typed.slice_tuple",
+                TypedValue::Tuple(range.indices().map(|i| items[i].clone()).collect())
+            ))
         }
         TypedValue::Str(text) => {
             let chars: Vec<char> = text.chars().collect();
@@ -523,7 +528,12 @@ pub(crate) fn typed_set_op(op: u32, left: &TypedValue, right: &TypedValue) -> TR
             }
         }
     }
-    Ok(TypedValue::Set(Rc::new(RefCell::new(result))))
+    // The slow path must be able to scan both inputs, even for a | a.
+    drop((left, right));
+    Ok(guest_alloc!(
+        "typed.set_op",
+        TypedValue::Set(Rc::new(RefCell::new(result)))
+    ))
 }
 
 /// Set subset/superset comparisons (OP 0031 C7).
@@ -619,7 +629,10 @@ pub(crate) fn typed_list_concat(left: &TypedValue, right: &TypedValue) -> TResul
     };
     let mut values = left.borrow().clone();
     values.extend(right.borrow().iter().cloned());
-    Ok(TypedValue::List(Rc::new(RefCell::new(values))))
+    Ok(guest_alloc!(
+        "typed.concat",
+        TypedValue::List(Rc::new(RefCell::new(values)))
+    ))
 }
 
 /// Stabilize scalar sorting like Python: NaN compares equal to everything, so
@@ -777,10 +790,10 @@ pub(crate) fn open_iterator(value: &TypedValue) -> TResult<TypedValue> {
             .collect(),
         _ => return Err("typed value is not iterable".into()),
     };
-    Ok(TypedValue::Iterator(Rc::new(RefCell::new(TypedIterator {
-        values,
-        index: 0,
-    }))))
+    Ok(guest_alloc!(
+        "typed.iterator",
+        TypedValue::Iterator(Rc::new(RefCell::new(TypedIterator { values, index: 0 })))
+    ))
 }
 
 pub(crate) fn iterator_next(value: &TypedValue) -> TResult<(TypedValue, bool)> {

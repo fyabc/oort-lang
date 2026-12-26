@@ -60,9 +60,20 @@ def take(xs: List[List[Int]], i: Int) -> List[Int] {
 def main() -> None:
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        compile_to_obc(DIFF_PROGRAMS["counter"], work / "dynamic.obc")
+        compile_to_obc(
+            DIFF_PROGRAMS["counter"]
+            + "\ndef items() { range(3) }\nfor i in items() { print(i) }\n",
+            work / "dynamic.obc",
+        )
         compile_to_typed_obc(ITERATOR, work / "iterator.obc")
-        for name in ("bound_key", "capturing_closures", "sets_dicts", "adts"):
+        for name in (
+            "bound_key",
+            "capturing_closures",
+            "sets_dicts",
+            "adts",
+            "collection_surface",
+            "ordering",
+        ):
             compile_to_linked_bundle(TYPED_DIFF_PROGRAMS[f"typed_{name}"], work / f"{name}.obc")
         compile_to_linked_bundle(NESTED, work / "nested.obc")
         compile_to_linked_bundle(NESTED.replace("{ n }", "{ 6 // (n - 1) }"), work / "error.obc")

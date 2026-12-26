@@ -156,6 +156,52 @@ struct Report {
     kinds: HashSet<&'static str>,
     gaps: Vec<String>,
     samples: Vec<Sample>,
+    allocations: HashMap<&'static str, usize>,
+    missing_inputs: Vec<String>,
+    unpublished: Vec<&'static str>,
+}
+
+impl Report {
+    fn describe(&self, name: &str, omit: Option<&str>) {
+        eprintln!(
+            "{name} omit={omit:?}    {} polls, {} allocations, {} gaps, {} missing inputs, {} unpublished",
+            self.polls,
+            self.allocations.values().sum::<usize>(),
+            self.gaps.len(),
+            self.missing_inputs.len(),
+            self.unpublished.len()
+        );
+    }
+
+    fn check(&self, name: &str) {
+        assert!(self.gaps.is_empty(), "{name}: {:?}", self.gaps);
+        assert!(
+            self.missing_inputs.is_empty(),
+            "{name}: {:?}",
+            self.missing_inputs
+        );
+        assert!(
+            self.unpublished.is_empty(),
+            "{name}: {:?}",
+            self.unpublished
+        );
+    }
+
+    // T6 counts logical allocations independently at the instruction level.
+    fn typed_counts(&self) -> crate::Allocations {
+        let n = |site: &str| self.allocations.get(site).copied().unwrap_or(0) as u64;
+        crate::Allocations {
+            lists: n("typed.list") + n("typed.slice_list") + n("typed.concat") + n("typed.sorted"),
+            tuples: n("typed.tuple") + n("typed.slice_tuple"),
+            sets: n("typed.set") + n("typed.set_op"),
+            dicts: n("typed.dict"),
+            adts: n("typed.adt"),
+            objects: n("typed.object"),
+            iterators: n("typed.iterator"),
+            closures: n("typed.closure"),
+            cells: n("typed.cell") + n("typed.fresh_cell"),
+        }
+    }
 }
 
 struct Sample {
@@ -167,6 +213,8 @@ struct Sample {
 #[derive(Default)]
 struct Audit {
     scopes: Vec<(String, Links)>,
+    globals: Links,
+    pending: Option<(&'static str, Node)>,
     // Keep the Weak control blocks until the end to distinguish address reuse.
     known: HashMap<usize, Node>,
     live: HashSet<usize>,
@@ -180,6 +228,9 @@ impl Audit {
         for (i, (name, links)) in self.scopes.iter().enumerate() {
             if self.omit == Some(name.as_str())
                 || (self.omit == Some("suspended") && i + 1 < self.scopes.len())
+                || (self.omit == Some("partial class")
+                    && point == "dynamic.method"
+                    && name == "build class")
             {
                 continue;
             }
@@ -187,6 +238,7 @@ impl Audit {
                 queue.push_back((format!("{name}[{i}].{label}"), node.clone()));
             }
         }
+        queue.extend(self.globals.0.iter().cloned());
         queue.extend(
             extra
                 .0
@@ -211,6 +263,13 @@ impl Audit {
                 queue.push_back((format!("{path}.{field}"), child));
             }
             paths.push(path);
+        }
+        // The constructor's temporary must be published before the next
+        // poll. Checking its identity must not itself make it reachable.
+        if let Some((site, node)) = self.pending.take() {
+            if !live.contains(&node.key) {
+                self.report.unpublished.push(site);
+            }
         }
         self.live = live;
         self.report.polls += 1;
@@ -251,12 +310,73 @@ pub(crate) fn register(name: &str, roots: impl FnOnce(&mut Links)) -> Scope {
     }))
 }
 
-pub(crate) fn poll(point: &'static str, extra: impl FnOnce(&mut Links)) {
+pub(crate) fn poll(
+    point: &'static str,
+    globals: impl FnOnce(&mut Links),
+    extra: impl FnOnce(&mut Links),
+) {
     ACTIVE.with_borrow_mut(|a| {
         if let Some(audit) = a {
+            audit.globals.0.clear();
+            globals(&mut audit.globals);
             let mut links = Links::default();
             extra(&mut links);
             audit.walk(point, links);
+        }
+    });
+}
+
+pub(crate) fn before_alloc(site: &'static str) {
+    ACTIVE.with_borrow_mut(|a| {
+        if let Some(audit) = a {
+            // STORE_G never allocates a guest object. The last instruction
+            // boundary (or callback exit) supplies the current global slots.
+            // The graph reachable from those slots is walked afresh.
+            audit.walk(site, Links::default());
+            *audit.report.allocations.entry(site).or_default() += 1;
+        }
+    });
+}
+
+pub(crate) trait Allocation {
+    fn link(&self, links: &mut Links);
+}
+
+impl Allocation for T {
+    fn link(&self, links: &mut Links) {
+        links.typed("new", self);
+    }
+}
+impl Allocation for D {
+    fn link(&self, links: &mut Links) {
+        links.dynamic("new", self);
+    }
+}
+impl Allocation for Rc<crate::vm::TypeObj> {
+    fn link(&self, links: &mut Links) {
+        links.dynamic("new", &D::Type(self.clone()));
+    }
+}
+
+pub(crate) fn allocated(site: &'static str, value: &impl Allocation) {
+    ACTIVE.with_borrow_mut(|a| {
+        if let Some(audit) = a {
+            let mut links = Links::default();
+            value.link(&mut links);
+            assert_eq!(links.0.len(), 1, "{site} must create one guest object");
+            let (_, node) = links.0.pop().unwrap();
+            // Read the actual payload after construction, then check each
+            // child against the pre-allocation mark, before publishing it.
+            (node.expand)(&mut links);
+            for (field, child) in links.0 {
+                if !audit.live.contains(&child.key) {
+                    audit
+                        .report
+                        .missing_inputs
+                        .push(format!("{site}.{field}/{}", child.kind));
+                }
+            }
+            assert!(audit.pending.replace((site, node)).is_none());
         }
     });
 }
@@ -291,7 +411,23 @@ fn observe<R>(omit: Option<&'static str>, body: impl FnOnce() -> R) -> (R, Repor
     let result = body();
     let audit = ACTIVE.take().unwrap();
     assert!(audit.scopes.is_empty());
+    assert!(audit.pending.is_none(), "missing final publication check");
     (result, audit.report)
+}
+
+#[test]
+fn allocation_checks_cover_values_that_never_appear_at_instruction_boundaries() {
+    let (_, report) = observe(None, || {
+        // Neither the unregistered input nor the discarded result would
+        // cause an ordinary gap: neither has ever been seen from a root.
+        let item = T::List(Rc::new(RefCell::new(vec![])));
+        let value = guest_alloc!("typed.list", T::List(Rc::new(RefCell::new(vec![item]))));
+        poll("next", |_| {}, |_| {});
+        drop(value);
+    });
+    assert!(report.gaps.is_empty());
+    assert_eq!(report.missing_inputs, ["typed.list.R0/list"]);
+    assert_eq!(report.unpublished, ["typed.list"]);
 }
 
 #[test]
@@ -300,13 +436,13 @@ fn suspension_holds_no_strong_reference_and_rereads_mutations() {
     let xs = Rc::new(RefCell::new(vec![T::List(inner.clone())]));
     let (_, report) = observe(None, || {
         let _guard = register("caller", |out| out.typed("R0", &T::List(xs.clone())));
-        poll("before", |_| {});
+        poll("before", |_| {}, |_| {});
         assert_eq!(Rc::strong_count(&xs), 1);
         assert_eq!(Rc::strong_count(&inner), 2);
         xs.borrow_mut().clear();
-        poll("after", |_| {});
+        poll("after", |_| {}, |_| {});
         xs.borrow_mut().push(T::List(inner.clone()));
-        poll("unprotected", |_| {});
+        poll("unprotected", |_| {}, |_| {});
     });
     assert_eq!(report.samples[1].paths.len(), 1);
     assert_eq!(report.gaps.len(), 1);
@@ -315,19 +451,28 @@ fn suspension_holds_no_strong_reference_and_rereads_mutations() {
 #[test]
 #[ignore = "run uv run --frozen python scripts/check_vm_roots.py to compile the fixtures"]
 fn real_bytecode() {
-    use crate::{Module, Program, Value};
+    use crate::{Module, Program};
     let dir = std::path::PathBuf::from(std::env::var_os("OORT_AUDIT_FIXTURES").unwrap());
     let load = |name: &str| std::fs::read(dir.join(format!("{name}.obc"))).unwrap();
-    let run = |name: &str, omit| {
+    let mut sites = HashSet::new();
+    let mut run = |name: &str, omit| {
         let program = Program::from_bytes(&load(name)).unwrap();
-        let (result, report) = observe(omit, || program.run(false));
-        eprintln!(
-            "{name} omit={omit:?}    {} polls, {} gaps",
-            report.polls,
-            report.gaps.len()
-        );
+        let typed = program.is_typed();
+        let mut stats = crate::ExecutionStats::default();
+        let (result, report) = observe(omit, || {
+            if typed {
+                program.run_with_stats(false, &mut stats)
+            } else {
+                program.run(false)
+            }
+        });
+        report.describe(name, omit);
         if omit.is_none() {
-            assert!(report.gaps.is_empty(), "{name}: {:?}", report.gaps);
+            report.check(name);
+            sites.extend(report.allocations.keys().copied());
+            if typed {
+                assert_eq!(report.typed_counts(), stats.allocations, "{name} T6 counts");
+            }
         }
         assert_eq!(report.samples.last().unwrap().point, "main exit");
         assert!(report.samples.last().unwrap().scopes.is_empty());
@@ -339,6 +484,8 @@ fn real_bytecode() {
         ("capturing_closures", &["closure", "cell"]),
         ("sets_dicts", &["dict", "set"]),
         ("adts", &["adt"]),
+        ("collection_surface", &["tuple", "list", "set"]),
+        ("ordering", &["list"]),
     ] {
         let (result, report) = run(name, None);
         result.unwrap();
@@ -353,6 +500,12 @@ fn real_bytecode() {
                     && s.paths.iter().any(|p| p.starts_with("constructor["))));
         }
     }
+    let (result, negative) = run("dynamic", Some("partial class"));
+    result.unwrap();
+    assert!(negative
+        .missing_inputs
+        .iter()
+        .any(|p| p == "dynamic.method.defining_type/class"));
     let (result, report) = run("iterator", None);
     assert_eq!(result.unwrap(), "312");
     assert!(report
@@ -386,12 +539,17 @@ fn real_bytecode() {
         .any(|s| s.point == "call exit" && s.paths.iter().any(|p| p == "return/list")));
     let (faulty, negative) = run("nested", Some("native.sorted"));
     assert_eq!(faulty, result);
+    assert!(negative
+        .missing_inputs
+        .iter()
+        .any(|p| p.starts_with("typed.sorted.")));
     assert!(
         !negative.gaps.is_empty(),
         "dropping the native snapshot must be detected"
     );
     let (faulty, negative) = run("nested", Some("return"));
     assert_eq!(faulty, result);
+    assert!(negative.unpublished.contains(&"typed.sorted"));
     assert!(
         !negative.gaps.is_empty(),
         "dropping return protection must be detected"
@@ -400,7 +558,42 @@ fn real_bytecode() {
     assert!(err.unwrap_err().contains("zero"));
     assert!(report.samples.last().unwrap().paths.is_empty());
 
-    let module = Module::load(&load("host")).unwrap();
+    check_coverage(&sites);
+    check_host(&Module::load(&load("host")).unwrap());
+}
+
+fn check_coverage(sites: &HashSet<&str>) {
+    for site in [
+        "dynamic.range",
+        "dynamic.instance",
+        "dynamic.function",
+        "dynamic.iterator",
+        "dynamic.class",
+        "dynamic.method",
+        "dynamic.bound",
+        "typed.cell",
+        "typed.fresh_cell",
+        "typed.closure",
+        "typed.object",
+        "typed.adt",
+        "typed.list",
+        "typed.tuple",
+        "typed.set",
+        "typed.dict",
+        "typed.iterator",
+        "typed.slice_list",
+        "typed.slice_tuple",
+        "typed.set_op",
+        "typed.concat",
+        "typed.sorted",
+    ] {
+        assert!(sites.contains(site), "unexercised allocation site {site}");
+    }
+    eprintln!("{} allocation sites exercised", sites.len());
+}
+
+fn check_host(module: &crate::Module) {
+    use crate::Value;
     let (_, host) = observe(None, || {
         let mut instance = module.instantiate().unwrap();
         let sig = &module
@@ -420,7 +613,7 @@ fn real_bytecode() {
             Value::List(vec![int(7), int(4)])
         );
     });
-    assert!(host.gaps.is_empty(), "{:?}", host.gaps);
+    host.check("host");
     assert!(host
         .samples
         .iter()
@@ -437,5 +630,5 @@ fn real_bytecode() {
             .count(),
         2
     );
-    eprintln!("host    {} polls, 0 gaps", host.polls);
+    host.describe("host", None);
 }

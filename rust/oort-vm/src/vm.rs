@@ -25,14 +25,19 @@ pub type Globals = HashMap<String, Value>;
 
 #[cfg(test)]
 fn poll(globals: &Globals, point: &'static str, result: Option<&Value>) {
-    root_audit::poll(point, |out| {
-        for (name, value) in globals {
-            out.dynamic(&format!("global.{name}"), value);
-        }
-        if let Some(value) = result {
-            out.dynamic("return", value);
-        }
-    });
+    root_audit::poll(
+        point,
+        |out| {
+            for (name, value) in globals {
+                out.dynamic(&format!("global.{name}"), value);
+            }
+        },
+        |out| {
+            if let Some(value) = result {
+                out.dynamic("return", value);
+            }
+        },
+    );
 }
 
 /// A dynamic (kind=0) runtime value.
@@ -601,7 +606,10 @@ fn call_native(f: NativeFn, args: &[Value], start: Instant) -> VResult<Value> {
                 values.push(Value::Int(i));
                 i += step;
             }
-            Ok(Value::List(Rc::new(RefCell::new(values))))
+            Ok(guest_alloc!(
+                "dynamic.range",
+                Value::List(Rc::new(RefCell::new(values)))
+            ))
         }
     }
 }
@@ -634,10 +642,13 @@ fn invoke<const TRACE: bool>(
             invoke_with_this::<TRACE>(module, globals, &target, args, Some(this), start)
         }
         Value::Type(t) => {
-            let instance = Value::Instance(Rc::new(Instance {
-                ty: Rc::clone(t),
-                fields: RefCell::new(HashMap::new()),
-            }));
+            let instance = guest_alloc!(
+                "dynamic.instance",
+                Value::Instance(Rc::new(Instance {
+                    ty: Rc::clone(t),
+                    fields: RefCell::new(HashMap::new()),
+                }))
+            );
             // End the method-table borrow before reentering the interpreter.
             let init = t.methods.borrow().get("__init__").cloned();
             if let Some(init) = init {
@@ -791,10 +802,13 @@ fn execute<const TRACE: bool>(
                 }
                 DEF_FUN => {
                     let fproto = &module.functions[bx];
-                    let closure = Value::Closure(Rc::new(Closure {
-                        proto_index: bx,
-                        defining_type: None,
-                    }));
+                    let closure = guest_alloc!(
+                        "dynamic.function",
+                        Value::Closure(Rc::new(Closure {
+                            proto_index: bx,
+                            defining_type: None,
+                        }))
+                    );
                     globals.insert(fproto.name.clone(), closure);
                 }
                 ADD | SUB | MUL | DIV | FLOORDIV | MOD | EQ | NE | LT | LE | GT | GE => {
@@ -832,8 +846,10 @@ fn execute<const TRACE: bool>(
                             .collect(),
                         _ => return Err(format!("'{}' is not iterable", type_name(&regs[b]))),
                     };
-                    regs[a] =
-                        Value::Iterator(Rc::new(RefCell::new(IterState { values, index: 0 })));
+                    regs[a] = guest_alloc!(
+                        "dynamic.iterator",
+                        Value::Iterator(Rc::new(RefCell::new(IterState { values, index: 0 })))
+                    );
                 }
                 ITER_NEXT => {
                     let iter = match &regs[b] {
@@ -858,10 +874,13 @@ fn execute<const TRACE: bool>(
                     if spec.base_count != 0 || spec.has_metaclass {
                         return Err("inheritance/metaclass not supported in spike".into());
                     }
-                    let ty = Rc::new(TypeObj {
-                        name: spec.name.clone(),
-                        methods: RefCell::new(HashMap::new()),
-                    });
+                    let ty = guest_alloc!(
+                        "dynamic.class",
+                        Rc::new(TypeObj {
+                            name: spec.name.clone(),
+                            methods: RefCell::new(HashMap::new()),
+                        })
+                    );
                     for (name, index) in &spec.methods {
                         #[cfg(test)]
                         let _class = root_audit::register("build class", |out| {
@@ -869,10 +888,13 @@ fn execute<const TRACE: bool>(
                         });
                         #[cfg(test)]
                         poll(globals, "method", None);
-                        let closure = Value::Closure(Rc::new(Closure {
-                            proto_index: *index as usize,
-                            defining_type: Some(Rc::clone(&ty)),
-                        }));
+                        let closure = guest_alloc!(
+                            "dynamic.method",
+                            Value::Closure(Rc::new(Closure {
+                                proto_index: *index as usize,
+                                defining_type: Some(Rc::clone(&ty)),
+                            }))
+                        );
                         ty.methods.borrow_mut().insert(name.clone(), closure);
                     }
                     regs[a] = Value::Type(ty);
@@ -971,11 +993,15 @@ fn get_attr(receiver: &Value, name: &str) -> VResult<Value> {
             if let Some(v) = inst.fields.borrow().get(name) {
                 return Ok(v.clone());
             }
-            if let Some(m) = inst.ty.methods.borrow().get(name) {
-                return Ok(Value::BoundMethod(Rc::new(BoundMethod {
-                    this: receiver.clone(),
-                    target: m.clone(),
-                })));
+            let method = inst.ty.methods.borrow().get(name).cloned();
+            if let Some(target) = method {
+                return Ok(guest_alloc!(
+                    "dynamic.bound",
+                    Value::BoundMethod(Rc::new(BoundMethod {
+                        this: receiver.clone(),
+                        target,
+                    }))
+                ));
             }
             Err(format!(
                 "'{}' object has no attribute '{name}'",

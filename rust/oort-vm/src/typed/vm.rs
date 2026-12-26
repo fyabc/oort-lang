@@ -131,12 +131,15 @@ impl GlobalTable {
 
     #[cfg(test)]
     fn poll(&self, point: &'static str, result: Option<&TypedValue>) {
-        root_audit::poll(point, |links| {
-            self.visit(links);
-            if let Some(value) = result {
-                links.typed("return", value);
-            }
-        });
+        root_audit::poll(
+            point,
+            |links| self.visit(links),
+            |links| {
+                if let Some(value) = result {
+                    links.typed("return", value);
+                }
+            },
+        );
     }
 
     fn from_module(module: &TypedModule) -> Self {
@@ -423,7 +426,10 @@ fn execute<const TRACE: bool>(
             #[cfg(test)]
             globals.poll("wrap cell", None);
             run.meter.record(|s| s.allocations.cells += 1);
-            registers[index] = TypedValue::Cell(Rc::new(RefCell::new(registers[index].clone())));
+            registers[index] = guest_alloc!(
+                "typed.cell",
+                TypedValue::Cell(Rc::new(RefCell::new(registers[index].clone())))
+            );
             run.meter
                 .observe(|log| log.alloc(&registers[index], Some(index)));
         }
@@ -508,11 +514,14 @@ fn execute<const TRACE: bool>(
                     // Snapshot the whole frame: captured slots are already cells,
                     // so the snapshot shares them; other slots are inert copies.
                     run.meter.record(|s| s.allocations.closures += 1);
-                    registers[a] = TypedValue::Closure(Rc::new(TypedClosure {
-                        index,
-                        snapshot: registers.to_vec(),
-                        parent: closure.cloned(),
-                    }));
+                    registers[a] = guest_alloc!(
+                        "typed.closure",
+                        TypedValue::Closure(Rc::new(TypedClosure {
+                            index,
+                            snapshot: registers.to_vec(),
+                            parent: closure.cloned(),
+                        }))
+                    );
                 }
                 LOAD_OUTER => {
                     let slot = closure_slot(closure, b, c)?;
@@ -534,7 +543,10 @@ fn execute<const TRACE: bool>(
                     // Loop entry: give each iteration its own cell so closures
                     // created earlier keep the binding they captured.
                     run.meter.record(|s| s.allocations.cells += 1);
-                    registers[a] = TypedValue::Cell(Rc::new(RefCell::new(TypedValue::Unit)));
+                    registers[a] = guest_alloc!(
+                        "typed.fresh_cell",
+                        TypedValue::Cell(Rc::new(RefCell::new(TypedValue::Unit)))
+                    );
                 }
                 MOVE => {
                     registers[a] = registers[b].clone();
@@ -657,12 +669,13 @@ fn execute<const TRACE: bool>(
                 NEW_LIST => {
                     let items = registers[a..a + b].to_vec();
                     run.meter.record(|s| s.allocations.lists += 1);
-                    registers[c] = TypedValue::List(Rc::new(RefCell::new(items)));
+                    registers[c] =
+                        guest_alloc!("typed.list", TypedValue::List(Rc::new(RefCell::new(items))));
                 }
                 NEW_TUPLE => {
                     let items = registers[a..a + b].to_vec();
                     run.meter.record(|s| s.allocations.tuples += 1);
-                    registers[c] = TypedValue::Tuple(Rc::from(items));
+                    registers[c] = guest_alloc!("typed.tuple", TypedValue::Tuple(Rc::from(items)));
                 }
                 NEW_ADT => {
                     let (_decl_index, ctor_index, ctor) = adt_constructor(adt_decls, b as u16)?;
@@ -686,12 +699,15 @@ fn execute<const TRACE: bool>(
                         return Err("typed ADT target is not an ADT type".into());
                     }
                     run.meter.record(|s| s.allocations.adts += 1);
-                    registers[c] = TypedValue::Adt(Rc::new(TypedAdt {
-                        type_,
-                        variant: ctor_index,
-                        variant_name: Rc::from(ctor.0.as_str()),
-                        payload: payload.into_boxed_slice(),
-                    }));
+                    registers[c] = guest_alloc!(
+                        "typed.adt",
+                        TypedValue::Adt(Rc::new(TypedAdt {
+                            type_,
+                            variant: ctor_index,
+                            variant_name: Rc::from(ctor.0.as_str()),
+                            payload: payload.into_boxed_slice(),
+                        }))
+                    );
                 }
                 ADT_TAG => {
                     let TypedValue::Adt(value) = &registers[b] else {
@@ -724,7 +740,8 @@ fn execute<const TRACE: bool>(
                         set_insert(&mut items, value.clone())?;
                     }
                     run.meter.record(|s| s.allocations.sets += 1);
-                    registers[c] = TypedValue::Set(Rc::new(RefCell::new(items)));
+                    registers[c] =
+                        guest_alloc!("typed.set", TypedValue::Set(Rc::new(RefCell::new(items))));
                 }
                 NEW_DICT => {
                     let mut entries = Vec::with_capacity(b);
@@ -734,7 +751,10 @@ fn execute<const TRACE: bool>(
                         dict_set(&mut entries, key, value)?;
                     }
                     run.meter.record(|s| s.allocations.dicts += 1);
-                    registers[c] = TypedValue::Dict(Rc::new(RefCell::new(entries)));
+                    registers[c] = guest_alloc!(
+                        "typed.dict",
+                        TypedValue::Dict(Rc::new(RefCell::new(entries)))
+                    );
                 }
                 GET_ITEM => {
                     let value = get_item(&registers[b], &registers[c])?;
@@ -1056,11 +1076,14 @@ fn call<const TRACE: bool>(
                 methods.insert(key.clone(), *index);
             }
             run.meter.record(|s| s.allocations.objects += 1);
-            let object = TypedValue::Object(Rc::new(TypedObject {
-                name: name.clone(),
-                methods,
-                slots: RefCell::default(),
-            }));
+            let object = guest_alloc!(
+                "typed.object",
+                TypedValue::Object(Rc::new(TypedObject {
+                    name: name.clone(),
+                    methods,
+                    slots: RefCell::default(),
+                }))
+            );
             run.meter.observe(|log| log.alloc(&object, None));
             Ok(object)
         }
@@ -1164,7 +1187,10 @@ fn call<const TRACE: bool>(
                 values = keyed.into_iter().map(|(_, v)| v).collect();
             }
             run.meter.record(|s| s.allocations.lists += 1);
-            let list = TypedValue::List(Rc::new(RefCell::new(values)));
+            let list = guest_alloc!(
+                "typed.sorted",
+                TypedValue::List(Rc::new(RefCell::new(values)))
+            );
             run.meter.observe(|log| log.alloc(&list, None));
             Ok(list)
         }
