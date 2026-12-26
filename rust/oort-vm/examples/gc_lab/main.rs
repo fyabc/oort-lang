@@ -11,6 +11,7 @@ mod store;
 mod tests;
 
 use heap::{Fault, Result};
+use oort_vm::Type;
 use roots::Value::{Int, Unit};
 use serde_json::{json, Value as Json};
 use store::Store;

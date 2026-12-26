@@ -790,12 +790,12 @@ def compile_to_typed_obc(source: str, path: Path) -> None:
     write_typed_obc(compile_typed_module(typed), path)
 
 
-def build_linked_program(source: str):
+def build_linked_program(source: str, module_id: str = "<string>"):
     ast = build_ast(source)
     module = lower_typed_module(ast)
     unit = TypedUnit(
         None,
-        "<string>",
+        module_id,
         ast,
         module,
         {function.hir.name for function in module.functions},

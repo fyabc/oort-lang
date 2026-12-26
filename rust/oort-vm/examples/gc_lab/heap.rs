@@ -3,7 +3,8 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::roots::{Roots, Value};
+use super::roots::{Roots, Value};
+use super::Type;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Id {
@@ -23,6 +24,8 @@ pub enum Fault {
     Foreign(Id),
     Stale(Id),
     Guest(&'static str),
+    #[allow(dead_code)] // Only constructed by the call lab in the library tests.
+    Boundary(String),
 }
 pub type Result<T> = std::result::Result<T, Fault>;
 
@@ -30,6 +33,16 @@ pub type Result<T> = std::result::Result<T, Fault>;
 #[derive(Debug)]
 pub enum Object {
     List(Vec<Value>),
+    #[allow(dead_code)] // Controlled call fixtures only.
+    FixedList {
+        items: Vec<Value>,
+        ty: Box<Type>,
+    },
+    #[allow(dead_code)]
+    View {
+        target: Id,
+        ty: Box<Type>,
+    },
     Iterator(Vec<Value>),
     Class {
         methods: Vec<Value>,
@@ -59,6 +72,8 @@ impl Object {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::List(_) => "list",
+            Self::FixedList { .. } => "fixed list",
+            Self::View { .. } => "checked view",
             Self::Iterator(_) => "iterator",
             Self::Class { .. } => "class",
             Self::Method { .. } => "method",
@@ -69,7 +84,8 @@ impl Object {
 
     pub fn edges(&self) -> impl Iterator<Item = (Field, Id)> + '_ {
         let (field, values, extra): (_, &[Value], _) = match self {
-            Self::List(v) => ("item", v, None),
+            Self::List(v) | Self::FixedList { items: v, .. } => ("item", v, None),
+            Self::View { target, .. } => ("", &[][..], Some(("target", *target))),
             Self::Iterator(v) => ("snapshot", v, None),
             Self::Class { methods } => ("method", methods, None),
             Self::Method { owner } => ("", &[][..], Some(("defining_type", *owner))),
@@ -237,6 +253,28 @@ impl Heap {
         Ok(self.arenas[index].insert(obj))
     }
 
+    // The call lab checks the contract first. Keep handle validation here,
+    // even for dynamic writes through an unconstrained alias.
+    #[allow(dead_code)]
+    pub fn set_list_item(&mut self, id: Id, index: usize, value: Value) -> Result<()> {
+        let arena = self.check(id)?;
+        if let Value::Ref(child) = value {
+            self.check(child)?;
+        }
+        let obj = self.arenas[arena].slots[id.slot]
+            .object
+            .as_deref_mut()
+            .unwrap();
+        let items = match obj {
+            Object::List(items) | Object::FixedList { items, .. } => items,
+            _ => return Err(Fault::Guest("invalid write target")),
+        };
+        *items
+            .get_mut(index)
+            .ok_or(Fault::Guest("index out of bounds"))? = value;
+        Ok(())
+    }
+
     pub fn replace(&mut self, id: Id, obj: Object) -> Result<()> {
         let index = self.check(id)?;
         self.validate(&obj)?;
@@ -367,8 +405,8 @@ fn trim_reuses_holes_and_tail_without_reviving_handles() -> Result<()> {
 
 #[test]
 fn split_handles_preserve_aliases_and_validate_before_either_sweep() -> Result<()> {
-    use crate::roots::{Kind, Scope};
-    let mut s = crate::Store::with_layout(false, Layout::Split);
+    use super::roots::{Kind, Scope};
+    let mut s = super::store::Store::with_layout(false, Layout::Split);
     s.roots
         .stack
         .push(Scope::new(Kind::Dynamic, "caller", vec![]));

@@ -26,6 +26,11 @@
 pub(crate) type TResult<T> = Result<T, String>;
 
 mod decode;
+// Test-only host for the controlled call experiment. The artifact readers
+// and opcode tables stay private to the VM.
+#[cfg(test)]
+#[path = "../../examples/gc_lab/call/mod.rs"]
+mod call_lab;
 pub(crate) mod embed;
 pub(crate) mod events;
 mod link;

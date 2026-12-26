@@ -1,6 +1,6 @@
 //! The only polling sites. A Rust local containing an Id never counts as a root.
-use crate::heap::{Heap, Id, Layout, Object, Result};
-use crate::roots::{Kind, Roots, Scope, Value};
+use super::heap::{Heap, Id, Layout, Object, Result};
+use super::roots::{Kind, Roots, Scope, Value};
 use serde_json::{json, Value as Json};
 
 pub struct Store {

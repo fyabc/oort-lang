@@ -1,12 +1,16 @@
 //! Physical roots only. No source types, borrowed slices or stack addresses.
 use std::collections::BTreeMap;
 
-use crate::heap::{Id, Result};
+use super::heap::{Id, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Value {
     Unit,
     Int(i64),
+    #[allow(dead_code)] // Static strings and bound exports in the call lab.
+    Text(&'static str),
+    #[allow(dead_code)]
+    Export(usize),
     Ref(Id),
 }
 

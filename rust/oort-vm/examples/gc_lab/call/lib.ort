@@ -1,0 +1,18 @@
+#lang oort-core
+def inspect(a: List[Int], b: List[Int]) -> Int {
+    a[0] = 99
+    b[0]
+}
+def fail(a: List[Int], n: Int) -> Int {
+    a[0] = 42
+    7 // n
+}
+def escape(rows: List[List[Int]]) -> List[Int] { rows[0] }
+val shared = [7]
+def fixed() -> List[Int] { shared }
+def conflict(a: List[Int], b: List[String]) -> Int { 1 }
+def nested(a: List[List[Int]], b: List[String]) -> Int { 2 }
+def swap(rows: List[List[Int]], x: List[Int]) -> List[Int] {
+    rows[0] = x
+    rows[0]
+}

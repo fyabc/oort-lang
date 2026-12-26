@@ -1,0 +1,14 @@
+#lang oort-object
+from "./lib" import inspect, fail, escape, conflict, nested, fixed, swap
+def run(x) { inspect(x, x) }
+def retry(x, n) { fail(x, n) }
+def keep(rows) { escape(rows) }
+def clash(a, b) { conflict(a, b) }
+def create() { fixed() }
+def deep(a, b) { nested(a, b) }
+def replace(rows, x) { swap(rows, x) }
+def fetch(xs) { xs[0] }
+def change(xs, y) {
+    xs[0] = y
+    xs[0]
+}

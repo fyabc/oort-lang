@@ -1,5 +1,6 @@
 """Compile real programs and run the test-only Rust root audit."""
 
+import argparse
 import os
 import subprocess
 import tempfile
@@ -9,9 +10,11 @@ from rust_vm_check import (
     DIFF_PROGRAMS,
     ROOT,
     TYPED_DIFF_PROGRAMS,
+    build_linked_program,
     compile_to_linked_bundle,
     compile_to_obc,
     compile_to_typed_obc,
+    write_linked_bundle,
 )
 
 NESTED = """#lang oort-core
@@ -57,37 +60,51 @@ def take(xs: List[List[Int]], i: Int) -> List[Int] {
 """
 
 
+def compile_root_cases(work: Path) -> None:
+    compile_to_obc(
+        DIFF_PROGRAMS["counter"] + "\ndef items() { range(3) }\nfor i in items() { print(i) }\n",
+        work / "dynamic.obc",
+    )
+    compile_to_typed_obc(ITERATOR, work / "iterator.obc")
+    for name in (
+        "bound_key",
+        "capturing_closures",
+        "sets_dicts",
+        "adts",
+        "collection_surface",
+        "ordering",
+    ):
+        compile_to_linked_bundle(TYPED_DIFF_PROGRAMS[f"typed_{name}"], work / f"{name}.obc")
+    compile_to_linked_bundle(NESTED, work / "nested.obc")
+    compile_to_linked_bundle(NESTED.replace("{ n }", "{ 6 // (n - 1) }"), work / "error.obc")
+    compile_to_linked_bundle(HOST, work / "host.obc")
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--calls-only", action="store_true", help="run just the shared-heap calls")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        compile_to_obc(
-            DIFF_PROGRAMS["counter"]
-            + "\ndef items() { range(3) }\nfor i in items() { print(i) }\n",
-            work / "dynamic.obc",
-        )
-        compile_to_typed_obc(ITERATOR, work / "iterator.obc")
-        for name in (
-            "bound_key",
-            "capturing_closures",
-            "sets_dicts",
-            "adts",
-            "collection_surface",
-            "ordering",
-        ):
-            compile_to_linked_bundle(TYPED_DIFF_PROGRAMS[f"typed_{name}"], work / f"{name}.obc")
-        compile_to_linked_bundle(NESTED, work / "nested.obc")
-        compile_to_linked_bundle(NESTED.replace("{ n }", "{ 6 // (n - 1) }"), work / "error.obc")
-        compile_to_linked_bundle(HOST, work / "host.obc")
+        filters = ["typed::call_lab::tests::"]
+        if not args.calls_only:
+            compile_root_cases(work)
+            filters.append("root_audit::real_bytecode")
+        fixtures = ROOT / "rust/oort-vm/examples/gc_lab/call"
+        compile_to_obc((fixtures / "caller.ort").read_text(encoding="utf-8"), work / "caller.obc")
+        source = (fixtures / "lib.ort").read_text(encoding="utf-8")
+        write_linked_bundle(build_linked_program(source, "lib.ort"), work / "lib.obc")
         subprocess.run(
             [
                 "cargo",
                 "test",
                 "--locked",
                 "--lib",
-                "root_audit::real_bytecode",
                 "--",
                 "--ignored",
                 "--nocapture",
+                "--test-threads=1",
+                *filters,
             ],
             cwd=ROOT / "rust",
             env={**os.environ, "OORT_AUDIT_FIXTURES": directory},

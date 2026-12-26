@@ -172,6 +172,7 @@ uv run --frozen python scripts/rust_vm_check.py --diff-only
 ```
 
 CI 还会运行 `uv run --frozen python scripts/check_vm_roots.py`，用临时编译的字节码检查[真实执行路径的根登记](docs/design/22-gc-roots-safepoints.md#6-真实字节码的根登记检查)。
+加 `--calls-only` 可单独验证[共享堆上的跨方言调用](docs/design/22-gc-roots-safepoints.md#7-受控的跨方言调用)。
 `uv run --frozen python scripts/check_python_roots.py` 在 Rust 测试进程内启动 CPython，检查 [PyO3 转换与重入](docs/design/22-gc-roots-safepoints.md#65-pyo3-边界转换与重入)。
 随后运行[差分模糊测试](tests/README.md#vm-差分模糊测试)。
 发现差异时先回放缩小后的源码，再把回归用例加入固定测试集。
