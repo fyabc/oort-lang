@@ -52,7 +52,9 @@ pub enum Object {
     },
     Cell(Value),
     Closure {
-        snapshot: Vec<Value>,
+        #[allow(dead_code)] // Synthetic graphs have no executable prototype.
+        proto: Option<u32>,
+        snapshot: Box<[Value]>,
         parent: Option<Id>,
     },
 }
@@ -90,9 +92,9 @@ impl Object {
             Self::Class { methods } => ("method", methods, None),
             Self::Method { owner } => ("", &[][..], Some(("defining_type", *owner))),
             Self::Cell(value) => ("contents", std::slice::from_ref(value), None),
-            Self::Closure { snapshot, parent } => {
-                ("capture", snapshot, parent.map(|p| ("parent", p)))
-            }
+            Self::Closure {
+                snapshot, parent, ..
+            } => ("capture", snapshot, parent.map(|p| ("parent", p))),
         };
         values
             .iter()

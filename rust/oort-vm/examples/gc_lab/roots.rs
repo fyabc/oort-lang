@@ -11,6 +11,10 @@ pub enum Value {
     Text(&'static str),
     #[allow(dead_code)]
     Export(usize),
+    #[allow(dead_code)]
+    Function(usize),
+    #[allow(dead_code)]
+    Bool(bool),
     Ref(Id),
 }
 

@@ -109,7 +109,8 @@ fn escaped_view() -> Result<()> {
     // the child view and its backing list alive across the next collection.
     let s = &mut vm.store;
     let closure = s.alloc(Object::Closure {
-        snapshot: vec![view],
+        proto: None,
+        snapshot: vec![view].into(),
         parent: None,
     })?;
     *s.slots() = vec![Ref(closure)];
@@ -252,7 +253,7 @@ fn unsupported_opcode_rejected_before_first_write() -> Result<()> {
         .iter_mut()
         .find(|p| p.name == "inspect")
         .unwrap();
-    *std::rc::Rc::make_mut(proto).code.last_mut().unwrap() = t::JMP << 24;
+    *std::rc::Rc::make_mut(proto).code.last_mut().unwrap() = t::ADD_F << 24;
     let mut vm = image.instantiate();
     let x = list(&mut vm.store, vec![Int(7)])?;
     assert!(
@@ -260,5 +261,150 @@ fn unsupported_opcode_rejected_before_first_write() -> Result<()> {
     );
     assert_eq!(vm.registry.initializations, 0);
     assert_eq!(read(&mut vm.store, x, Int(0))?, Int(7));
+    Ok(())
+}
+
+// Run exactly the same bytecode and collections with both control stacks.
+fn exercise_capture(image: &Image, engine: Engine) -> Result<(String, usize, usize)> {
+    let mut vm = image.with_engine(engine, true);
+    let x = list(&mut vm.store, vec![Int(7)])?;
+    assert_eq!(vm.call("save", &[x])?, Unit);
+    vm.store.slots().clear();
+    vm.store.collect(Unit)?;
+    let s = &vm.store;
+    let path = s.heap.mark(&s.roots, Unit)?.path(x.id()).unwrap();
+    eprintln!("{engine:?}: {path}");
+    for part in ["global.lib.ort::saved", "capture[0]", "contents", "target"] {
+        assert!(path.contains(part), "{path}");
+    }
+    assert_eq!(s.heap.len(), 5); // shared, closure, cell, view and original list
+    assert_eq!(vm.call("readSaved", &[Int(0)])?, Int(7));
+    vm.call("change", &[x, Text("bad")])?;
+    let error = message(vm.call("readSaved", &[Int(2)]).unwrap_err());
+    eprintln!("{error}");
+    assert!(error.contains("lib.ort:23:27: error: read[0]"), "{error}");
+    assert_eq!(error.matches("called from recall").count(), 3);
+    assert!(error.contains("called from readSaved at caller.ort:16:"));
+    assert_eq!(vm.store.roots.stack.len(), 1);
+    assert_eq!(vm.store.heap.len(), 5);
+
+    // Each suspended frame must still be able to read its own [n] on return.
+    vm.call("change", &[x, Int(11)])?;
+    let before = vm.store.reclaimed;
+    assert_eq!(vm.call("readSaved", &[Int(24)])?, Int(11 + 24 * 25 / 2));
+    assert_eq!(vm.store.reclaimed - before, 24);
+    assert_eq!(vm.store.heap.len(), 5);
+    vm.call("clearSaved", &[])?;
+    assert_eq!(vm.store.heap.len(), 1);
+    assert!(matches!(vm.store.heap.get(x.id()), Err(Fault::Stale(_))));
+    assert_eq!(vm.call("readSaved", &[Int(0)])?, Int(0));
+    assert_eq!(vm.registry.initializations, 1);
+    eprintln!(
+        "{engine:?}: {} collections, {} reclaimed",
+        vm.store.collections, vm.store.reclaimed
+    );
+    Ok((error, vm.store.collections, vm.store.reclaimed))
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn compiled_capture_and_suspended_roots() -> Result<()> {
+    let image = Image::load()?;
+    assert_eq!(
+        exercise_capture(&image, Engine::Recursive)?,
+        exercise_capture(&image, Engine::Explicit)?
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn frame_limits_unwind_and_allow_retry() -> Result<()> {
+    let image = Image::load()?;
+    for (engine, limit) in [(Engine::Recursive, 32), (Engine::Explicit, 16384)] {
+        // Avoid quadratic stress marking at the explicit limit.
+        let mut vm = image.with_engine(engine, false);
+        let error = message(vm.call("readSaved", &[Int(limit)]).unwrap_err());
+        assert!(error.contains("typed frame limit"), "{error}");
+        assert_eq!(vm.store.roots.stack.len(), 1);
+        assert_eq!(vm.store.collect(Unit)?, limit as usize);
+        assert_eq!(vm.store.heap.len(), 1);
+        assert_eq!(vm.call("readSaved", &[Int(2)])?, Int(3));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn deep_explicit_calls() -> Result<()> {
+    let image = Image::load()?;
+    for (n, stress) in [(96, true), (4096, false)] {
+        let mut vm = image.with_engine(Engine::Explicit, stress);
+        let x = list(&mut vm.store, vec![Int(9)])?;
+        vm.call("save", &[x])?;
+        vm.store.slots().clear();
+        assert_eq!(vm.call("readSaved", &[Int(n)])?, Int(9 + n * (n + 1) / 2));
+        assert_eq!(vm.store.roots.stack.len(), 1);
+        vm.store.collect(Unit)?;
+        assert_eq!(vm.store.reclaimed, n as usize);
+        assert_eq!(vm.store.heap.len(), 5);
+        eprintln!(
+            "explicit n={n}, stress={stress}, reclaimed={}",
+            vm.store.reclaimed
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py"]
+fn replacing_captures_matches_production_typed_vm() -> Result<()> {
+    use crate::{Module, Signature, Value as Host};
+    let image = Image::load()?;
+    let module = Module::load(&fixture("lib.obc")).unwrap();
+    let mut reference = module.instantiate().unwrap();
+    let save = reference
+        .bind(
+            "remember",
+            &Signature {
+                params: vec![Type::List(Box::new(Type::Int))],
+                result: Type::Unit,
+            },
+        )
+        .unwrap();
+    let read = reference
+        .bind(
+            "recall",
+            &Signature {
+                params: vec![Type::Int],
+                result: Type::Int,
+            },
+        )
+        .unwrap();
+    // The production boundary copies its input. Compare only the common
+    // semantics, with no host mutation after a call.
+    let mut vm = image.instantiate();
+    for input in [Some(7), None, Some(-3)] {
+        let x = list(&mut vm.store, input.into_iter().map(Int).collect())?;
+        let arg = Host::List(input.into_iter().map(|x| Host::Int(x.into())).collect());
+        vm.call("save", &[x])?;
+        vm.store.slots().clear();
+        reference.call(&save, &[arg]).unwrap();
+        let expected = reference.call(&read, &[Host::Int(4.into())]);
+        let actual = vm.call("readSaved", &[Int(4)]);
+        match input {
+            Some(n) => {
+                assert_eq!(actual?, Int(n + 10));
+                assert_eq!(expected.unwrap(), Host::Int((n + 10).into()));
+            }
+            None => {
+                let error = message(actual.unwrap_err());
+                assert!(error.contains("lib.ort:23:27"));
+                assert!(expected.unwrap_err().message.contains("lib.ort:23:27"));
+            }
+        }
+        assert_eq!(vm.store.heap.len(), 5);
+        assert_eq!(vm.store.roots.stack.len(), 1);
+    }
     Ok(())
 }

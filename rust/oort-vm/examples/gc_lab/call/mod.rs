@@ -6,6 +6,7 @@ use crate::{opcodes as d, Type};
 use std::collections::HashMap;
 
 mod contracts;
+mod execute;
 #[allow(dead_code)]
 #[path = "../heap.rs"]
 mod heap;
@@ -17,6 +18,7 @@ mod roots;
 mod store;
 mod tests;
 
+use execute::Engine;
 use heap::{Fault, Object, Result};
 use roots::{
     Kind, Scope,
@@ -24,12 +26,14 @@ use roots::{
 };
 use store::Store;
 
+const SAVED: &str = "lib.ort::saved";
 const SHARED: &str = "lib.ort::shared";
 
 // One registry per Store. Only the declared ./lib import can be resolved.
 // Function indices never cross the boundary as guest arguments or results.
 #[derive(Default)]
 struct Registry {
+    engine: Engine,
     exports: HashMap<String, usize>,
     initializations: usize,
     calls: usize,
@@ -62,12 +66,16 @@ fn frame(kind: Kind, count: u16, args: &[Value]) -> Scope {
     Scope::new(kind, "call", slots)
 }
 
+fn fixture(name: &str) -> Vec<u8> {
+    let dir = std::path::PathBuf::from(std::env::var_os("OORT_AUDIT_FIXTURES").unwrap());
+    std::fs::read(dir.join(name)).unwrap()
+}
+
 impl Image {
     fn load() -> Result<Self> {
-        let dir = std::path::PathBuf::from(std::env::var_os("OORT_AUDIT_FIXTURES").unwrap());
-        let read = |name| std::fs::read(dir.join(name)).unwrap();
-        let caller = obc::read_module(&read("caller.obc")).map_err(Fault::Boundary)?;
-        let (core, interface) = decode::decode_bundle(&read("lib.obc")).map_err(Fault::Boundary)?;
+        let caller = obc::read_module(&fixture("caller.obc")).map_err(Fault::Boundary)?;
+        let (core, interface) =
+            decode::decode_bundle(&fixture("lib.obc")).map_err(Fault::Boundary)?;
         Ok(Self {
             caller,
             core,
@@ -105,21 +113,7 @@ impl Image {
             }
         }
         for p in self.core.functions.iter().chain([&self.core.main]) {
-            if !p.cells.is_empty()
-                || p.code.iter().any(|word| match word >> 24 {
-                    t::DEF_FUN | t::STORE_G => !p.is_main,
-                    t::LOAD_K
-                    | t::LOAD_G
-                    | t::LOAD_L
-                    | t::MOVE
-                    | t::RET
-                    | t::NEW_LIST
-                    | t::GET_ITEM
-                    | t::SET_ITEM
-                    | t::FLOORDIV_I => false,
-                    _ => true,
-                })
-            {
+            if !execute::supported(p) {
                 return Err(Fault::Boundary(format!(
                     "unsupported typed function {}",
                     p.name
@@ -164,8 +158,9 @@ impl Image {
             }
         }
         // Stage bindings until the typed initializer has returned successfully.
-        if let Err(error) = core(s, &self.core.main, &[]) {
+        if let Err(error) = registry.engine.run(s, &self.core, &self.core.main, &[]) {
             s.roots.globals.remove(SHARED);
+            s.roots.globals.remove(SAVED);
             return Err(error);
         }
         registry.initializations += 1;
@@ -196,12 +191,16 @@ impl Image {
             drop(check);
             let prepared = s.slots().clone();
             registry.calls += 1;
-            core(s, proto, &prepared)
+            registry.engine.run(s, &self.core, proto, &prepared)
         })
     }
 
     fn instantiate(&self) -> Instance<'_> {
-        let mut store = Store::new(true);
+        self.with_engine(Engine::Explicit, true)
+    }
+
+    fn with_engine(&self, engine: Engine, stress: bool) -> Instance<'_> {
+        let mut store = Store::new(stress);
         store
             .roots
             .stack
@@ -209,7 +208,10 @@ impl Image {
         Instance {
             image: self,
             store,
-            registry: Registry::default(),
+            registry: Registry {
+                engine,
+                ..Registry::default()
+            },
         }
     }
 }
@@ -288,6 +290,9 @@ fn signature_matches(p: &TypedProto) -> bool {
     let list = |t| List(Box::new(t));
     let ints = || list(Int);
     let (args, result) = match p.name.as_str() {
+        "remember" => (vec![ints()], Type::Unit),
+        "recall" => (vec![Int], Int),
+        "forget" => (vec![], Type::Unit),
         "inspect" => (vec![ints(), ints()], Int),
         "fail" => (vec![ints(), Int], Int),
         "escape" => (vec![list(ints())], ints()),
@@ -298,87 +303,4 @@ fn signature_matches(p: &TypedProto) -> bool {
         _ => return false,
     };
     p.param_types == args && p.ret_type == result
-}
-
-fn core(s: &mut Store, p: &TypedProto, args: &[Value]) -> Result<Value> {
-    let scope = frame(Kind::Typed { closure: None }, p.register_count, args);
-    s.enter(scope, |s| {
-        for (pc, &word) in p.code.iter().enumerate() {
-            let [_, a, b, c] = word.to_be_bytes().map(usize::from);
-            let bx = (word & 0xffff) as usize;
-            let step = (|| -> Result<Option<Value>> {
-                match word >> 24 {
-                    t::DEF_FUN if p.is_main => {}
-                    t::STORE_G | t::LOAD_G => {
-                        if !matches!(&p.constants[bx], Constant::Str(name) if name.as_ref() == "shared") {
-                            return Err(Fault::Guest("unsupported typed global"));
-                        }
-                        if word >> 24 == t::STORE_G {
-                            let value = s.slots()[a];
-                            s.roots.globals.insert(SHARED, value);
-                        } else {
-                            let value = *s.roots.globals.get(SHARED).ok_or(Fault::Guest("uninitialized global"))?;
-                            s.slots()[a] = value;
-                        }
-                    }
-                    t::LOAD_K => {
-                        s.slots()[a] = match p.constants[bx] {
-                            Constant::Int(n) => Int(n),
-                            Constant::Null => Unit,
-                            _ => return Err(Fault::Guest("unsupported typed constant")),
-                        }
-                    }
-                    t::LOAD_L | t::MOVE => s.slots()[a] = s.slots()[b],
-                    t::GET_ITEM => {
-                        let (base, index) = (s.slots()[b], s.slots()[c]);
-                        let value = contracts::read(s, base, index)?;
-                        s.slots()[a] = value;
-                    }
-                    t::SET_ITEM => {
-                        let (base, index, value) = (s.slots()[a], s.slots()[b], s.slots()[c]);
-                        contracts::write(s, base, index, value)?;
-                    }
-                    t::NEW_LIST => {
-                        let items = s.slots()[a..a + b].to_vec();
-                        let slot = p.register_types[c].ok_or(Fault::Guest("missing list type"))?;
-                        let ty = p.types[slot as usize].clone();
-                        if ty != Type::List(Box::new(Type::Int))
-                            || !items.iter().all(|x| matches!(x, Int(_)))
-                        {
-                            return Err(Fault::Guest("expected List[Int] literal"));
-                        }
-                        let id = s.alloc(Object::FixedList {
-                            items,
-                            ty: Box::new(ty),
-                        })?;
-                        s.slots()[c] = Ref(id);
-                    }
-                    t::FLOORDIV_I => {
-                        let (Int(n), Int(d)) = (s.slots()[b], s.slots()[c]) else {
-                            return Err(Fault::Guest("expected Int operands"));
-                        };
-                        if d == 0 {
-                            return Err(Fault::Guest("division or modulo by zero"));
-                        }
-                        if n == i64::MIN && d == -1 {
-                            return Err(Fault::Guest("outside lab integer range"));
-                        }
-                        s.slots()[a] = Int(num_integer::Integer::div_floor(&n, &d));
-                    }
-                    t::RET => {
-                        let value = s.slots()[a];
-                        return contracts::protect(s, value, &p.ret_type, "return").map(Some);
-                    }
-                    _ => return Err(Fault::Guest("unsupported typed instruction")),
-                }
-                Ok(None)
-            })();
-            if let Some(value) =
-                step.map_err(|e| site(e, &p.name, &p.filename, p.positions.get(pc)))?
-            {
-                return Ok(value);
-            }
-        }
-        Err(Fault::Guest("missing typed return"))
-    })
 }

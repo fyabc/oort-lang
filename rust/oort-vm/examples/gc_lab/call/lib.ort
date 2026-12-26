@@ -16,3 +16,18 @@ def swap(rows: List[List[Int]], x: List[Int]) -> List[Int] {
     rows[0] = x
     rows[0]
 }
+
+def zero() -> Int { 0 }
+var saved: () -> Int = zero
+def remember(xs: List[Int]) -> Unit {
+    saved = do() -> Int { xs[0] }
+}
+def forget() -> Unit { saved = zero }
+def recall(n: Int) -> Int {
+    if n == 0 {
+        saved()
+    } else {
+        val held = [n]
+        recall(n - 1) + held[0]
+    }
+}

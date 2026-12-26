@@ -130,7 +130,8 @@ fn suspended_dynamic_frame_and_current_typed_closure_share_one_walk() -> Result<
         let parent = factory(s, false)?.id();
         s.slots().push(Ref(parent));
         let child = s.alloc(Object::Closure {
-            snapshot: vec![],
+            proto: None,
+            snapshot: vec![].into(),
             parent: Some(parent),
         })?;
         s.slots().pop();

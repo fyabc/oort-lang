@@ -70,12 +70,22 @@ impl Store {
         scope: Scope,
         body: impl FnOnce(&mut Self) -> Result<Value>,
     ) -> Result<Value> {
+        self.push(scope)?;
+        let result = body(self);
+        self.leave(result)
+    }
+
+    // Explicit continuations use the same root transitions as Rust calls.
+    pub fn push(&mut self, scope: Scope) -> Result<()> {
         self.roots.stack.push(scope);
         if let Err(error) = self.poll(Value::Unit) {
             self.roots.stack.pop();
             return Err(error);
         }
-        let result = body(self);
+        Ok(())
+    }
+
+    pub fn leave(&mut self, result: Result<Value>) -> Result<Value> {
         self.roots.stack.pop();
         self.poll(result.as_ref().copied().unwrap_or(Value::Unit))?;
         result

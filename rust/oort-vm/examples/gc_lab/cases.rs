@@ -29,7 +29,8 @@ pub fn factory(s: &mut Store, cycle: bool) -> Result<Value> {
         s.slots()[0] = Ref(cell);
         let snapshot = s.slots().clone();
         let f = s.alloc(Object::Closure {
-            snapshot,
+            proto: None,
+            snapshot: snapshot.into(),
             parent: None,
         })?;
         if cycle {
@@ -116,7 +117,8 @@ pub fn nested(
         let cell = s.alloc(Object::Cell(Ref(xs)))?;
         s.slots()[0] = Ref(cell);
         let key = s.alloc(Object::Closure {
-            snapshot: vec![Ref(cell)],
+            proto: None,
+            snapshot: vec![Ref(cell)].into(),
             parent: None,
         })?;
         s.slots().push(Ref(key));

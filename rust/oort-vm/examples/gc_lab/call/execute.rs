@@ -1,0 +1,336 @@
+//! Two ways to suspend the same typed interpreter. Only Store scopes hold roots.
+use super::*;
+use heap::Id;
+use Value::{Bool, Function};
+
+#[derive(Default, Clone, Copy, Debug)]
+pub(super) enum Engine {
+    Recursive,
+    #[default]
+    Explicit,
+}
+
+pub(super) fn supported(p: &TypedProto) -> bool {
+    p.code.iter().all(|word| match word >> 24 {
+        t::DEF_FUN => p.is_main,
+        t::STORE_G => matches!(&p.constants[(word & 0xffff) as usize], Constant::Str(name)
+            if name.as_ref() == "saved" || (p.is_main && name.as_ref() == "shared")),
+        t::LOAD_K
+        | t::LOAD_G
+        | t::LOAD_L
+        | t::STORE_L
+        | t::MOVE
+        | t::RET
+        | t::NEW_LIST
+        | t::GET_ITEM
+        | t::SET_ITEM
+        | t::FLOORDIV_I
+        | t::ADD_I
+        | t::SUB_I
+        | t::EQ_I
+        | t::JMP_FALSE
+        | t::JMP
+        | t::MK_CLOSURE
+        | t::LOAD_OUTER
+        | t::CALL => true,
+        _ => false,
+    })
+}
+
+struct Frame<'a> {
+    p: &'a TypedProto,
+    pc: usize,
+    dest: usize, // return slot in the suspended caller
+}
+
+enum Flow<'a> {
+    Call(Frame<'a>, Scope),
+    Return(Value),
+}
+
+impl Engine {
+    pub(super) fn run(
+        self,
+        s: &mut Store,
+        module: &TypedModule,
+        p: &TypedProto,
+        args: &[Value],
+    ) -> Result<Value> {
+        let root = Frame { p, pc: 0, dest: 0 };
+        let scope = frame(Kind::Typed { closure: None }, p.register_count, args);
+        match self {
+            Self::Recursive => recursive(s, module, root, scope, 1),
+            Self::Explicit => explicit(s, module, root, scope),
+        }
+    }
+}
+
+// Conservative lab limits. Never probe the native stack to exhaustion.
+fn recursive<'a>(
+    s: &mut Store,
+    module: &'a TypedModule,
+    mut current: Frame<'a>,
+    scope: Scope,
+    depth: usize,
+) -> Result<Value> {
+    s.enter(scope, |s| loop {
+        match current.resume(s, module)? {
+            Flow::Call(child, scope) => {
+                if depth >= 32 {
+                    return Err(Fault::Guest("typed frame limit"));
+                }
+                let dest = child.dest;
+                let result = recursive(s, module, child, scope, depth + 1)?;
+                s.slots()[dest] = result;
+            }
+            Flow::Return(value) => return Ok(value),
+        }
+    })
+    .map_err(|e| current.annotate(e))
+}
+
+fn explicit<'a>(
+    s: &mut Store,
+    module: &'a TypedModule,
+    root: Frame<'a>,
+    scope: Scope,
+) -> Result<Value> {
+    s.push(scope)?;
+    let mut stack = vec![root];
+    let mut error = loop {
+        match stack.last_mut().unwrap().resume(s, module) {
+            Ok(Flow::Call(child, scope)) => {
+                if stack.len() >= 16384 {
+                    break Fault::Guest("typed frame limit");
+                }
+                if let Err(e) = s.push(scope) {
+                    break e;
+                }
+                stack.push(child);
+            }
+            Ok(Flow::Return(value)) => {
+                let finished = stack.pop().unwrap();
+                let value = match s.leave(Ok(value)) {
+                    Ok(value) => value,
+                    Err(e) => break finished.annotate(e),
+                };
+                if stack.is_empty() {
+                    return Ok(value);
+                }
+                s.slots()[finished.dest] = value;
+            }
+            Err(e) => break e,
+        }
+    };
+    // Pop exactly one registered scope per continuation, including on poll failure.
+    for current in stack.into_iter().rev() {
+        error = current.annotate(s.leave(Err(error)).unwrap_err());
+    }
+    Err(error)
+}
+
+fn uncell(s: &Store, v: Value) -> Result<Value> {
+    if let Ref(id) = v {
+        if let Object::Cell(inner) = s.heap.get(id)? {
+            return Ok(*inner);
+        }
+    }
+    Ok(v)
+}
+
+fn outer(s: &Store, mut current: Option<Id>, depth: usize, slot: usize) -> Result<Value> {
+    for i in 0..depth {
+        let id = current.ok_or(Fault::Guest("missing closure"))?;
+        let Object::Closure {
+            snapshot, parent, ..
+        } = s.heap.get(id)?
+        else {
+            return Err(Fault::Guest("invalid closure"));
+        };
+        if i + 1 == depth {
+            return uncell(
+                s,
+                *snapshot.get(slot).ok_or(Fault::Guest("invalid capture"))?,
+            );
+        }
+        current = *parent;
+    }
+    Err(Fault::Guest("invalid closure depth"))
+}
+
+impl<'a> Frame<'a> {
+    fn annotate(&self, e: Fault) -> Fault {
+        site(
+            e,
+            &self.p.name,
+            &self.p.filename,
+            self.p.positions.get(self.pc.saturating_sub(1)),
+        )
+    }
+
+    fn resume(&mut self, s: &mut Store, module: &'a TypedModule) -> Result<Flow<'a>> {
+        let p = self.p;
+        let Kind::Typed { closure } = s.roots.stack.last().unwrap().kind else {
+            unreachable!()
+        };
+        if self.pc == 0 {
+            for &slot in &p.cells {
+                let value = s.slots()[slot as usize];
+                let cell = s.alloc(Object::Cell(value))?;
+                s.slots()[slot as usize] = Ref(cell);
+            }
+        }
+        while let Some(&word) = p.code.get(self.pc) {
+            self.pc += 1;
+            let [_, a, b, c] = word.to_be_bytes().map(usize::from);
+            let bx = (word & 0xffff) as usize;
+            match word >> 24 {
+                t::DEF_FUN if p.is_main => {}
+                t::STORE_G | t::LOAD_G => {
+                    let Constant::Str(name) = &p.constants[bx] else {
+                        return Err(Fault::Guest("invalid typed name"));
+                    };
+                    let key = match name.as_ref() {
+                        "shared" => SHARED,
+                        "saved" => SAVED,
+                        name if word >> 24 == t::LOAD_G => {
+                            let index = module
+                                .functions
+                                .iter()
+                                .position(|p| p.name == name)
+                                .ok_or(Fault::Guest("unknown typed function"))?;
+                            s.slots()[a] = Function(index);
+                            continue;
+                        }
+                        _ => return Err(Fault::Guest("unsupported typed global")),
+                    };
+                    if word >> 24 == t::STORE_G {
+                        let value = s.slots()[a];
+                        s.roots.globals.insert(key, value);
+                    } else {
+                        let value = *s
+                            .roots
+                            .globals
+                            .get(key)
+                            .ok_or(Fault::Guest("uninitialized global"))?;
+                        s.slots()[a] = value;
+                    }
+                }
+                t::LOAD_K => {
+                    s.slots()[a] = match p.constants[bx] {
+                        Constant::Int(n) => Int(n),
+                        Constant::Null => Unit,
+                        _ => return Err(Fault::Guest("unsupported typed constant")),
+                    }
+                }
+                t::LOAD_L => {
+                    let v = s.slots()[b];
+                    s.slots()[a] = uncell(s, v)?;
+                }
+                t::STORE_L => {
+                    let (target, v) = (s.slots()[a], s.slots()[b]);
+                    if let Ref(id) = target {
+                        if matches!(s.heap.get(id)?, Object::Cell(_)) {
+                            s.heap.replace(id, Object::Cell(uncell(s, v)?))?;
+                            continue;
+                        }
+                    }
+                    s.slots()[a] = v;
+                }
+                t::MOVE => s.slots()[a] = s.slots()[b],
+                t::MK_CLOSURE => {
+                    let snapshot = s.slots().clone().into_boxed_slice();
+                    let id = s.alloc(Object::Closure {
+                        proto: Some(bx as u32),
+                        snapshot,
+                        parent: closure,
+                    })?;
+                    s.slots()[a] = Ref(id);
+                }
+                t::LOAD_OUTER => s.slots()[a] = outer(s, closure, b, c)?,
+                t::CALL => {
+                    let (index, closure) = match s.slots()[a] {
+                        Function(index) => (index, None),
+                        Ref(id) => {
+                            let Object::Closure {
+                                proto: Some(index), ..
+                            } = s.heap.get(id)?
+                            else {
+                                return Err(Fault::Guest("not a typed closure"));
+                            };
+                            (*index as usize, Some(id))
+                        }
+                        _ => return Err(Fault::Guest("not callable")),
+                    };
+                    let p = module
+                        .functions
+                        .get(index)
+                        .ok_or(Fault::Guest("invalid function"))?;
+                    if b != p.param_types.len() {
+                        return Err(Fault::Guest("wrong typed arity"));
+                    }
+                    let scope = frame(
+                        Kind::Typed { closure },
+                        p.register_count,
+                        &s.slots()[a + 1..a + 1 + b],
+                    );
+                    return Ok(Flow::Call(Frame { p, pc: 0, dest: c }, scope));
+                }
+                t::JMP => self.pc = bx,
+                t::JMP_FALSE => {
+                    let Bool(flag) = s.slots()[a] else {
+                        return Err(Fault::Guest("expected Bool"));
+                    };
+                    if !flag {
+                        self.pc = bx;
+                    }
+                }
+                t::EQ_I | t::ADD_I | t::SUB_I | t::FLOORDIV_I => {
+                    let (Int(x), Int(y)) = (s.slots()[b], s.slots()[c]) else {
+                        return Err(Fault::Guest("expected Int operands"));
+                    };
+                    let value = match word >> 24 {
+                        t::EQ_I => Some(Bool(x == y)),
+                        t::ADD_I => x.checked_add(y).map(Int),
+                        t::SUB_I => x.checked_sub(y).map(Int),
+                        _ if y == 0 => return Err(Fault::Guest("division or modulo by zero")),
+                        _ => x
+                            .checked_div(y)
+                            .map(|_| Int(num_integer::Integer::div_floor(&x, &y))),
+                    };
+                    s.slots()[a] = value.ok_or(Fault::Guest("outside lab integer range"))?;
+                }
+                t::GET_ITEM => {
+                    let (base, index) = (s.slots()[b], s.slots()[c]);
+                    let value = contracts::read(s, base, index)?;
+                    s.slots()[a] = value;
+                }
+                t::SET_ITEM => {
+                    let (base, index, value) = (s.slots()[a], s.slots()[b], s.slots()[c]);
+                    contracts::write(s, base, index, value)?;
+                }
+                t::NEW_LIST => {
+                    let items = s.slots()[a..a + b].to_vec();
+                    let slot = p.register_types[c].ok_or(Fault::Guest("missing list type"))?;
+                    let ty = p.types[slot as usize].clone();
+                    if ty != Type::List(Box::new(Type::Int))
+                        || !items.iter().all(|x| matches!(x, Int(_)))
+                    {
+                        return Err(Fault::Guest("expected List[Int] literal"));
+                    }
+                    let id = s.alloc(Object::FixedList {
+                        items,
+                        ty: Box::new(ty),
+                    })?;
+                    s.slots()[c] = Ref(id);
+                }
+                t::RET => {
+                    let value = s.slots()[a];
+                    return contracts::protect(s, value, &p.ret_type, "return").map(Flow::Return);
+                }
+                _ => return Err(Fault::Guest("unsupported typed instruction")),
+            }
+        }
+        Err(Fault::Guest("missing typed return"))
+    }
+}

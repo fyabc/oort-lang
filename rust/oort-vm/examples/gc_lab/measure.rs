@@ -42,7 +42,8 @@ fn add_batches(s: &mut Store, counts: [usize; 2], retain: bool) -> Result<()> {
                 Object::Method { owner: first }
             } else {
                 Object::Closure {
-                    snapshot: vec![Ref(first)],
+                    proto: None,
+                    snapshot: vec![Ref(first)].into(),
                     parent: None,
                 }
             })?;
