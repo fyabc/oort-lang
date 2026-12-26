@@ -9,7 +9,7 @@
 - **implementation**：编译器与运行时的现行实现、构建和调试方法。
 
 [文档维护规则](https://github.com/fyabc/oort-lang/blob/main/CONTRIBUTING.md#文档维护规则)
-说明哪些改动需要更新哪些页面。阅读 15、17、18、19、20、21 时，当前代码路径统一查
+说明哪些改动需要更新哪些页面。阅读 15 和 17～24 时，当前代码路径统一查
 [类型化后端实现笔记](../implementation/10-typed-backend.md)。
 
 | 文档 | 主题 |
@@ -34,8 +34,10 @@
 | [18-typed-adt.md](18-typed-adt.md) | typed ADT（S4）：名义类型、构造器、match、布局、泛型阶段与序列化取舍 |
 | [19-typed-module-abi.md](19-typed-module-abi.md) | typed module ABI：artifact、export/import、符号重定位、loader 与 P1c 阶段记录 |
 | [20-typed-vm-retirement.md](20-typed-vm-retirement.md) | Python typed VM 退役条件、独立语义验证与迁移顺序 |
-| [21-shared-runtime.md](21-shared-runtime.md) | Rust VM v2 预研，跨方言调用、共享堆、GC 根和两类引用环的实测 |
-| [22-gc-roots-safepoints.md](22-gc-roots-safepoints.md) | 两种帧的根枚举、原生回调、返回值交接和安全点验证方案 |
+| [21-shared-runtime.md](21-shared-runtime.md) | 统一运行时的总体架构、备选方案、引用环实测与原型进展 |
+| [22-gc-roots-safepoints.md](22-gc-roots-safepoints.md) | GC 根与安全点、共享堆实验、回收暂停与真实执行路径的检查 |
+| [23-dialect-interop.md](23-dialect-interop.md) | 动静方言互操作与类型安全，列表共享、读写检查、别名冲突与枚举身份 |
+| [24-vm-execution.md](24-vm-execution.md) | VM 执行模型与数据表示，调用栈、闭包、函数查找与寄存器布局 |
 
 ## 使用注意
 

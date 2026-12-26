@@ -135,6 +135,8 @@ nav:
       - Python typed VM 退役条件: design/20-typed-vm-retirement.md
       - 两种方言共享 Rust 运行时: design/21-shared-runtime.md
       - GC 根枚举与安全点: design/22-gc-roots-safepoints.md
+      - 动静方言互操作与类型安全: design/23-dialect-interop.md
+      - VM 执行模型与数据表示: design/24-vm-execution.md
   - 实现:
       - 实现笔记: implementation/index.md
       - 从源码到 Rust VM: implementation/11-execution-map.md

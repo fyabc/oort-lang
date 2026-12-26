@@ -4,7 +4,7 @@
 - **作者**：Oort 设计讨论
 - **创建日期**：2026-12-26
 - **相关提案**：[OP 0005 类型系统](0005-type-system.md)、[OP 0028 跨方言边界](0028-object-core-boundary.md)
-- **运行时设计**：[Design 21](../design/21-shared-runtime.md)
+- **运行时设计**：[总体架构](../design/21-shared-runtime.md)与[方言互操作实验](../design/23-dialect-interop.md)
 
 ## 摘要
 
