@@ -99,6 +99,9 @@ jobs:
       - name: Compare Rust and Python VMs
         run: uv run --frozen python scripts/rust_vm_check.py --diff-only
 
+      - name: Audit roots on compiled VM programs
+        run: uv run --frozen python scripts/check_vm_roots.py
+
       - name: Differential fuzzing (bounded smoke test)
         run: uv run --frozen --with hypothesis python -m tests.property.vm_fuzz --seed 20261226 --examples 6
 

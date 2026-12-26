@@ -23,6 +23,8 @@ mod disasm;
 #[allow(dead_code)] // The dynamic VM currently executes a subset of spec 13.
 mod obc;
 mod opcodes;
+#[cfg(test)]
+mod root_audit;
 mod typed;
 mod vm;
 

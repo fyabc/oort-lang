@@ -77,6 +77,11 @@ pub(crate) struct TypedIterator {
 }
 
 impl TypedIterator {
+    #[cfg(test)]
+    pub(crate) fn snapshot(&self) -> &[TypedValue] {
+        &self.values
+    }
+
     fn next_value(&mut self) -> Option<TypedValue> {
         let value = self.values.get(self.index).cloned();
         if value.is_some() {

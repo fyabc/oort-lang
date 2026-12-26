@@ -1,0 +1,88 @@
+"""Compile real programs and run the test-only Rust root audit."""
+
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+from rust_vm_check import (
+    DIFF_PROGRAMS,
+    ROOT,
+    TYPED_DIFF_PROGRAMS,
+    compile_to_linked_bundle,
+    compile_to_obc,
+    compile_to_typed_obc,
+)
+
+NESTED = """#lang oort-core
+def rows() -> List[List[Int]] { [[3], [1], [2]] }
+def identity(n: Int) -> Int { n }
+def probe() -> List[List[Int]] {
+    val xs = rows()
+    val key = do(row: List[Int]) -> Int {
+        xs[0] = [9]
+        xs[1] = [9]
+        xs[2] = [9]
+        val more = sorted([2, row[0]], key=identity)
+        row[0]
+    }
+    sorted(xs, key=key)
+}
+probe()
+"""
+
+ITERATOR = """#lang oort-core
+def rows() -> List[List[Int]] { [[3], [1], [2]] }
+def number(x: Int) -> Int { x }
+def total() -> Int {
+    val xs = rows()
+    var n = 0
+    for row in xs {
+        xs[0] = [9]
+        xs[1] = [9]
+        xs[2] = [9]
+        n = 10 * n + number(row[0])
+    }
+    n
+}
+total()
+"""
+
+HOST = """#lang oort-core
+val base = [7]
+def take(xs: List[List[Int]], i: Int) -> List[Int] {
+    val row = xs[i]
+    [base[0], row[0]]
+}
+"""
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        compile_to_obc(DIFF_PROGRAMS["counter"], work / "dynamic.obc")
+        compile_to_typed_obc(ITERATOR, work / "iterator.obc")
+        for name in ("bound_key", "capturing_closures", "sets_dicts", "adts"):
+            compile_to_linked_bundle(TYPED_DIFF_PROGRAMS[f"typed_{name}"], work / f"{name}.obc")
+        compile_to_linked_bundle(NESTED, work / "nested.obc")
+        compile_to_linked_bundle(NESTED.replace("{ n }", "{ 6 // (n - 1) }"), work / "error.obc")
+        compile_to_linked_bundle(HOST, work / "host.obc")
+        subprocess.run(
+            [
+                "cargo",
+                "test",
+                "--locked",
+                "--lib",
+                "root_audit::real_bytecode",
+                "--",
+                "--ignored",
+                "--nocapture",
+            ],
+            cwd=ROOT / "rust",
+            env={**os.environ, "OORT_AUDIT_FIXTURES": directory},
+            check=True,
+        )
+
+
+if __name__ == "__main__":
+    main()

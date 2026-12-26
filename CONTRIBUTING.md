@@ -171,7 +171,8 @@ cargo build --manifest-path rust/Cargo.toml --locked --release --bin oort-vm
 uv run --frozen python scripts/rust_vm_check.py --diff-only
 ```
 
-CI 在固定用例后运行[差分模糊测试](tests/README.md#vm-差分模糊测试)。
+CI 还会运行 `uv run --frozen python scripts/check_vm_roots.py`，用临时编译的字节码检查[真实执行路径的根登记](docs/design/22-gc-roots-safepoints.md#6-真实字节码的根登记检查)。
+随后运行[差分模糊测试](tests/README.md#vm-差分模糊测试)。
 发现差异时先回放缩小后的源码，再把回归用例加入固定测试集。
 
 CI 还会运行 [Rust 宿主示例](docs/implementation/10-typed-backend.md#rust-宿主调用)，

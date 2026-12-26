@@ -32,6 +32,8 @@ mod link;
 pub(crate) mod opcodes;
 pub(crate) mod stats;
 mod value;
+#[cfg(test)]
+pub(crate) use value::TypedValue;
 mod vm;
 
 pub use decode::{read_linked_bundle, read_typed_artifact, read_typed_module};

@@ -10,6 +10,8 @@ use num_integer::Integer;
 use num_traits::{ToPrimitive, Zero};
 
 use crate::obc::{annotate_error, Constant};
+#[cfg(test)]
+use crate::root_audit;
 use crate::vm::{float_divmod, Value};
 
 use super::opcodes::*;
@@ -126,6 +128,25 @@ struct GlobalTable {
 }
 
 impl GlobalTable {
+    #[cfg(test)]
+    fn visit(&self, links: &mut root_audit::Links) {
+        for (name, slot) in self.bindings.borrow_mut().iter() {
+            if let GlobalSlot::Value(value) = slot {
+                links.typed(&format!("global.{name}"), &value.borrow_mut());
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn poll(&self, point: &'static str, result: Option<&TypedValue>) {
+        root_audit::poll(point, |links| {
+            self.visit(links);
+            if let Some(value) = result {
+                links.typed("return", value);
+            }
+        });
+    }
+
     fn from_module(module: &TypedModule) -> Self {
         let mut bindings: HashMap<String, GlobalSlot> = module
             .functions
@@ -242,6 +263,16 @@ fn resolve_global(
 }
 
 impl TypedVm {
+    #[cfg(test)]
+    pub(super) fn copy_scope(&self) -> root_audit::Scope {
+        root_audit::register("copy_in", |out| self.globals.visit(out))
+    }
+
+    #[cfg(test)]
+    pub(super) fn copy_exit(&self) {
+        self.globals.poll("idle", None);
+    }
+
     pub fn new(module: TypedModule) -> Self {
         Self::create(&module, false)
     }
@@ -307,14 +338,19 @@ impl TypedVm {
         args: &[TypedValue],
         meter: &mut impl Meter,
     ) -> TResult<TypedValue> {
-        call::<false>(
+        #[cfg(test)]
+        let _host = root_audit::register("host", |out| out.typed_slots(args));
+        let result = call::<false>(
             &self.functions,
             &self.globals,
             &self.adt_decls,
             &mut Run::new(&mut self.pool, meter),
             TypedValue::Function(index),
             args,
-        )
+        );
+        #[cfg(test)]
+        self.globals.poll("host exit", result.as_ref().ok());
+        result
     }
 
     pub fn run_main(&mut self, meter: &mut impl Meter) -> TResult<Value> {
@@ -335,6 +371,8 @@ impl TypedVm {
             execute::<false>(main, functions, globals, adt_decls, run, &mut frame, None)
         };
         run.release(frame);
+        #[cfg(test)]
+        globals.poll("main exit", result.as_ref().ok());
         result
     }
 }
@@ -376,12 +414,25 @@ fn execute<const TRACE: bool>(
     });
     run.meter
         .observe(|log| log.enter(proto, &registers[..proto.param_types.len()], closure));
+    #[cfg(test)]
+    let register = |slots: &[TypedValue]| {
+        root_audit::register(&proto.name, |out| {
+            out.typed_slots(slots);
+            if let Some(f) = closure {
+                out.typed("closure", &TypedValue::Closure(f.clone()));
+            }
+        })
+    };
     // Frame entry: share the slots captured by lambdas. Parameters already
     // hold their argument values; wrapping keeps those values observable
     // through the cell.
     for &slot in &proto.cells {
         let index = slot as usize;
         if index < registers.len() {
+            #[cfg(test)]
+            let _entry = register(registers);
+            #[cfg(test)]
+            globals.poll("wrap cell", None);
             run.meter.record(|s| s.allocations.cells += 1);
             registers[index] = TypedValue::Cell(Rc::new(RefCell::new(registers[index].clone())));
             run.meter
@@ -390,6 +441,11 @@ fn execute<const TRACE: bool>(
     }
     let mut pc = 0usize;
     while pc < proto.code.len() {
+        // An instruction's input slots stay registered through recursive calls.
+        #[cfg(test)]
+        let _frame = register(registers);
+        #[cfg(test)]
+        globals.poll("typed", None);
         let word = proto.code[pc];
         run.meter.record(|s| s.instructions += 1);
         run.meter.observe(|log| log.step(proto, pc, word));
@@ -816,8 +872,10 @@ fn execute<const TRACE: bool>(
                         run,
                         callee,
                         &registers[a + 1..a + 1 + b],
-                    )?;
-                    registers[c] = result;
+                    );
+                    #[cfg(test)]
+                    globals.poll("call exit", result.as_ref().ok());
+                    registers[c] = result?;
                 }
                 RET => {
                     return Ok(Flow::Return(registers[a].clone()));
@@ -1071,6 +1129,10 @@ fn call<const TRACE: bool>(
                 return Err("sorted expects a List".into());
             };
             let mut values = items.borrow().clone();
+            #[cfg(test)]
+            let _snapshot = root_audit::register("native.sorted", |out| out.typed_slots(&values));
+            #[cfg(test)]
+            globals.poll("sorted", None);
             if options.is_empty() {
                 sort_typed_values(&mut values)?;
             } else {
@@ -1079,14 +1141,19 @@ fn call<const TRACE: bool>(
                 for value in values {
                     let key = match &options[0] {
                         TypedValue::Unit => value.clone(),
-                        f => call::<TRACE>(
-                            functions,
-                            globals,
-                            adt_decls,
-                            run,
-                            f.clone(),
-                            std::slice::from_ref(&value),
-                        )?,
+                        f => {
+                            let result = call::<TRACE>(
+                                functions,
+                                globals,
+                                adt_decls,
+                                run,
+                                f.clone(),
+                                std::slice::from_ref(&value),
+                            );
+                            #[cfg(test)]
+                            globals.poll("key exit", result.as_ref().ok());
+                            result?
+                        }
                     };
                     if !matches!(
                         key,

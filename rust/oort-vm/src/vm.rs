@@ -18,8 +18,22 @@ use num_traits::{ToPrimitive, Zero};
 
 use crate::obc::{annotate_error, Constant, Module, Proto};
 use crate::opcodes::*;
+#[cfg(test)]
+use crate::root_audit;
 
 pub type Globals = HashMap<String, Value>;
+
+#[cfg(test)]
+fn poll(globals: &Globals, point: &'static str, result: Option<&Value>) {
+    root_audit::poll(point, |out| {
+        for (name, value) in globals {
+            out.dynamic(&format!("global.{name}"), value);
+        }
+        if let Some(value) = result {
+            out.dynamic("return", value);
+        }
+    });
+}
 
 /// A dynamic (kind=0) runtime value.
 ///
@@ -114,7 +128,7 @@ impl Vm {
 
     pub fn run_main(&mut self) -> VResult<Value> {
         let main = Rc::clone(&self.module.main);
-        if self.trace {
+        let result = if self.trace {
             execute::<true>(
                 &self.module,
                 &mut self.globals,
@@ -132,7 +146,10 @@ impl Vm {
                 None,
                 self.start,
             )
-        }
+        };
+        #[cfg(test)]
+        poll(&self.globals, "main exit", result.as_ref().ok());
+        result
     }
 }
 
@@ -621,7 +638,14 @@ fn invoke<const TRACE: bool>(
                 ty: Rc::clone(t),
                 fields: RefCell::new(HashMap::new()),
             }));
-            if let Some(init) = t.methods.borrow().get("__init__").cloned() {
+            // End the method-table borrow before reentering the interpreter.
+            let init = t.methods.borrow().get("__init__").cloned();
+            if let Some(init) = init {
+                #[cfg(test)]
+                let _receiver =
+                    root_audit::register("constructor", |out| out.dynamic("this", &instance));
+                #[cfg(test)]
+                poll(globals, "init", None);
                 invoke_with_this::<TRACE>(
                     module,
                     globals,
@@ -734,6 +758,10 @@ fn execute<const TRACE: bool>(
     let consts = &proto.constants;
     let mut pc: usize = 0;
     while pc < code.len() {
+        #[cfg(test)]
+        let _frame = root_audit::register(&proto.name, |out| out.dynamic_slots(&regs));
+        #[cfg(test)]
+        poll(globals, "dynamic", None);
         // ABC fields are unsigned bytes; Bx is the low 16 bits and sBx is the
         // same bits biased by 0x8000 (signed jump offsets are relative).
         let word = code[pc];
@@ -789,7 +817,10 @@ fn execute<const TRACE: bool>(
                 CALL => {
                     let callee = regs[a].clone();
                     let call_args: Vec<Value> = regs[a + 1..a + 1 + c].to_vec();
-                    regs[a] = invoke::<TRACE>(module, globals, &callee, call_args, start)?;
+                    let result = invoke::<TRACE>(module, globals, &callee, call_args, start);
+                    #[cfg(test)]
+                    poll(globals, "call exit", result.as_ref().ok());
+                    regs[a] = result?;
                 }
                 RET => return Ok(Flow::Return(regs[a].clone())),
                 OPEN_ITER => {
@@ -832,6 +863,12 @@ fn execute<const TRACE: bool>(
                         methods: RefCell::new(HashMap::new()),
                     });
                     for (name, index) in &spec.methods {
+                        #[cfg(test)]
+                        let _class = root_audit::register("build class", |out| {
+                            out.dynamic("class", &Value::Type(ty.clone()))
+                        });
+                        #[cfg(test)]
+                        poll(globals, "method", None);
                         let closure = Value::Closure(Rc::new(Closure {
                             proto_index: *index as usize,
                             defining_type: Some(Rc::clone(&ty)),

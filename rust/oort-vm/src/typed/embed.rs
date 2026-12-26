@@ -224,7 +224,10 @@ impl Instance {
 
     /// Copy arguments and results. Runtime errors do not roll back global writes.
     pub fn call(&mut self, function: &Function, args: &[Value]) -> Result<Value, Error> {
-        self.call_inner(function, args, &mut ())
+        let result = self.call_inner(function, args, &mut ());
+        #[cfg(test)]
+        self.vm.copy_exit();
+        result
     }
 
     /// As `call`, resetting the counters on entry and retaining partial work on errors.
@@ -236,7 +239,10 @@ impl Instance {
         stats: &mut ExecutionStats,
     ) -> Result<Value, Error> {
         *stats = ExecutionStats::default();
-        self.call_inner(function, args, stats)
+        let result = self.call_inner(function, args, stats);
+        #[cfg(test)]
+        self.vm.copy_exit();
+        result
     }
 
     fn call_inner(
@@ -261,6 +267,8 @@ impl Instance {
                 format!("expected {} arguments, got {}", params.len(), args.len()),
             ));
         }
+        #[cfg(test)]
+        let inputs = self.vm.copy_scope();
         let values = args
             .iter()
             .zip(params)
@@ -270,6 +278,8 @@ impl Instance {
                     .map_err(|e| self.diagnostic(exp, ErrorKind::Argument, format!("arg[{i}]{e}")))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        #[cfg(test)]
+        drop(inputs);
         let out = self
             .vm
             .invoke(exp.index, &values, meter)
@@ -307,6 +317,8 @@ fn copy_in(v: &Value, t: &Type, meter: &mut impl Meter) -> Result<TypedValue, St
         _ => return Err(format!(": expected {t:?}, got {}", v.kind())),
     };
     meter.record(|s| s.input.copies += 1);
+    #[cfg(test)]
+    crate::root_audit::copied(&copied);
     Ok(copied)
 }
 
