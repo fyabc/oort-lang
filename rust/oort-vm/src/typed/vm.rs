@@ -116,6 +116,53 @@ impl FramePool {
         Ok(())
     }
 
+    fn list(&mut self, items: &[TypedValue]) -> TResult<TypedValue> {
+        #[cfg(test)]
+        if let Some(gc) = &mut self.gc {
+            return gc.list(items);
+        }
+        let items = items.to_vec();
+        Ok(guest_alloc!(
+            "typed.list",
+            TypedValue::List(Rc::new(RefCell::new(items)))
+        ))
+    }
+
+    fn item(&self, container: &TypedValue, index: &TypedValue) -> TResult<TypedValue> {
+        #[cfg(test)]
+        if let TypedValue::GcList(id) = container {
+            return self.managed().get_item(*id, index);
+        }
+        get_item(container, index)
+    }
+
+    fn set_item(
+        &mut self,
+        container: &TypedValue,
+        index: &TypedValue,
+        value: &TypedValue,
+    ) -> TResult<()> {
+        match container {
+            #[cfg(test)]
+            TypedValue::GcList(id) => self
+                .gc
+                .as_mut()
+                .expect("managed list")
+                .set_item(*id, index, value)?,
+            TypedValue::List(items) => {
+                let index = as_index(index)?;
+                let mut items = items.borrow_mut();
+                let position = normalize_index(index, items.len())?;
+                items[position] = value.clone();
+            }
+            TypedValue::Dict(entries) => {
+                dict_set(&mut entries.borrow_mut(), index.clone(), value.clone())?
+            }
+            _ => return Err("typed SET_ITEM expects a List or Dict".into()),
+        }
+        Ok(())
+    }
+
     fn capture(
         &mut self,
         index: usize,
@@ -771,10 +818,8 @@ fn execute_frame<const TRACE: bool>(
                     registers[a] = TypedValue::Str(Rc::from(format!("{left}{right}").as_str()));
                 }
                 NEW_LIST => {
-                    let items = registers[a..a + b].to_vec();
                     run.meter.record(|s| s.allocations.lists += 1);
-                    registers[c] =
-                        guest_alloc!("typed.list", TypedValue::List(Rc::new(RefCell::new(items))));
+                    registers[c] = run.pool.list(&registers[a..a + b])?;
                 }
                 NEW_TUPLE => {
                     let items = registers[a..a + b].to_vec();
@@ -861,7 +906,7 @@ fn execute_frame<const TRACE: bool>(
                     );
                 }
                 GET_ITEM => {
-                    let value = get_item(&registers[b], &registers[c])?;
+                    let value = run.pool.item(&registers[b], &registers[c])?;
                     run.meter
                         .observe(|log| log.item("read", &registers[b], &registers[c], &value));
                     registers[a] = value;
@@ -876,17 +921,8 @@ fn execute_frame<const TRACE: bool>(
                     registers[c] = TypedValue::Bool(valid);
                 }
                 SET_ITEM => {
-                    if let TypedValue::List(items) = &registers[a] {
-                        let index = as_index(&registers[b])?;
-                        let mut items = items.borrow_mut();
-                        let position = normalize_index(index, items.len())?;
-                        items[position] = registers[c].clone();
-                    } else if let TypedValue::Dict(entries) = &registers[a] {
-                        let mut entries = entries.borrow_mut();
-                        dict_set(&mut entries, registers[b].clone(), registers[c].clone())?;
-                    } else {
-                        return Err("typed SET_ITEM expects a List or Dict".into());
-                    }
+                    run.pool
+                        .set_item(&registers[a], &registers[b], &registers[c])?;
                     run.meter.observe(|log| {
                         log.item("write", &registers[a], &registers[b], &registers[c])
                     });

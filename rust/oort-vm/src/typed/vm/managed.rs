@@ -1,5 +1,5 @@
 //! Test-only storage for the ordinary typed dispatch loop. Registers carry
-//! non-owning IDs. Only the Store owns closure snapshots and mutable cells.
+//! non-owning IDs. Only the Store owns closure snapshots, cells and lists.
 use super::*;
 use crate::typed::call_lab::{
     heap::{Fault, Id, Object},
@@ -69,8 +69,12 @@ impl TypedVm {
         for resolved in vm.functions.iter().chain([&vm.main]) {
             let p = &resolved.proto;
             for ty in p.types.iter().chain(&p.param_types).chain([&p.ret_type]) {
+                let mut item = ty;
+                while let TypedType::List(inner) = item {
+                    item = inner;
+                }
                 if !matches!(
-                    ty,
+                    item,
                     TypedType::Int | TypedType::Bool | TypedType::Unit | TypedType::Function
                 ) {
                     return Err(format!("unsupported typed GC type {ty:?} in {}", p.name));
@@ -94,10 +98,11 @@ impl TypedVm {
                                 | Constant::BigInt(_)
                         )
                     ),
-                    LOAD_L | STORE_L | DEF_FUN | MK_FUN | MK_CLOSURE | FRESH_CELL | LOAD_OUTER
-                    | STORE_OUTER | MOVE | CALL | RET | JMP | JMP_FALSE | JMP_TRUE | ADD_I
-                    | SUB_I | MUL_I | FLOORDIV_I | MOD_I | NEG_I | POS_I | NOT_B | LT_I | LE_I
-                    | GT_I | GE_I | EQ_I | NE_I | EQ_B | NE_B => true,
+                    NEW_LIST | GET_ITEM | SET_ITEM | LOAD_L | STORE_L | DEF_FUN | MK_FUN
+                    | MK_CLOSURE | FRESH_CELL | LOAD_OUTER | STORE_OUTER | MOVE | CALL | RET
+                    | JMP | JMP_FALSE | JMP_TRUE | ADD_I | SUB_I | MUL_I | FLOORDIV_I | MOD_I
+                    | NEG_I | POS_I | NOT_B | LT_I | LE_I | GT_I | GE_I | EQ_I | NE_I | EQ_B
+                    | NE_B => true,
                     _ => false,
                 };
                 if !ok {
@@ -123,7 +128,7 @@ impl TypedVm {
 // Only IDs are roots. Scalars in the interpreter already own their data.
 fn root(v: &T) -> V {
     match v {
-        T::GcClosure(id) | T::GcCell(id) => V::Ref(*id),
+        T::GcClosure(id) | T::GcCell(id) | T::GcList(id) => V::Ref(*id),
         _ => V::Unit,
     }
 }
@@ -135,7 +140,7 @@ impl Gc {
         if slots.iter().any(|v| {
             !matches!(
                 v,
-                T::Unit | T::Bool(_) | T::Int(_) | T::Function(_) | T::GcClosure(_)
+                T::Unit | T::Bool(_) | T::Int(_) | T::Function(_) | T::GcClosure(_) | T::GcList(_)
             )
         }) {
             return Err("unsupported argument in managed frame".into());
@@ -200,13 +205,13 @@ impl Gc {
                 Some(i) => V::Int(i),
                 None => {
                     let id = self.store.alloc(Object::Big(n.clone())).map_err(fault)?;
-                    // A later snapshot element may allocate before publication.
+                    // A later list or snapshot element may allocate before publication.
                     self.store.slots().push(V::Big(id));
                     V::Big(id)
                 }
             },
             T::Function(i) => V::Function(*i),
-            T::GcClosure(id) | T::GcCell(id) => V::Ref(*id),
+            T::GcClosure(id) | T::GcCell(id) | T::GcList(id) => V::Ref(*id),
             _ => return Err("unsupported value in typed GC snapshot".into()),
         })
     }
@@ -221,10 +226,44 @@ impl Gc {
                 Object::Big(n) => T::Int(n.clone()),
                 Object::Closure { .. } => T::GcClosure(id),
                 Object::Cell(_) => T::GcCell(id),
+                Object::List(_) => T::GcList(id),
                 _ => return Err("unsupported typed GC object".into()),
             },
             _ => return Err("unsupported typed GC value".into()),
         })
+    }
+
+    pub(super) fn list(&mut self, items: &[T]) -> TResult<T> {
+        // The source registers stay published through the final allocation.
+        let values = items
+            .iter()
+            .map(|v| self.encode(v))
+            .collect::<TResult<_>>()?;
+        self.store
+            .alloc(Object::List(values))
+            .map(T::GcList)
+            .map_err(fault)
+    }
+
+    fn items(&self, id: Id) -> TResult<&[V]> {
+        match self.store.heap.get(id).map_err(fault)? {
+            Object::List(values) => Ok(values),
+            _ => Err("expected managed list".into()),
+        }
+    }
+
+    pub(super) fn get_item(&self, id: Id, index: &T) -> TResult<T> {
+        let items = self.items(id)?;
+        let i = normalize_index(as_index(index)?, items.len())?;
+        self.decode(items[i])
+    }
+
+    pub(super) fn set_item(&mut self, id: Id, index: &T, value: &T) -> TResult<()> {
+        // Validate before allocating a big integer. No heap borrow survives
+        // encode(), which may collect. The write revalidates both handles.
+        let i = normalize_index(as_index(index)?, self.items(id)?.len())?;
+        let value = self.encode(value)?;
+        self.store.heap.set_list_item(id, i, value).map_err(fault)
     }
 
     pub(super) fn cell(&mut self, value: &T) -> TResult<T> {

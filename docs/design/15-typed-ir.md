@@ -2,7 +2,7 @@
 
 > **阅读说明**。§1–7 记录 2026-11-22 的研究背景和原型假设，§8 按阶段保留实现取舍。
 > 旧子集和旧格式只适用于所述阶段。当前 typed 字节码契约见 [Spec 14](../spec/14-typed-bytecode.md)，
-> 编译与执行入口见[实现笔记](../implementation/10-typed-backend.md)。
+> 编译与执行入口见[实现笔记](../implementation/10-typed-backend.md)。当前的槽布局与整数表示取舍见 [Design 24](24-vm-execution.md#62-实现顺序与取舍)。
 >
 > 关联文档：[性能路线图](../roadmap.md)阶段 B；[design 02](02-bytecode-vm-design.md)
 > 的长期双轨架构；[design 03](03-type-system-design.md) 的渐进类型目标；

@@ -1,0 +1,32 @@
+#lang oort-core
+def zero() -> Int { 0 }
+def seven() -> Int { 7 }
+def make() -> List[() -> Int] {
+    val fs = [zero, seven]
+    fs[0] = do() -> Int { fs[1]() + 1 }
+    fs
+}
+def read(fs: List[() -> Int]) -> Int { fs[0]() }
+def clear(fs: List[() -> Int], i: Int) -> Unit { fs[i] = zero }
+def probe() -> Int { read(make()) }
+
+def keep(fs: List[() -> Int]) -> Int {
+    val held = fs[0]
+    clear(fs, 0)
+    held()
+}
+
+def replace(xs: List[Int], i: Int, n: Int) -> Unit { xs[i] = n }
+def rows(n: Int) -> List[List[Int]] {
+    val row = [n, n + 1]
+    [row, row]
+}
+def update(xs: List[List[Int]], i: Int, n: Int) -> Int {
+    replace(xs[0], i, n)
+    xs[1][i]
+}
+
+var saved: List[() -> Int] = make()
+def readSaved() -> Int { read(saved) }
+def reset() -> Unit { saved = [zero] }
+readSaved()

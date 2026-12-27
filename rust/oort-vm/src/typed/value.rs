@@ -45,6 +45,8 @@ pub(crate) enum TypedValue {
     GcClosure(super::call_lab::heap::Id),
     #[cfg(test)]
     GcCell(super::call_lab::heap::Id),
+    #[cfg(test)]
+    GcList(super::call_lab::heap::Id),
     Cell(Rc<RefCell<TypedValue>>),
     Native(TypedNative),
 }
@@ -158,6 +160,8 @@ pub(crate) fn display_typed(value: &TypedValue) -> String {
         }
         #[cfg(test)]
         TypedValue::GcClosure(_) | TypedValue::GcCell(_) => "<function>".into(),
+        #[cfg(test)]
+        TypedValue::GcList(id) => format!("<managed list {id}>"),
         TypedValue::Iterator(_) => "<iterator>".into(),
         TypedValue::Object(obj) => format!("<{} object>", obj.name),
         TypedValue::Bound(..)
@@ -763,6 +767,7 @@ pub(crate) fn guard(expected: &TypedType, value: &TypedValue) -> TResult<()> {
     if matches!(
         (expected, value),
         (TypedType::Function, TypedValue::GcClosure(_))
+            | (TypedType::List(_), TypedValue::GcList(_))
     ) {
         return Ok(());
     }

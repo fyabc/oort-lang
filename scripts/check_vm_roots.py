@@ -79,21 +79,25 @@ def compile_call_cases(work: Path, *, timing: bool) -> None:
         compile_files_to_bundle(fixtures / "numbers.ort", work / "numbers.obc")
 
 
-def compile_closure_cases(work: Path) -> None:
+def compile_managed_cases(work: Path) -> None:
     fixtures = ROOT / "rust/oort-vm/examples/gc_lab/typed"
     cycle = (fixtures / "cycle.ort").read_text(encoding="utf-8")
     broken = cycle.replace("    f = g\n", "    f = g\n    f = do(x: Int) -> Int { x }\n")
     assert broken != cycle
     compile_to_linked_bundle(cycle, work / "cycle.obc")
     compile_to_linked_bundle(broken, work / "broken.obc")
-    for name in ("closures", "globals"):
+    for name in ("closures", "globals", "lists"):
         compile_files_to_bundle(fixtures / f"{name}.ort", work / f"{name}.obc")
     compile_to_linked_bundle(
-        "#lang oort-core\ndef unused(xs: List[Int]) -> List[Int] { xs }\n1\n",
+        "#lang oort-core\ndef unused(xs: List[String]) -> List[String] { xs }\n1\n",
         work / "unsupported.obc",
     )
     compile_to_linked_bundle(
         "#lang oort-core\ndef unused() -> Unit { print(7) }\n1\n", work / "native.obc"
+    )
+    compile_to_linked_bundle(
+        "#lang oort-core\ndef unused(xs: List[Int]) -> List[Int] { xs + xs }\n1\n",
+        work / "concat.obc",
     )
 
 
@@ -122,7 +126,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
-        "--closures-only", action="store_true", help="run typed closure GC and memory checks"
+        "--typed-gc",
+        "--closures-only",
+        action="store_true",
+        help="run typed closure, global and list GC checks with allocation counters",
     )
     group.add_argument("--calls-only", action="store_true", help="run just the shared-heap calls")
     group.add_argument(
@@ -138,8 +145,8 @@ def main() -> None:
         work = Path(directory)
         filters = ["typed::call_lab::tests::"]
         builds: list[list[str]] = [[]]
-        if args.closures_only:
-            compile_closure_cases(work)
+        if args.typed_gc:
+            compile_managed_cases(work)
             filters = ["typed::vm::managed::tests::"]
             builds = [["--features", "gc-lab-heap"]]
         elif args.dispatch_bench or args.slots_bench:
@@ -148,10 +155,10 @@ def main() -> None:
             builds = [["--release"], ["--release", "--features", "gc-lab-heap"]]
         elif not args.calls_only:
             compile_root_cases(work)
-            compile_closure_cases(work)
+            compile_managed_cases(work)
             filters.append("typed::vm::managed::tests::")
             filters.append("root_audit::real_bytecode")
-        if not args.closures_only:
+        if not args.typed_gc:
             compile_call_cases(work, timing=args.dispatch_bench or args.slots_bench)
         for flags in builds:
             subprocess.run(

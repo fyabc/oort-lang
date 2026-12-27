@@ -8,16 +8,6 @@ fn instance(m: &TypedModule) -> TResult<TypedVm> {
     Ok(vm)
 }
 
-fn invoke(vm: &mut TypedVm, name: &str, args: &[T]) -> TResult<T> {
-    let index = function(vm, name);
-    let result = vm.invoke(index, args, &mut ());
-    if let Some(gc) = &vm.pool.gc {
-        assert!(gc.store.roots.stack.is_empty());
-    }
-    assert!(vm.pool.frames.iter().all(Vec::is_empty));
-    result
-}
-
 fn action(vm: &mut TypedVm, name: &str) -> TResult<()> {
     assert!(matches!(invoke(vm, name, &[])?, T::Unit));
     Ok(())
@@ -51,13 +41,6 @@ fn remember(vm: &mut TypedVm, n: i64) -> TResult<Id> {
         .filter_map(|v| v.reference())
         .any(|cell| matches!(s.heap.get(cell), Ok(Object::Cell(V::Ref(f))) if *f == id)));
     Ok(id)
-}
-
-fn stale(vm: &TypedVm, id: Id) {
-    assert!(matches!(
-        vm.pool.managed().store.heap.get(id),
-        Err(Fault::Stale(_))
-    ));
 }
 
 fn cached_reader(vm: &TypedVm) -> CachedGlobal {

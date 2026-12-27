@@ -3,6 +3,7 @@ use crate::typed::read_linked_bundle;
 use crate::ExecutionStats;
 
 mod globals;
+mod lists;
 
 fn load(name: &str) -> TResult<TypedModule> {
     let path = std::path::PathBuf::from(std::env::var_os("OORT_AUDIT_FIXTURES").unwrap());
@@ -21,6 +22,23 @@ fn integer(v: T) -> TResult<BigInt> {
         T::Int(i) => Ok(i),
         _ => Err("expected integer".into()),
     }
+}
+
+fn invoke(vm: &mut TypedVm, name: &str, args: &[T]) -> TResult<T> {
+    let index = function(vm, name);
+    let result = vm.invoke(index, args, &mut ());
+    if let Some(gc) = &vm.pool.gc {
+        assert!(gc.store.roots.stack.is_empty());
+    }
+    assert!(vm.pool.frames.iter().all(Vec::is_empty));
+    result
+}
+
+fn stale(vm: &TypedVm, id: Id) {
+    assert!(matches!(
+        vm.pool.managed().store.heap.get(id),
+        Err(Fault::Stale(_))
+    ));
 }
 
 fn empty(vm: &TypedVm) {
@@ -132,7 +150,11 @@ fn missing_handoff() -> TResult<()> {
 #[test]
 #[ignore = "run scripts/check_vm_roots.py"]
 fn reject_unsupported_code_and_foreign_arguments() -> TResult<()> {
-    for (name, reason) in [("unsupported.obc", "type"), ("native.obc", "instruction")] {
+    for (name, reason) in [
+        ("unsupported.obc", "type"),
+        ("native.obc", "instruction"),
+        ("concat.obc", "instruction"),
+    ] {
         let err = TypedVm::with_gc(&load(name)?).err().unwrap();
         assert!(
             err.contains(&format!("unsupported typed GC {reason}")) && err.contains("unused"),
