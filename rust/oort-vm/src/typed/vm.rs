@@ -116,6 +116,61 @@ impl FramePool {
         Ok(())
     }
 
+    fn guard_argument(&self, expected: &TypedType, value: &TypedValue) -> TResult<()> {
+        #[cfg(test)]
+        if let TypedValue::GcAdt(id) = value {
+            let gc = self.gc.as_ref().ok_or("managed ADT outside a managed VM")?;
+            let (actual, _, _) = gc.adt(*id)?;
+            return super::value::guard_adt(expected, actual);
+        }
+        guard(expected, value)
+    }
+
+    fn new_adt(
+        &mut self,
+        ty: TypedType,
+        tag: u16,
+        name: &str,
+        payload: &[TypedValue],
+    ) -> TResult<TypedValue> {
+        #[cfg(test)]
+        if let Some(gc) = &mut self.gc {
+            return gc.new_adt(ty, tag, payload);
+        }
+        Ok(guest_alloc!(
+            "typed.adt",
+            TypedValue::Adt(Rc::new(TypedAdt {
+                type_: ty,
+                variant: tag,
+                variant_name: Rc::from(name),
+                payload: payload.into(),
+            }))
+        ))
+    }
+
+    fn adt_tag(&self, value: &TypedValue) -> TResult<u16> {
+        match value {
+            TypedValue::Adt(adt) => Ok(adt.variant),
+            #[cfg(test)]
+            TypedValue::GcAdt(id) => Ok(self.managed().adt(*id)?.1),
+            _ => Err("typed ADT_TAG expects an ADT".into()),
+        }
+    }
+
+    fn adt_field(&self, value: &TypedValue, index: usize) -> TResult<TypedValue> {
+        let missing = || "typed ADT field index out of range".to_string();
+        match value {
+            TypedValue::Adt(adt) => adt.payload.get(index).cloned().ok_or_else(missing),
+            #[cfg(test)]
+            TypedValue::GcAdt(id) => {
+                let gc = self.managed();
+                let (_, _, fields) = gc.adt(*id)?;
+                gc.decode(*fields.get(index).ok_or_else(missing)?)
+            }
+            _ => Err("typed ADT_FIELD expects an ADT".into()),
+        }
+    }
+
     fn list(&mut self, items: &[TypedValue]) -> TResult<TypedValue> {
         #[cfg(test)]
         if let Some(gc) = &mut self.gc {
@@ -868,12 +923,7 @@ fn execute_frame<const TRACE: bool>(
                     registers[c] = guest_alloc!("typed.tuple", TypedValue::Tuple(Rc::from(items)));
                 }
                 NEW_ADT => {
-                    let (_decl_index, ctor_index, ctor) = adt_constructor(adt_decls, b as u16)?;
-                    let payload: Vec<TypedValue> = if ctor.1 == 0 {
-                        Vec::new()
-                    } else {
-                        registers[a..a + ctor.1 as usize].to_vec()
-                    };
+                    let (decl, tag, ctor) = adt_constructor(adt_decls, b as u16)?;
                     let type_id = proto
                         .register_types
                         .get(c)
@@ -885,35 +935,29 @@ fn execute_frame<const TRACE: bool>(
                         .get(type_id as usize)
                         .cloned()
                         .ok_or_else(|| "typed ADT target type id out of range".to_string())?;
-                    if !matches!(type_, TypedType::Adt(_, _)) {
+                    let TypedType::Adt(id, _) = &type_ else {
                         return Err("typed ADT target is not an ADT type".into());
+                    };
+                    if *id != decl {
+                        return Err(
+                            "typed ADT constructor and destination declaration disagree".into()
+                        );
                     }
+                    let payload = if ctor.1 == 0 {
+                        &[][..]
+                    } else {
+                        registers
+                            .get(a..a + ctor.1 as usize)
+                            .ok_or("invalid typed ADT payload window")?
+                    };
                     run.meter.record(|s| s.allocations.adts += 1);
-                    registers[c] = guest_alloc!(
-                        "typed.adt",
-                        TypedValue::Adt(Rc::new(TypedAdt {
-                            type_,
-                            variant: ctor_index,
-                            variant_name: Rc::from(ctor.0.as_str()),
-                            payload: payload.into_boxed_slice(),
-                        }))
-                    );
+                    registers[c] = run.pool.new_adt(type_, tag, &ctor.0, payload)?;
                 }
                 ADT_TAG => {
-                    let TypedValue::Adt(value) = &registers[b] else {
-                        return Err("typed ADT_TAG expects an ADT".into());
-                    };
-                    registers[a] = TypedValue::Int(BigInt::from(value.variant));
+                    registers[a] = TypedValue::Int(BigInt::from(run.pool.adt_tag(&registers[b])?));
                 }
                 ADT_FIELD => {
-                    let TypedValue::Adt(value) = &registers[b] else {
-                        return Err("typed ADT_FIELD expects an ADT".into());
-                    };
-                    let field = value
-                        .payload
-                        .get(c)
-                        .ok_or_else(|| "typed ADT field index out of range".to_string())?;
-                    registers[a] = field.clone();
+                    registers[a] = run.pool.adt_field(&registers[b], c)?;
                 }
                 TUPLE_ITEM => {
                     let TypedValue::Tuple(items) = &registers[b] else {
@@ -1377,7 +1421,8 @@ fn call<const TRACE: bool>(
                 ));
             }
             for (index, (expected, value)) in proto.param_types.iter().zip(arguments).enumerate() {
-                guard(expected, value)
+                run.pool
+                    .guard_argument(expected, value)
                     .map_err(|e| format!("argument {index} of '{}': {e}", proto.name))?;
             }
             let mut frame = run.acquire(proto.register_count as usize);

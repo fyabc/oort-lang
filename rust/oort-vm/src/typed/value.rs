@@ -49,6 +49,8 @@ pub(crate) enum TypedValue {
     GcList(super::call_lab::heap::Id),
     #[cfg(test)]
     GcIterator(super::call_lab::heap::Id),
+    #[cfg(test)]
+    GcAdt(super::call_lab::heap::Id),
     Cell(Rc<RefCell<TypedValue>>),
     Native(TypedNative),
 }
@@ -166,6 +168,8 @@ pub(crate) fn display_typed(value: &TypedValue) -> String {
         TypedValue::GcList(id) => format!("<managed list {id}>"),
         #[cfg(test)]
         TypedValue::GcIterator(id) => format!("<managed iterator {id}>"),
+        #[cfg(test)]
+        TypedValue::GcAdt(id) => format!("<managed ADT {id}>"),
         TypedValue::Iterator(_) => "<iterator>".into(),
         TypedValue::Object(obj) => format!("<{} object>", obj.name),
         TypedValue::Bound(..)
@@ -757,15 +761,19 @@ pub(crate) fn as_str(value: &TypedValue) -> TResult<&str> {
     }
 }
 
+pub(super) fn guard_adt(expected: &TypedType, actual: &TypedType) -> TResult<()> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "typed bytecode guard failed: expected {expected:?}"
+        ))
+    }
+}
+
 pub(crate) fn guard(expected: &TypedType, value: &TypedValue) -> TResult<()> {
-    if let (TypedType::Adt(_, _), TypedValue::Adt(adt)) = (expected, value) {
-        return if adt.type_ == *expected {
-            Ok(())
-        } else {
-            Err(format!(
-                "typed bytecode guard failed: expected {expected:?}"
-            ))
-        };
+    if let TypedValue::Adt(adt) = value {
+        return guard_adt(expected, &adt.type_);
     }
     #[cfg(test)]
     if matches!(
@@ -787,7 +795,6 @@ pub(crate) fn guard(expected: &TypedType, value: &TypedValue) -> TResult<()> {
             | (TypedType::Tuple(_), TypedValue::Tuple(_))
             | (TypedType::Set(_), TypedValue::Set(_))
             | (TypedType::Dict(_, _), TypedValue::Dict(_))
-            | (TypedType::Adt(_, _), TypedValue::Adt(_))
             | (TypedType::Object, TypedValue::Object(_))
             | (TypedType::Iterator, TypedValue::Iterator(_))
             | (

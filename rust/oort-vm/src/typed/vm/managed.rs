@@ -1,5 +1,5 @@
 //! Test-only storage for the ordinary typed dispatch loop. Registers carry
-//! non-owning IDs. Only the Store owns closure snapshots, cells, lists and iterators.
+//! non-owning IDs. Only the Store owns closure snapshots, cells, lists, iterators and ADTs.
 use super::*;
 use crate::typed::call_lab::{
     heap::{Fault, Id, Object},
@@ -51,6 +51,20 @@ fn global_name(p: &TypedProto, bx: usize) -> TResult<&str> {
     }
 }
 
+fn supported_type(ty: &TypedType) -> bool {
+    match ty {
+        TypedType::List(element) => supported_type(element),
+        // The declaration index identifies a recursive type without expanding it.
+        TypedType::Adt(_, args) => args.iter().all(supported_type),
+        TypedType::Int
+        | TypedType::Bool
+        | TypedType::Unit
+        | TypedType::Function
+        | TypedType::Iterator => true,
+        _ => false,
+    }
+}
+
 impl TypedVm {
     // Trusted compiler output only. Reject the entire module before main,
     // including unused functions. Only sorted may call back into the VM.
@@ -71,18 +85,7 @@ impl TypedVm {
         for resolved in vm.functions.iter().chain([&vm.main]) {
             let p = &resolved.proto;
             for ty in p.types.iter().chain(&p.param_types).chain([&p.ret_type]) {
-                let mut item = ty;
-                while let TypedType::List(inner) = item {
-                    item = inner;
-                }
-                if !matches!(
-                    item,
-                    TypedType::Int
-                        | TypedType::Bool
-                        | TypedType::Unit
-                        | TypedType::Function
-                        | TypedType::Iterator
-                ) {
+                if !supported_type(ty) {
                     return Err(format!("unsupported typed GC type {ty:?} in {}", p.name));
                 }
             }
@@ -110,11 +113,11 @@ impl TypedVm {
                                 | Constant::BigInt(_)
                         )
                     ),
-                    NEW_LIST | GET_ITEM | SET_ITEM | SLICE | OPEN_ITER | ITER_NEXT | LOAD_L
-                    | STORE_L | DEF_FUN | MK_FUN | MK_CLOSURE | FRESH_CELL | LOAD_OUTER
-                    | STORE_OUTER | MOVE | CALL | RET | JMP | JMP_FALSE | JMP_TRUE | ADD_I
-                    | SUB_I | MUL_I | FLOORDIV_I | MOD_I | NEG_I | POS_I | NOT_B | LT_I | LE_I
-                    | GT_I | GE_I | EQ_I | NE_I | EQ_B | NE_B => true,
+                    NEW_ADT | ADT_TAG | ADT_FIELD | NEW_LIST | GET_ITEM | SET_ITEM | SLICE
+                    | OPEN_ITER | ITER_NEXT | LOAD_L | STORE_L | DEF_FUN | MK_FUN | MK_CLOSURE
+                    | FRESH_CELL | LOAD_OUTER | STORE_OUTER | MOVE | CALL | RET | JMP
+                    | JMP_FALSE | JMP_TRUE | ADD_I | SUB_I | MUL_I | FLOORDIV_I | MOD_I | NEG_I
+                    | POS_I | NOT_B | LT_I | LE_I | GT_I | GE_I | EQ_I | NE_I | EQ_B | NE_B => true,
                     _ => false,
                 };
                 if !ok {
@@ -142,7 +145,9 @@ impl TypedVm {
 // Only IDs are roots. Scalars in the interpreter already own their data.
 fn root(v: &T) -> V {
     match v {
-        T::GcClosure(id) | T::GcCell(id) | T::GcList(id) | T::GcIterator(id) => V::Ref(*id),
+        T::GcClosure(id) | T::GcCell(id) | T::GcList(id) | T::GcIterator(id) | T::GcAdt(id) => {
+            V::Ref(*id)
+        }
         _ => V::Unit,
     }
 }
@@ -154,7 +159,13 @@ impl Gc {
         if slots.iter().any(|v| {
             !matches!(
                 v,
-                T::Unit | T::Bool(_) | T::Int(_) | T::Function(_) | T::GcClosure(_) | T::GcList(_)
+                T::Unit
+                    | T::Bool(_)
+                    | T::Int(_)
+                    | T::Function(_)
+                    | T::GcClosure(_)
+                    | T::GcList(_)
+                    | T::GcAdt(_)
             )
         }) {
             return Err("unsupported argument in managed frame".into());
@@ -233,12 +244,14 @@ impl Gc {
             T::Function(i) => V::Function(*i),
             // An inline key closure captures the register holding sorted.
             T::Native(TypedNative::Sorted) => V::NativeSorted,
-            T::GcClosure(id) | T::GcCell(id) | T::GcList(id) | T::GcIterator(id) => V::Ref(*id),
+            T::GcClosure(id) | T::GcCell(id) | T::GcList(id) | T::GcIterator(id) | T::GcAdt(id) => {
+                V::Ref(*id)
+            }
             _ => return Err("unsupported value in typed GC snapshot".into()),
         })
     }
 
-    fn decode(&self, v: V) -> TResult<T> {
+    pub(super) fn decode(&self, v: V) -> TResult<T> {
         Ok(match v {
             V::Unit => T::Unit,
             V::Bool(b) => T::Bool(b),
@@ -250,6 +263,7 @@ impl Gc {
                 Object::Closure { .. } => T::GcClosure(id),
                 Object::Cell(_) => T::GcCell(id),
                 Object::List(_) => T::GcList(id),
+                Object::Adt { .. } => T::GcAdt(id),
                 Object::Iterator { .. } => T::GcIterator(id),
                 _ => return Err("unsupported typed GC object".into()),
             },
@@ -257,12 +271,33 @@ impl Gc {
         })
     }
 
+    // Source registers and any newly encoded big integers stay published
+    // through the final allocation, including when fields share a handle.
+    fn encode_fields(&mut self, items: &[T]) -> TResult<Vec<V>> {
+        items.iter().map(|v| self.encode(v)).collect()
+    }
+
+    pub(super) fn new_adt(&mut self, ty: TypedType, tag: u16, fields: &[T]) -> TResult<T> {
+        let payload = self.encode_fields(fields)?;
+        self.store
+            .alloc(Object::Adt {
+                ty: Box::new(ty),
+                tag,
+                payload,
+            })
+            .map(T::GcAdt)
+            .map_err(fault)
+    }
+
+    pub(super) fn adt(&self, id: Id) -> TResult<(&TypedType, u16, &[V])> {
+        match self.store.heap.get(id).map_err(fault)? {
+            Object::Adt { ty, tag, payload } => Ok((ty, *tag, payload)),
+            _ => Err("expected managed ADT".into()),
+        }
+    }
+
     pub(super) fn list(&mut self, items: &[T]) -> TResult<T> {
-        // The source registers stay published through the final allocation.
-        let values = items
-            .iter()
-            .map(|v| self.encode(v))
-            .collect::<TResult<_>>()?;
+        let values = self.encode_fields(items)?;
         self.store
             .alloc(Object::List(values))
             .map(T::GcList)
@@ -387,10 +422,7 @@ impl Gc {
     }
 
     pub(super) fn capture(&mut self, index: usize, slots: &[T]) -> TResult<T> {
-        let snapshot = slots
-            .iter()
-            .map(|v| self.encode(v))
-            .collect::<TResult<_>>()?;
+        let snapshot = self.encode_fields(slots)?.into_boxed_slice();
         let obj = Object::Closure {
             proto: Some(index as u32),
             snapshot,

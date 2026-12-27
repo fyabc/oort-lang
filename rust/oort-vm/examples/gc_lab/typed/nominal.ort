@@ -1,0 +1,59 @@
+#lang oort-core
+import "../call/other"
+
+enum Packet[T] { Vacant, Packed(item: T) }
+def pack(xs: List[Int]) -> Packet[List[Int]] { Packed(xs) }
+def vacant() -> Packet[List[Int]] { Vacant }
+def otherArg() -> Packet[Int] { Vacant }
+def openRow(p: Packet[List[Int]]) -> List[Int] {
+    match p {
+        Packed(xs) => xs,
+        Vacant => [0],
+    }
+}
+def readRow(xs: List[Int]) -> Int { xs[0] }
+def change(xs: List[Int]) -> Unit { xs[0] = 42 }
+def foreignPacket() -> other.Packet[List[Int]] { other.packOther([7]) }
+def reader(p: Packet[List[Int]]) -> () -> Int {
+    do() -> Int { readRow(openRow(p)) }
+}
+def apply(f: () -> Int) -> Int { f() }
+def local() -> Packet[List[Int]] { pack([7]) }
+
+enum Tree {
+    Leaf(row: List[Int]),
+    Branch(left: Tree, right: Tree),
+    Stamp(lo: Int, hi: Int),
+}
+def tree() -> Tree { Branch(Leaf([3]), Leaf([1])) }
+def leftRow(t: Tree) -> List[Int] {
+    match t {
+        Branch(Leaf(row), _) => row,
+        _ => [0],
+    }
+}
+def stamp(n: Int) -> Tree { Stamp(n, n + 1) }
+def sumStamp(t: Tree) -> Int {
+    match t {
+        Stamp(a, b) => a + b,
+        _ => 0,
+    }
+}
+
+enum Chain { Stop, Links(items: List[Chain]) }
+def ring() -> Chain {
+    val xs = [Stop]
+    val node = Links(xs)
+    xs[0] = node
+    node
+}
+def check(c: Chain, n: Int) -> Int {
+    match c {
+        Links(xs) => match xs[0] {
+            Links(ys) => 6 // n,
+            Stop => 0,
+        },
+        Stop => 0,
+    }
+}
+readRow(leftRow(tree())) + readRow(openRow(local()))

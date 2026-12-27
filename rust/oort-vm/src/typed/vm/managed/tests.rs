@@ -4,6 +4,7 @@ use crate::ExecutionStats;
 
 mod globals;
 mod lists;
+mod nominal;
 mod snapshots;
 mod sorting;
 
@@ -42,7 +43,7 @@ fn pin(vm: &mut TypedVm, value: &T) -> TResult<()> {
         .as_mut()
         .unwrap()
         .store
-        .push(Scope::new(Kind::Host, "list", vec![root(value)]))
+        .push(Scope::new(Kind::Host, "pinned", vec![root(value)]))
         .map_err(fault)
 }
 

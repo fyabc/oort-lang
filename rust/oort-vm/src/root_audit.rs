@@ -85,7 +85,7 @@ impl Links {
                     out.typed("parent", &T::Closure(p.clone()));
                 }
             }),
-            T::GcCell(_) | T::GcClosure(_) | T::GcList(_) | T::GcIterator(_) => {
+            T::GcCell(_) | T::GcClosure(_) | T::GcList(_) | T::GcIterator(_) | T::GcAdt(_) => {
                 unreachable!("managed frames trace their own roots")
             }
             T::Unit
