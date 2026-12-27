@@ -1,0 +1,29 @@
+#lang oort-core
+def counter() -> () -> Int {
+    var n = 0
+    do() -> Int { n = n + 1; n }
+}
+def apply(f: () -> Int) -> Int { f() }
+def use_counter() -> Int {
+    val c = counter()
+    val a = c()
+    val b = c()
+    val d = c()
+    100 * a + 10 * b + d
+}
+def retry(n: Int) -> Int {
+    var f: (Int) -> Int = do(x: Int) -> Int { x }
+    val g = do(x: Int) -> Int { if x < 0 { f(1) } else { 6 // x } }
+    f = g
+    g(n)
+}
+def outer(start: Int) -> () -> Int {
+    var n = start
+    val maker = do() -> () -> Int { do() -> Int { n = n + 1; n } }
+    maker()
+}
+def nested(n: Int) -> Int {
+    val f = outer(n)
+    f()
+}
+use_counter()

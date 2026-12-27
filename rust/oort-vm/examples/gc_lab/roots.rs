@@ -76,8 +76,17 @@ impl Scope {
     }
 }
 
+// Unlike the standalone fixtures, an executing VM already owns a live
+// table of global slots. Read it at collection time, including while idle.
+#[cfg(test)]
+pub trait GlobalSlots {
+    fn visit_slots(&self, emit: &mut dyn FnMut(usize, Id) -> Result<()>) -> Result<()>;
+}
+
 #[derive(Default)]
 pub struct Roots {
+    #[cfg(test)]
+    pub instance: Option<std::rc::Rc<dyn GlobalSlots>>,
     pub globals: BTreeMap<&'static str, Value>,
     pub stack: Vec<Scope>,
 }
@@ -88,6 +97,10 @@ impl Roots {
         result: Value,
         mut emit: impl FnMut(std::fmt::Arguments<'_>, Id) -> Result<()>,
     ) -> Result<()> {
+        #[cfg(test)]
+        if let Some(instance) = &self.instance {
+            instance.visit_slots(&mut |i, id| emit(format_args!("global[{i}]"), id))?;
+        }
         for (name, value) in &self.globals {
             if let Some(id) = value.reference() {
                 emit(format_args!("global.{name}"), id)?;

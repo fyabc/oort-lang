@@ -1,0 +1,29 @@
+#lang oort-core
+def zero() -> Int { 0 }
+var saved: () -> Int = zero
+var alias: () -> Int = zero
+
+def remember(start: Int) -> Unit {
+    var n = start
+    var f: () -> Int = zero
+    val g = do() -> Int {
+        n = n + 1
+        if n < 0 { f() } else { n }
+    }
+    f = g
+    saved = g
+}
+def read() -> Int { saved() }
+def keep() -> Unit { alias = saved }
+def readAlias() -> Int { alias() }
+def forget() -> Unit { saved = zero }
+def releaseAlias() -> Unit { alias = zero }
+def replaceThenFail(n: Int) -> Int {
+    remember(n)
+    6 // n
+}
+def holdWhileClearing() -> Int {
+    val held = saved
+    forget()
+    held()
+}

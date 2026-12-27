@@ -1,0 +1,9 @@
+#lang oort-core
+def probe(n: Int) -> Int {
+    var f: (Int) -> Int = do(x: Int) -> Int { x }
+    val g = do(x: Int) -> Int { if x < 1 { 0 } else { f(x - 1) + 1 } }
+    val result = g(n)
+    f = g
+    result
+}
+probe(2)

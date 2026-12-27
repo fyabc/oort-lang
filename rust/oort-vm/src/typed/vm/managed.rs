@@ -1,0 +1,291 @@
+//! Test-only storage for the ordinary typed dispatch loop. Registers carry
+//! non-owning IDs. Only the Store owns closure snapshots and mutable cells.
+use super::*;
+use crate::typed::call_lab::{
+    heap::{Fault, Id, Object},
+    roots::{GlobalSlots, Kind, Scope, Value as V},
+    store::Store,
+};
+use TypedValue as T;
+
+mod tests;
+
+pub(super) struct Gc {
+    store: Store,
+    omit_return: bool,
+    cycles_at_exit: usize,
+}
+
+fn fault(error: Fault) -> String {
+    format!("typed GC: {error:?}")
+}
+
+impl FramePool {
+    pub(super) fn managed(&self) -> &Gc {
+        self.gc.as_deref().expect("managed handle outside its VM")
+    }
+}
+
+impl GlobalSlots for GlobalTable {
+    fn visit_slots(
+        &self,
+        emit: &mut dyn FnMut(usize, Id) -> Result<(), Fault>,
+    ) -> Result<(), Fault> {
+        // Each live binding owns one stable slot. Cached LOAD_G targets only
+        // contain indices and must never keep the previous occupant alive.
+        for (i, value) in self.values.borrow().iter().enumerate() {
+            if let Some(id) = root(value).reference() {
+                emit(i, id)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn global_name(p: &TypedProto, bx: usize) -> TResult<&str> {
+    match p.constants.get(bx) {
+        Some(Constant::Str(name)) => Ok(name),
+        _ => Err("invalid global name in typed GC program".into()),
+    }
+}
+
+impl TypedVm {
+    // Trusted compiler output only. Reject the entire module before main,
+    // including unused functions. Native callbacks are not supported.
+    fn with_gc(module: &TypedModule) -> TResult<Self> {
+        let mut vm = Self::create(module, true);
+        // The compiler emits the first STORE_G in main. Discover names
+        // without installing values: an early LOAD_G must still fail.
+        let mut declared = std::collections::HashSet::new();
+        for &word in &module.main.code {
+            if word >> 24 == STORE_G {
+                let name = global_name(&module.main, (word & 0xffff) as usize)?;
+                if vm.globals.lookup(name).is_some() {
+                    return Err(format!("unsupported typed GC global shadowing '{name}'"));
+                }
+                declared.insert(name);
+            }
+        }
+        for resolved in vm.functions.iter().chain([&vm.main]) {
+            let p = &resolved.proto;
+            for ty in p.types.iter().chain(&p.param_types).chain([&p.ret_type]) {
+                if !matches!(
+                    ty,
+                    TypedType::Int | TypedType::Bool | TypedType::Unit | TypedType::Function
+                ) {
+                    return Err(format!("unsupported typed GC type {ty:?} in {}", p.name));
+                }
+            }
+            for &word in &p.code {
+                let bx = (word & 0xffff) as usize;
+                let ok = match word >> 24 {
+                    LOAD_G | STORE_G => {
+                        let name = global_name(p, bx)?;
+                        declared.contains(name)
+                            || (word >> 24 == LOAD_G
+                                && matches!(vm.globals.lookup(name), Some(GlobalSlot::Function(_))))
+                    }
+                    LOAD_K => matches!(
+                        p.constants.get(bx),
+                        Some(
+                            Constant::Null
+                                | Constant::Bool(_)
+                                | Constant::Int(_)
+                                | Constant::BigInt(_)
+                        )
+                    ),
+                    LOAD_L | STORE_L | DEF_FUN | MK_FUN | MK_CLOSURE | FRESH_CELL | LOAD_OUTER
+                    | STORE_OUTER | MOVE | CALL | RET | JMP | JMP_FALSE | JMP_TRUE | ADD_I
+                    | SUB_I | MUL_I | FLOORDIV_I | MOD_I | NEG_I | POS_I | NOT_B | LT_I | LE_I
+                    | GT_I | GE_I | EQ_I | NE_I | EQ_B | NE_B => true,
+                    _ => false,
+                };
+                if !ok {
+                    return Err(format!(
+                        "unsupported typed GC instruction {} in {}",
+                        word >> 24,
+                        p.name
+                    ));
+                }
+            }
+        }
+        let mut store = Store::new(true);
+        store.roots.instance = Some(vm.globals.clone());
+        vm.pool.gc = Some(Box::new(Gc {
+            store,
+            omit_return: false,
+            cycles_at_exit: 0,
+        }));
+        Ok(vm)
+    }
+}
+
+// Only IDs are roots. Scalars in the interpreter already own their data.
+fn root(v: &T) -> V {
+    match v {
+        T::GcClosure(id) | T::GcCell(id) => V::Ref(*id),
+        _ => V::Unit,
+    }
+}
+
+impl Gc {
+    pub(super) fn enter(&mut self, slots: &[T], active: Option<&T>) -> TResult<()> {
+        // A Function parameter can also accept an Rc closure or a native
+        // function on the ordinary path. Neither can enter this heap.
+        if slots.iter().any(|v| {
+            !matches!(
+                v,
+                T::Unit | T::Bool(_) | T::Int(_) | T::Function(_) | T::GcClosure(_)
+            )
+        }) {
+            return Err("unsupported argument in managed frame".into());
+        }
+        let closure = match active {
+            Some(T::GcClosure(id)) => Some(*id),
+            None => None,
+            _ => return Err("Rc closure in a managed frame".into()),
+        };
+        let frame = Scope::new(
+            Kind::Typed { closure },
+            "typed",
+            slots.iter().map(root).collect(),
+        );
+        self.store.push(frame).map_err(fault)
+    }
+
+    pub(super) fn publish(&mut self, slots: &[T]) {
+        // The caller's registers cannot change while a callee is running.
+        // Refresh the top frame only. Drop any temporary big integer roots.
+        let current = self.store.slots();
+        current.clear();
+        current.extend(slots.iter().map(root));
+    }
+
+    pub(super) fn leave(&mut self, result: Option<&T>) -> TResult<()> {
+        // Count direct cell -> closure -> cell cycles independently of mark bits.
+        // A test that accidentally stopped creating a cycle must not pass.
+        if self.store.roots.stack.len() == 1 {
+            for (id, obj) in self.store.heap.objects() {
+                if let Object::Cell(V::Ref(f)) = obj {
+                    if let Ok(Object::Closure { snapshot, .. }) = self.store.heap.get(*f) {
+                        self.cycles_at_exit += usize::from(snapshot.contains(&V::Ref(id)));
+                    }
+                }
+            }
+        }
+        let handoff = result.map_or(V::Unit, root);
+        let visible = if self.omit_return { V::Unit } else { handoff };
+        self.store.leave(Ok(visible)).map_err(fault)?;
+        // The caller has not written the result yet. Validate the actual ID
+        // even in the negative test that withholds the return root.
+        if let Some(id) = handoff.reference() {
+            self.store.heap.get(id).map_err(fault)?;
+        }
+        Ok(())
+    }
+
+    fn active(&self) -> Option<Id> {
+        match self.store.roots.stack.last()?.kind {
+            Kind::Typed { closure } => closure,
+            _ => None,
+        }
+    }
+
+    // Translate only at heap boundaries. The typed ALU still uses BigInt.
+    fn encode(&mut self, v: &T) -> TResult<V> {
+        Ok(match v {
+            T::Unit => V::Unit,
+            T::Bool(b) => V::Bool(*b),
+            T::Int(n) => match n.to_i64() {
+                Some(i) => V::Int(i),
+                None => {
+                    let id = self.store.alloc(Object::Big(n.clone())).map_err(fault)?;
+                    // A later snapshot element may allocate before publication.
+                    self.store.slots().push(V::Big(id));
+                    V::Big(id)
+                }
+            },
+            T::Function(i) => V::Function(*i),
+            T::GcClosure(id) | T::GcCell(id) => V::Ref(*id),
+            _ => return Err("unsupported value in typed GC snapshot".into()),
+        })
+    }
+
+    fn decode(&self, v: V) -> TResult<T> {
+        Ok(match v {
+            V::Unit => T::Unit,
+            V::Bool(b) => T::Bool(b),
+            V::Int(i) => T::Int(i.into()),
+            V::Function(i) => T::Function(i),
+            V::Big(id) | V::Ref(id) => match self.store.heap.get(id).map_err(fault)? {
+                Object::Big(n) => T::Int(n.clone()),
+                Object::Closure { .. } => T::GcClosure(id),
+                Object::Cell(_) => T::GcCell(id),
+                _ => return Err("unsupported typed GC object".into()),
+            },
+            _ => return Err("unsupported typed GC value".into()),
+        })
+    }
+
+    pub(super) fn cell(&mut self, value: &T) -> TResult<T> {
+        let v = self.encode(value)?;
+        self.store
+            .alloc(Object::Cell(v))
+            .map(T::GcCell)
+            .map_err(fault)
+    }
+
+    pub(super) fn read(&self, id: Id) -> TResult<T> {
+        let Object::Cell(v) = self.store.heap.get(id).map_err(fault)? else {
+            return Err("expected managed cell".into());
+        };
+        self.decode(*v)
+    }
+
+    pub(super) fn write(&mut self, id: Id, value: &T) -> TResult<()> {
+        let v = self.encode(value)?;
+        self.store.heap.replace(id, Object::Cell(v)).map_err(fault)
+    }
+
+    pub(super) fn capture(&mut self, index: usize, slots: &[T]) -> TResult<T> {
+        let snapshot = slots
+            .iter()
+            .map(|v| self.encode(v))
+            .collect::<TResult<_>>()?;
+        let obj = Object::Closure {
+            proto: Some(index as u32),
+            snapshot,
+            parent: self.active(),
+        };
+        self.store.alloc(obj).map(T::GcClosure).map_err(fault)
+    }
+
+    pub(super) fn index(&self, id: Id) -> TResult<usize> {
+        match self.store.heap.get(id).map_err(fault)? {
+            Object::Closure { proto: Some(i), .. } => Ok(*i as usize),
+            _ => Err("expected managed closure".into()),
+        }
+    }
+
+    pub(super) fn outer(&self, depth: usize, index: usize) -> TResult<T> {
+        let mut current = self.active();
+        for level in 1..=depth {
+            let id = current.ok_or("invalid closure depth in typed bytecode")?;
+            let Object::Closure {
+                snapshot, parent, ..
+            } = self.store.heap.get(id).map_err(fault)?
+            else {
+                return Err("expected managed closure".into());
+            };
+            if level == depth {
+                return self.decode(
+                    *snapshot
+                        .get(index)
+                        .ok_or("invalid closure slot in typed bytecode")?,
+                );
+            }
+            current = *parent;
+        }
+        Err("invalid closure depth in typed bytecode".into())
+    }
+}

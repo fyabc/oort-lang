@@ -1,4 +1,4 @@
-"""Compile real programs and run the test-only Rust root audit."""
+"""Compile real programs for the Rust root audit and forced GC tests."""
 
 import argparse
 import os
@@ -61,6 +61,42 @@ def take(xs: List[List[Int]], i: Int) -> List[Int] {
 """
 
 
+def compile_call_cases(work: Path, *, timing: bool) -> None:
+    fixtures = ROOT / "rust/oort-vm/examples/gc_lab/call"
+    compile_to_obc((fixtures / "caller.ort").read_text(encoding="utf-8"), work / "caller.obc")
+    source = (fixtures / "lib.ort").read_text(encoding="utf-8")
+    write_linked_bundle(build_linked_program(source, "lib.ort"), work / "lib.obc")
+    if not timing:
+        compile_to_obc(
+            (fixtures / "use_packets.ort").read_text(encoding="utf-8"),
+            work / "use_packets.obc",
+        )
+        compile_files_to_bundle(fixtures / "packets.ort", work / "packets.obc")
+        compile_to_obc(
+            (fixtures / "use_numbers.ort").read_text(encoding="utf-8"),
+            work / "use_numbers.obc",
+        )
+        compile_files_to_bundle(fixtures / "numbers.ort", work / "numbers.obc")
+
+
+def compile_closure_cases(work: Path) -> None:
+    fixtures = ROOT / "rust/oort-vm/examples/gc_lab/typed"
+    cycle = (fixtures / "cycle.ort").read_text(encoding="utf-8")
+    broken = cycle.replace("    f = g\n", "    f = g\n    f = do(x: Int) -> Int { x }\n")
+    assert broken != cycle
+    compile_to_linked_bundle(cycle, work / "cycle.obc")
+    compile_to_linked_bundle(broken, work / "broken.obc")
+    for name in ("closures", "globals"):
+        compile_files_to_bundle(fixtures / f"{name}.ort", work / f"{name}.obc")
+    compile_to_linked_bundle(
+        "#lang oort-core\ndef unused(xs: List[Int]) -> List[Int] { xs }\n1\n",
+        work / "unsupported.obc",
+    )
+    compile_to_linked_bundle(
+        "#lang oort-core\ndef unused() -> Unit { print(7) }\n1\n", work / "native.obc"
+    )
+
+
 def compile_root_cases(work: Path) -> None:
     compile_to_obc(
         DIFF_PROGRAMS["counter"] + "\ndef items() { range(3) }\nfor i in items() { print(i) }\n",
@@ -85,6 +121,9 @@ def compile_root_cases(work: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--closures-only", action="store_true", help="run typed closure GC and memory checks"
+    )
     group.add_argument("--calls-only", action="store_true", help="run just the shared-heap calls")
     group.add_argument(
         "--dispatch-bench", action="store_true", help="compare named and indexed calls in release"
@@ -99,26 +138,21 @@ def main() -> None:
         work = Path(directory)
         filters = ["typed::call_lab::tests::"]
         builds: list[list[str]] = [[]]
-        if args.dispatch_bench or args.slots_bench:
+        if args.closures_only:
+            compile_closure_cases(work)
+            filters = ["typed::vm::managed::tests::"]
+            builds = [["--features", "gc-lab-heap"]]
+        elif args.dispatch_bench or args.slots_bench:
             case = "slots" if args.slots_bench else "dispatch"
             filters = [f"typed::call_lab::timing::{case}"]
             builds = [["--release"], ["--release", "--features", "gc-lab-heap"]]
         elif not args.calls_only:
             compile_root_cases(work)
+            compile_closure_cases(work)
+            filters.append("typed::vm::managed::tests::")
             filters.append("root_audit::real_bytecode")
-        fixtures = ROOT / "rust/oort-vm/examples/gc_lab/call"
-        compile_to_obc((fixtures / "caller.ort").read_text(encoding="utf-8"), work / "caller.obc")
-        source = (fixtures / "lib.ort").read_text(encoding="utf-8")
-        write_linked_bundle(build_linked_program(source, "lib.ort"), work / "lib.obc")
-        if not (args.dispatch_bench or args.slots_bench):
-            compile_to_obc(
-                (fixtures / "use_packets.ort").read_text(encoding="utf-8"), work / "use_packets.obc"
-            )
-            compile_files_to_bundle(fixtures / "packets.ort", work / "packets.obc")
-            compile_to_obc(
-                (fixtures / "use_numbers.ort").read_text(encoding="utf-8"), work / "use_numbers.obc"
-            )
-            compile_files_to_bundle(fixtures / "numbers.ort", work / "numbers.obc")
+        if not args.closures_only:
+            compile_call_cases(work, timing=args.dispatch_bench or args.slots_bench)
         for flags in builds:
             subprocess.run(
                 [

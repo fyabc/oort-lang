@@ -40,6 +40,11 @@ pub(crate) enum TypedValue {
     Object(Rc<TypedObject>),
     Bound(Rc<TypedObject>, usize),
     Closure(Rc<TypedClosure>),
+    // Non-owning handles used only by the forced-collection test VM.
+    #[cfg(test)]
+    GcClosure(super::call_lab::heap::Id),
+    #[cfg(test)]
+    GcCell(super::call_lab::heap::Id),
     Cell(Rc<RefCell<TypedValue>>),
     Native(TypedNative),
 }
@@ -151,6 +156,8 @@ pub(crate) fn display_typed(value: &TypedValue) -> String {
                 format!("{}({})", value.variant_name, parts.join(", "))
             }
         }
+        #[cfg(test)]
+        TypedValue::GcClosure(_) | TypedValue::GcCell(_) => "<function>".into(),
         TypedValue::Iterator(_) => "<iterator>".into(),
         TypedValue::Object(obj) => format!("<{} object>", obj.name),
         TypedValue::Bound(..)
@@ -751,6 +758,13 @@ pub(crate) fn guard(expected: &TypedType, value: &TypedValue) -> TResult<()> {
                 "typed bytecode guard failed: expected {expected:?}"
             ))
         };
+    }
+    #[cfg(test)]
+    if matches!(
+        (expected, value),
+        (TypedType::Function, TypedValue::GcClosure(_))
+    ) {
+        return Ok(());
     }
     let ok = matches!(
         (expected, value),

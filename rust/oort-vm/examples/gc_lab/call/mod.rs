@@ -9,19 +9,19 @@ mod bindings;
 mod contracts;
 #[cfg(feature = "gc-lab-heap")]
 #[path = "../../counting/mod.rs"]
-mod counting;
+pub(super) mod counting;
 mod execute;
 #[allow(dead_code)]
 #[path = "../heap.rs"]
-mod heap;
+pub(crate) mod heap;
 mod integers;
 mod packets;
 #[allow(dead_code)]
 #[path = "../roots.rs"]
-mod roots;
+pub(super) mod roots;
 #[allow(dead_code)]
 #[path = "../store.rs"]
-mod store;
+pub(super) mod store;
 mod tests;
 mod timing;
 

@@ -192,6 +192,7 @@ uv run --frozen python scripts/rust_vm_check.py --diff-only
 ```
 
 CI 还会运行 `uv run --frozen python scripts/check_vm_roots.py`，用临时编译的字节码检查[真实执行路径的根登记](docs/design/22-gc-roots-safepoints.md#6-真实字节码的根登记检查)。
+加 `--closures-only` 可单独运行 [typed VM 闭包回收对照](docs/design/22-gc-roots-safepoints.md#8-在现有-typed-vm-中回收闭包环)并测量实例销毁后的残留。
 加 `--calls-only` 可单独验证[跨方言调用](docs/design/23-dialect-interop.md#5-如何复验)、
 [调用中的对象生命周期](docs/design/22-gc-roots-safepoints.md#7-跨方言调用中的对象生命周期)和
 [执行方案对照](docs/design/24-vm-execution.md#4-复现实验)。

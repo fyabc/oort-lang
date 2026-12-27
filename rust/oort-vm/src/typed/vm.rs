@@ -25,6 +25,9 @@ use super::value::{
 };
 use super::{TResult, TypedAdtDecl, TypedModule, TypedProto, TypedType};
 
+#[cfg(test)]
+mod managed;
+
 pub struct TypedVm {
     functions: Vec<ResolvedProto>,
     main: ResolvedProto,
@@ -40,12 +43,17 @@ pub struct TypedVm {
 
 /// Reusable register frames; LIFO reuse matches recursive call unwinding.
 struct FramePool {
+    // Per-VM storage shared by all active frames, including suspended callers.
+    #[cfg(test)]
+    gc: Option<Box<managed::Gc>>,
     frames: Vec<Vec<TypedValue>>,
 }
 
 impl FramePool {
     fn new() -> Self {
         FramePool {
+            #[cfg(test)]
+            gc: None,
             frames: Vec::with_capacity(16),
         }
     }
@@ -62,6 +70,83 @@ impl FramePool {
         // Keep the allocation but release the last host arguments.
         frame.clear();
         self.frames.push(frame);
+    }
+}
+
+fn is_cell(slot: &TypedValue) -> bool {
+    #[cfg(test)]
+    if matches!(slot, TypedValue::GcCell(_)) {
+        return true;
+    }
+    matches!(slot, TypedValue::Cell(_))
+}
+
+impl FramePool {
+    fn cell(&mut self, slots: &[TypedValue], source: Option<usize>) -> TResult<TypedValue> {
+        let value = source.map_or(TypedValue::Unit, |i| slots[i].clone());
+        #[cfg(test)]
+        if let Some(gc) = &mut self.gc {
+            gc.publish(slots);
+            return gc.cell(&value);
+        }
+        Ok(match source {
+            Some(_) => guest_alloc!("typed.cell", TypedValue::Cell(Rc::new(RefCell::new(value)))),
+            None => guest_alloc!(
+                "typed.fresh_cell",
+                TypedValue::Cell(Rc::new(RefCell::new(value)))
+            ),
+        })
+    }
+
+    fn read(&self, slot: &TypedValue) -> TResult<TypedValue> {
+        #[cfg(test)]
+        if let TypedValue::GcCell(id) = slot {
+            return self.managed().read(*id);
+        }
+        Ok(unwrap_cell(slot).into_owned())
+    }
+
+    fn write(&mut self, slot: &TypedValue, value: TypedValue) -> TResult<()> {
+        match slot {
+            #[cfg(test)]
+            TypedValue::GcCell(id) => self.gc.as_mut().expect("managed cell").write(*id, &value)?,
+            TypedValue::Cell(cell) => *cell.borrow_mut() = value,
+            _ => return Err("typed closure write target is not a shared cell".into()),
+        }
+        Ok(())
+    }
+
+    fn capture(
+        &mut self,
+        index: usize,
+        slots: &[TypedValue],
+        parent: Option<&Rc<TypedClosure>>,
+    ) -> TResult<TypedValue> {
+        #[cfg(test)]
+        if let Some(gc) = &mut self.gc {
+            return gc.capture(index, slots);
+        }
+        Ok(guest_alloc!(
+            "typed.closure",
+            TypedValue::Closure(Rc::new(TypedClosure {
+                index,
+                snapshot: slots.to_vec(),
+                parent: parent.cloned(),
+            }))
+        ))
+    }
+
+    fn outer<'a>(
+        &self,
+        closure: Option<&'a Rc<TypedClosure>>,
+        depth: usize,
+        index: usize,
+    ) -> TResult<std::borrow::Cow<'a, TypedValue>> {
+        #[cfg(test)]
+        if let Some(gc) = &self.gc {
+            return gc.outer(depth, index).map(std::borrow::Cow::Owned);
+        }
+        closure_slot(closure, depth, index).map(std::borrow::Cow::Borrowed)
     }
 }
 
@@ -385,11 +470,12 @@ enum Flow {
 /// Register layout is fixed by the compiler: parameters and locals occupy
 /// their HIR slots, call arguments are moved into a contiguous window at the
 /// callee register, and the result lands in its own register. Jumps use
-/// absolute word indices. `closure` is the executing closure, if any; named
+/// absolute word indices. `active` is the executing closure, if any; named
 /// functions and main pass `None`.
 ///
 /// Any error raised while executing a word is annotated with that word's
 /// source position; the trace grows as the error unwinds through callers.
+#[inline(always)]
 fn execute<const TRACE: bool>(
     resolved: &ResolvedProto,
     functions: &[ResolvedProto],
@@ -397,13 +483,40 @@ fn execute<const TRACE: bool>(
     adt_decls: &[TypedAdtDecl],
     run: &mut Run<'_, impl Meter>,
     registers: &mut [TypedValue],
-    closure: Option<&Rc<TypedClosure>>,
+    active: Option<&TypedValue>,
+) -> TResult<TypedValue> {
+    #[cfg(test)]
+    if let Some(gc) = &mut run.pool.gc {
+        gc.enter(registers, active)?;
+    }
+    let result = execute_frame::<TRACE>(
+        resolved, functions, globals, adt_decls, run, registers, active,
+    );
+    #[cfg(test)]
+    if let Some(gc) = &mut run.pool.gc {
+        gc.leave(result.as_ref().ok())?;
+    }
+    result
+}
+
+fn execute_frame<const TRACE: bool>(
+    resolved: &ResolvedProto,
+    functions: &[ResolvedProto],
+    globals: &GlobalTable,
+    adt_decls: &[TypedAdtDecl],
+    run: &mut Run<'_, impl Meter>,
+    registers: &mut [TypedValue],
+    active: Option<&TypedValue>,
 ) -> TResult<TypedValue> {
     let proto = &resolved.proto;
+    let closure = match active {
+        Some(TypedValue::Closure(f)) => Some(f),
+        _ => None,
+    };
     run.meter.record(|s| {
         if !proto.is_main {
             s.calls += 1;
-            s.closure_calls += u64::from(closure.is_some());
+            s.closure_calls += u64::from(active.is_some());
         }
     });
     run.meter
@@ -428,10 +541,7 @@ fn execute<const TRACE: bool>(
             #[cfg(test)]
             root_audit::typed_poll("wrap cell", None);
             run.meter.record(|s| s.allocations.cells += 1);
-            registers[index] = guest_alloc!(
-                "typed.cell",
-                TypedValue::Cell(Rc::new(RefCell::new(registers[index].clone())))
-            );
+            registers[index] = run.pool.cell(registers, Some(index))?;
             run.meter
                 .observe(|log| log.alloc(&registers[index], Some(index)));
         }
@@ -447,6 +557,10 @@ fn execute<const TRACE: bool>(
         run.meter.record(|s| s.instructions += 1);
         run.meter.observe(|log| log.step(proto, pc, word));
         let op = word >> 24;
+        #[cfg(test)]
+        if let Some(gc) = &mut run.pool.gc {
+            gc.publish(registers);
+        }
         let a = ((word >> 16) & 0xFF) as usize;
         let b = ((word >> 8) & 0xFF) as usize;
         let c = (word & 0xFF) as usize;
@@ -459,7 +573,7 @@ fn execute<const TRACE: bool>(
                 }
                 LOAD_L => {
                     // Cell slots read transparently; the value itself is copied.
-                    let value = unwrap_cell(&registers[b]).into_owned();
+                    let value = run.pool.read(&registers[b])?;
                     run.meter
                         .observe(|log| log.cell("read", &registers[b], &value));
                     registers[a] = value;
@@ -467,10 +581,11 @@ fn execute<const TRACE: bool>(
                 STORE_L => {
                     // Cell slots write through to the shared cell; plain slots
                     // are ordinary register writes.
-                    if let TypedValue::Cell(cell) = &registers[a] {
-                        *cell.borrow_mut() = unwrap_cell(&registers[b]).into_owned();
+                    if is_cell(&registers[a]) {
+                        let value = run.pool.read(&registers[b])?;
                         run.meter
-                            .observe(|log| log.cell("write", &registers[a], &cell.borrow()));
+                            .observe(|log| log.cell("write", &registers[a], &value));
+                        run.pool.write(&registers[a], value)?;
                     } else {
                         registers[a] = registers[b].clone();
                     }
@@ -516,39 +631,26 @@ fn execute<const TRACE: bool>(
                     // Snapshot the whole frame: captured slots are already cells,
                     // so the snapshot shares them; other slots are inert copies.
                     run.meter.record(|s| s.allocations.closures += 1);
-                    registers[a] = guest_alloc!(
-                        "typed.closure",
-                        TypedValue::Closure(Rc::new(TypedClosure {
-                            index,
-                            snapshot: registers.to_vec(),
-                            parent: closure.cloned(),
-                        }))
-                    );
+                    registers[a] = run.pool.capture(index, registers, closure)?;
                 }
                 LOAD_OUTER => {
-                    let slot = closure_slot(closure, b, c)?;
-                    registers[a] = unwrap_cell(slot).into_owned();
+                    let slot = run.pool.outer(closure, b, c)?;
+                    registers[a] = run.pool.read(&slot)?;
                     run.meter
-                        .observe(|log| log.cell("read", slot, &registers[a]));
+                        .observe(|log| log.cell("read", &slot, &registers[a]));
                 }
                 STORE_OUTER => {
                     // Operands: A=depth, B=slot, C=source register.
-                    let target = closure_slot(closure, a, b)?;
-                    match target {
-                        TypedValue::Cell(cell) => *cell.borrow_mut() = registers[c].clone(),
-                        _ => return Err("typed closure write target is not a shared cell".into()),
-                    }
+                    let target = run.pool.outer(closure, a, b)?;
+                    run.pool.write(&target, registers[c].clone())?;
                     run.meter
-                        .observe(|log| log.cell("write", target, &registers[c]));
+                        .observe(|log| log.cell("write", &target, &registers[c]));
                 }
                 FRESH_CELL => {
                     // Loop entry: give each iteration its own cell so closures
                     // created earlier keep the binding they captured.
                     run.meter.record(|s| s.allocations.cells += 1);
-                    registers[a] = guest_alloc!(
-                        "typed.fresh_cell",
-                        TypedValue::Cell(Rc::new(RefCell::new(TypedValue::Unit)))
-                    );
+                    registers[a] = run.pool.cell(registers, None)?;
                 }
                 MOVE => {
                     registers[a] = registers[b].clone();
@@ -996,64 +1098,6 @@ fn call<const TRACE: bool>(
         }
     });
     match callee {
-        TypedValue::Closure(closure) => {
-            let resolved = functions
-                .get(closure.index)
-                .ok_or("invalid typed function index")?;
-            let proto = &resolved.proto;
-            if arguments.len() != proto.param_types.len() {
-                return Err(format!(
-                    "typed function '{}' expects {} arguments, got {}",
-                    proto.name,
-                    proto.param_types.len(),
-                    arguments.len()
-                ));
-            }
-            for (index, (expected, value)) in proto.param_types.iter().zip(arguments).enumerate() {
-                guard(expected, value)
-                    .map_err(|e| format!("argument {index} of '{}': {e}", proto.name))?;
-            }
-            let mut frame = run.acquire(proto.register_count as usize);
-            for (slot, value) in frame.iter_mut().zip(arguments) {
-                *slot = value.clone();
-            }
-            let result = execute::<TRACE>(
-                resolved,
-                functions,
-                globals,
-                adt_decls,
-                run,
-                &mut frame,
-                Some(&closure),
-            );
-            run.release(frame);
-            result
-        }
-        TypedValue::Function(index) => {
-            let resolved = functions.get(index).ok_or("invalid typed function index")?;
-            let proto = &resolved.proto;
-            if arguments.len() != proto.param_types.len() {
-                return Err(format!(
-                    "typed function '{}' expects {} arguments, got {}",
-                    proto.name,
-                    proto.param_types.len(),
-                    arguments.len()
-                ));
-            }
-            for (index, (expected, value)) in proto.param_types.iter().zip(arguments).enumerate() {
-                guard(expected, value)
-                    .map_err(|e| format!("argument {index} of '{}': {e}", proto.name))?;
-            }
-            let mut frame = run.acquire(proto.register_count as usize);
-            for (slot, value) in frame.iter_mut().zip(arguments) {
-                *slot = value.clone();
-            }
-            let result = execute::<TRACE>(
-                resolved, functions, globals, adt_decls, run, &mut frame, None,
-            );
-            run.release(frame);
-            result
-        }
         TypedValue::Bound(obj, index) => {
             let mut args = vec![TypedValue::Object(obj)];
             args.extend_from_slice(arguments);
@@ -1196,7 +1240,38 @@ fn call<const TRACE: bool>(
             run.meter.observe(|log| log.alloc(&list, None));
             Ok(list)
         }
-        _ => Err("typed bytecode call target is not callable".into()),
+        _ => {
+            let (index, active) = match &callee {
+                TypedValue::Function(index) => (*index, None),
+                TypedValue::Closure(f) => (f.index, Some(&callee)),
+                #[cfg(test)]
+                TypedValue::GcClosure(id) => (run.pool.managed().index(*id)?, Some(&callee)),
+                _ => return Err("typed bytecode call target is not callable".into()),
+            };
+            let resolved = functions.get(index).ok_or("invalid typed function index")?;
+            let proto = &resolved.proto;
+            if arguments.len() != proto.param_types.len() {
+                return Err(format!(
+                    "typed function '{}' expects {} arguments, got {}",
+                    proto.name,
+                    proto.param_types.len(),
+                    arguments.len()
+                ));
+            }
+            for (index, (expected, value)) in proto.param_types.iter().zip(arguments).enumerate() {
+                guard(expected, value)
+                    .map_err(|e| format!("argument {index} of '{}': {e}", proto.name))?;
+            }
+            let mut frame = run.acquire(proto.register_count as usize);
+            for (slot, value) in frame.iter_mut().zip(arguments) {
+                *slot = value.clone();
+            }
+            let result = execute::<TRACE>(
+                resolved, functions, globals, adt_decls, run, &mut frame, active,
+            );
+            run.release(frame);
+            result
+        }
     }
 }
 #[cfg(test)]

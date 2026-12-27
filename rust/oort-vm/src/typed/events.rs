@@ -43,6 +43,8 @@ impl Ids {
             Object(v) => ("object", self.id(v)),
             Cell(v) => ("cell", self.id(v)),
             Closure(v) => ("closure", self.id(v)),
+            #[cfg(test)]
+            GcCell(_) | GcClosure(_) => unreachable!("managed fixtures use no event recorder"),
             Bound(v, index) => {
                 return json!({"kind":"bound","receiver":self.id(v),"function":index})
             }
