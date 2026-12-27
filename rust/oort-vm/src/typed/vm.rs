@@ -1163,6 +1163,73 @@ fn trace_dest(op: u32, a: usize, c: usize) -> Option<usize> {
     }
 }
 
+// Both storage paths use the same callback order, stable sort and error handling.
+// Keep all fallible work inside this function so the native scope has one exit.
+fn sort_snapshot<const TRACE: bool>(
+    functions: &[ResolvedProto],
+    globals: &GlobalTable,
+    adt_decls: &[TypedAdtDecl],
+    run: &mut Run<'_, impl Meter>,
+    mut values: Vec<TypedValue>,
+    options: &[TypedValue],
+) -> TResult<TypedValue> {
+    #[cfg(test)]
+    let _snapshot = root_audit::register("native.sorted", |out| out.typed_slots(&values));
+    #[cfg(test)]
+    root_audit::typed_poll("sorted", None);
+    if options.is_empty() {
+        sort_typed_values(&mut values)?;
+    } else {
+        let reverse = matches!(options.get(1), Some(TypedValue::Bool(true)));
+        let mut keyed = Vec::with_capacity(values.len());
+        for value in values {
+            let key = match &options[0] {
+                TypedValue::Unit => value.clone(),
+                f => {
+                    let result = call::<TRACE>(
+                        functions,
+                        globals,
+                        adt_decls,
+                        run,
+                        f.clone(),
+                        std::slice::from_ref(&value),
+                    );
+                    #[cfg(test)]
+                    root_audit::typed_poll("key exit", result.as_ref().ok());
+                    result?
+                }
+            };
+            if !matches!(
+                key,
+                TypedValue::Int(_) | TypedValue::Float(_) | TypedValue::Str(_)
+            ) {
+                return Err("sorted key must be Int, Float or String".into());
+            }
+            keyed.push((key, value));
+        }
+        keyed.sort_by(|a, b| {
+            let order = sort_order(&a.0, &b.0);
+            if reverse {
+                order.reverse()
+            } else {
+                order
+            }
+        });
+        values = keyed.into_iter().map(|(_, v)| v).collect();
+    }
+    run.meter.record(|s| s.allocations.lists += 1);
+    #[cfg(test)]
+    if let Some(gc) = &mut run.pool.gc {
+        return gc.list(&values);
+    }
+    let list = guest_alloc!(
+        "typed.sorted",
+        TypedValue::List(Rc::new(RefCell::new(values)))
+    );
+    run.meter.observe(|log| log.alloc(&list, None));
+    Ok(list)
+}
+
 fn call<const TRACE: bool>(
     functions: &[ResolvedProto],
     globals: &GlobalTable,
@@ -1265,61 +1332,31 @@ fn call<const TRACE: bool>(
             }
         }
         TypedValue::Native(TypedNative::Sorted) => {
-            let [TypedValue::List(items), options @ ..] = arguments else {
+            let [source, options @ ..] = arguments else {
                 return Err("sorted expects a List".into());
             };
-            let mut values = items.borrow().clone();
+            let values = match source {
+                TypedValue::List(items) => items.borrow().clone(),
+                #[cfg(test)]
+                TypedValue::GcList(id) => run
+                    .pool
+                    .gc
+                    .as_mut()
+                    .expect("managed list")
+                    .enter_sort(*id, options)?,
+                _ => return Err("sorted expects a List".into()),
+            };
+            let result =
+                sort_snapshot::<TRACE>(functions, globals, adt_decls, run, values, options);
             #[cfg(test)]
-            let _snapshot = root_audit::register("native.sorted", |out| out.typed_slots(&values));
-            #[cfg(test)]
-            root_audit::typed_poll("sorted", None);
-            if options.is_empty() {
-                sort_typed_values(&mut values)?;
-            } else {
-                let reverse = matches!(options.get(1), Some(TypedValue::Bool(true)));
-                let mut keyed = Vec::with_capacity(values.len());
-                for value in values {
-                    let key = match &options[0] {
-                        TypedValue::Unit => value.clone(),
-                        f => {
-                            let result = call::<TRACE>(
-                                functions,
-                                globals,
-                                adt_decls,
-                                run,
-                                f.clone(),
-                                std::slice::from_ref(&value),
-                            );
-                            #[cfg(test)]
-                            root_audit::typed_poll("key exit", result.as_ref().ok());
-                            result?
-                        }
-                    };
-                    if !matches!(
-                        key,
-                        TypedValue::Int(_) | TypedValue::Float(_) | TypedValue::Str(_)
-                    ) {
-                        return Err("sorted key must be Int, Float or String".into());
-                    }
-                    keyed.push((key, value));
-                }
-                keyed.sort_by(|a, b| {
-                    let order = sort_order(&a.0, &b.0);
-                    if reverse {
-                        order.reverse()
-                    } else {
-                        order
-                    }
-                });
-                values = keyed.into_iter().map(|(_, v)| v).collect();
+            if let TypedValue::GcList(_) = source {
+                run.pool
+                    .gc
+                    .as_mut()
+                    .expect("managed list")
+                    .leave(result.as_ref().ok())?;
             }
-            run.meter.record(|s| s.allocations.lists += 1);
-            let list = guest_alloc!(
-                "typed.sorted",
-                TypedValue::List(Rc::new(RefCell::new(values)))
-            );
-            run.meter.observe(|log| log.alloc(&list, None));
-            Ok(list)
+            result
         }
         _ => {
             let (index, active) = match &callee {

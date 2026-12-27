@@ -1,0 +1,34 @@
+#lang oort-core
+def rows() -> List[List[Int]] { [[3], [1], [2]] }
+def identity(n: Int) -> Int { n }
+def checked(n: Int) -> Int { 6 // (n - 1) }
+def rank(xs: List[List[Int]], fail: Bool) -> List[List[Int]] {
+    val key = do(row: List[Int]) -> Int {
+        xs[:] = [[9]]
+        if fail {
+            val inner = sorted([2, row[0]], key=checked)
+            inner[0]
+        } else {
+            val inner = sorted([2, row[0]], key=identity)
+            inner[0] + inner[1] - 2
+        }
+    }
+    sorted(xs, key=key)
+}
+def digits(xs: List[List[Int]]) -> Int {
+    var total = 0
+    for row in xs { total = total * 10 + row[0] }
+    total
+}
+def stable(xs: List[List[Int]], offset: Int) -> List[List[Int]] {
+    sorted(xs, key=do(row: List[Int]) -> Int {
+        xs[:] = []
+        offset - row[0] % 2
+    }, reverse=true)
+}
+def numbers(n: Int) -> List[Int] { [n, 0, n - 1] }
+def keyFor(n: Int) -> (List[Int],) -> Int {
+    do(row: List[Int]) -> Int { n - row[0] }
+}
+def plain(xs: List[Int]) -> List[Int] { sorted(xs) }
+digits(rank(rows(), false))

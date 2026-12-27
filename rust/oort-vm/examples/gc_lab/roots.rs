@@ -20,6 +20,9 @@ pub enum Value {
     Export(usize),
     #[allow(dead_code)]
     Function(usize),
+    #[cfg(test)]
+    #[allow(dead_code)] // Only the typed VM captures a native in a closure snapshot.
+    NativeSorted,
     #[allow(dead_code)]
     Bool(bool),
     Ref(Id),

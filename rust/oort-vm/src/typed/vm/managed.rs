@@ -14,6 +14,7 @@ pub(super) struct Gc {
     store: Store,
     omit_return: bool,
     omit_iterator: bool,
+    omit_sort_item: Option<usize>,
     cycles_at_exit: usize,
 }
 
@@ -52,7 +53,7 @@ fn global_name(p: &TypedProto, bx: usize) -> TResult<&str> {
 
 impl TypedVm {
     // Trusted compiler output only. Reject the entire module before main,
-    // including unused functions. Native callbacks are not supported.
+    // including unused functions. Only sorted may call back into the VM.
     fn with_gc(module: &TypedModule) -> TResult<Self> {
         let mut vm = Self::create(module, true);
         // The compiler emits the first STORE_G in main. Discover names
@@ -92,7 +93,13 @@ impl TypedVm {
                         let name = global_name(p, bx)?;
                         declared.contains(name)
                             || (word >> 24 == LOAD_G
-                                && matches!(vm.globals.lookup(name), Some(GlobalSlot::Function(_))))
+                                && matches!(
+                                    vm.globals.lookup(name),
+                                    Some(
+                                        GlobalSlot::Function(_)
+                                            | GlobalSlot::Native(TypedNative::Sorted)
+                                    )
+                                ))
                     }
                     LOAD_K => matches!(
                         p.constants.get(bx),
@@ -125,6 +132,7 @@ impl TypedVm {
             store,
             omit_return: false,
             omit_iterator: false,
+            omit_sort_item: None,
             cycles_at_exit: 0,
         }));
         Ok(vm)
@@ -223,6 +231,8 @@ impl Gc {
                 }
             },
             T::Function(i) => V::Function(*i),
+            // An inline key closure captures the register holding sorted.
+            T::Native(TypedNative::Sorted) => V::NativeSorted,
             T::GcClosure(id) | T::GcCell(id) | T::GcList(id) | T::GcIterator(id) => V::Ref(*id),
             _ => return Err("unsupported value in typed GC snapshot".into()),
         })
@@ -234,6 +244,7 @@ impl Gc {
             V::Bool(b) => T::Bool(b),
             V::Int(i) => T::Int(i.into()),
             V::Function(i) => T::Function(i),
+            V::NativeSorted => T::Native(TypedNative::Sorted),
             V::Big(id) | V::Ref(id) => match self.store.heap.get(id).map_err(fault)? {
                 Object::Big(n) => T::Int(n.clone()),
                 Object::Closure { .. } => T::GcClosure(id),
@@ -296,6 +307,25 @@ impl Gc {
             .alloc(Object::List(values))
             .map(T::GcList)
             .map_err(fault)
+    }
+
+    pub(super) fn enter_sort(&mut self, id: Id, options: &[T]) -> TResult<Vec<T>> {
+        // A callback can overwrite every row and recursively run another sort.
+        // Register the entire snapshot before the first poll, independently
+        // of the mutable source and of the Rust sort buffers.
+        let mut slots = self.items(id)?.to_vec();
+        let values = slots
+            .iter()
+            .map(|&v| self.decode(v))
+            .collect::<TResult<_>>()?;
+        if let Some(slot) = self.omit_sort_item.take().and_then(|i| slots.get_mut(i)) {
+            *slot = V::Unit;
+        }
+        slots.extend(options.iter().map(root));
+        self.store
+            .push(Scope::new(Kind::Native, "sorted", slots))
+            .map_err(fault)?;
+        Ok(values)
     }
 
     pub(super) fn open_iterator(&mut self, id: Id) -> TResult<T> {

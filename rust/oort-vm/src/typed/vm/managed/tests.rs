@@ -5,6 +5,7 @@ use crate::ExecutionStats;
 mod globals;
 mod lists;
 mod snapshots;
+mod sorting;
 
 fn load(name: &str) -> TResult<TypedModule> {
     let path = std::path::PathBuf::from(std::env::var_os("OORT_AUDIT_FIXTURES").unwrap());
