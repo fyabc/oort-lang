@@ -1,5 +1,5 @@
 //! Test-only storage for the ordinary typed dispatch loop. Registers carry
-//! non-owning IDs. Only the Store owns closure snapshots, cells and lists.
+//! non-owning IDs. Only the Store owns closure snapshots, cells, lists and iterators.
 use super::*;
 use crate::typed::call_lab::{
     heap::{Fault, Id, Object},
@@ -13,6 +13,7 @@ mod tests;
 pub(super) struct Gc {
     store: Store,
     omit_return: bool,
+    omit_iterator: bool,
     cycles_at_exit: usize,
 }
 
@@ -75,7 +76,11 @@ impl TypedVm {
                 }
                 if !matches!(
                     item,
-                    TypedType::Int | TypedType::Bool | TypedType::Unit | TypedType::Function
+                    TypedType::Int
+                        | TypedType::Bool
+                        | TypedType::Unit
+                        | TypedType::Function
+                        | TypedType::Iterator
                 ) {
                     return Err(format!("unsupported typed GC type {ty:?} in {}", p.name));
                 }
@@ -98,11 +103,11 @@ impl TypedVm {
                                 | Constant::BigInt(_)
                         )
                     ),
-                    NEW_LIST | GET_ITEM | SET_ITEM | LOAD_L | STORE_L | DEF_FUN | MK_FUN
-                    | MK_CLOSURE | FRESH_CELL | LOAD_OUTER | STORE_OUTER | MOVE | CALL | RET
-                    | JMP | JMP_FALSE | JMP_TRUE | ADD_I | SUB_I | MUL_I | FLOORDIV_I | MOD_I
-                    | NEG_I | POS_I | NOT_B | LT_I | LE_I | GT_I | GE_I | EQ_I | NE_I | EQ_B
-                    | NE_B => true,
+                    NEW_LIST | GET_ITEM | SET_ITEM | SLICE | OPEN_ITER | ITER_NEXT | LOAD_L
+                    | STORE_L | DEF_FUN | MK_FUN | MK_CLOSURE | FRESH_CELL | LOAD_OUTER
+                    | STORE_OUTER | MOVE | CALL | RET | JMP | JMP_FALSE | JMP_TRUE | ADD_I
+                    | SUB_I | MUL_I | FLOORDIV_I | MOD_I | NEG_I | POS_I | NOT_B | LT_I | LE_I
+                    | GT_I | GE_I | EQ_I | NE_I | EQ_B | NE_B => true,
                     _ => false,
                 };
                 if !ok {
@@ -119,6 +124,7 @@ impl TypedVm {
         vm.pool.gc = Some(Box::new(Gc {
             store,
             omit_return: false,
+            omit_iterator: false,
             cycles_at_exit: 0,
         }));
         Ok(vm)
@@ -128,7 +134,7 @@ impl TypedVm {
 // Only IDs are roots. Scalars in the interpreter already own their data.
 fn root(v: &T) -> V {
     match v {
-        T::GcClosure(id) | T::GcCell(id) | T::GcList(id) => V::Ref(*id),
+        T::GcClosure(id) | T::GcCell(id) | T::GcList(id) | T::GcIterator(id) => V::Ref(*id),
         _ => V::Unit,
     }
 }
@@ -163,7 +169,13 @@ impl Gc {
         // Refresh the top frame only. Drop any temporary big integer roots.
         let current = self.store.slots();
         current.clear();
-        current.extend(slots.iter().map(root));
+        current.extend(slots.iter().map(|v| {
+            if self.omit_iterator && matches!(v, T::GcIterator(_)) {
+                V::Unit
+            } else {
+                root(v)
+            }
+        }));
     }
 
     pub(super) fn leave(&mut self, result: Option<&T>) -> TResult<()> {
@@ -211,7 +223,7 @@ impl Gc {
                 }
             },
             T::Function(i) => V::Function(*i),
-            T::GcClosure(id) | T::GcCell(id) | T::GcList(id) => V::Ref(*id),
+            T::GcClosure(id) | T::GcCell(id) | T::GcList(id) | T::GcIterator(id) => V::Ref(*id),
             _ => return Err("unsupported value in typed GC snapshot".into()),
         })
     }
@@ -227,6 +239,7 @@ impl Gc {
                 Object::Closure { .. } => T::GcClosure(id),
                 Object::Cell(_) => T::GcCell(id),
                 Object::List(_) => T::GcList(id),
+                Object::Iterator { .. } => T::GcIterator(id),
                 _ => return Err("unsupported typed GC object".into()),
             },
             _ => return Err("unsupported typed GC value".into()),
@@ -250,6 +263,63 @@ impl Gc {
             Object::List(values) => Ok(values),
             _ => Err("expected managed list".into()),
         }
+    }
+
+    pub(super) fn slice(
+        &mut self,
+        id: Id,
+        start: Option<&T>,
+        stop: Option<&T>,
+        step: Option<&T>,
+        replacement: Option<&T>,
+    ) -> TResult<T> {
+        let items = self.items(id)?;
+        let range = crate::typed::value::slice_range(items.len(), start, stop, step)?;
+        if let Some(rhs) = replacement {
+            let T::GcList(source) = rhs else {
+                return Err("slice assignment requires two Lists".into());
+            };
+            // Both sides may name the same list. Commit to the original ID
+            // only after checking the extended slice length and every edge.
+            let mut updated = items.to_vec();
+            range.assign(&mut updated, self.items(*source)?.to_vec())?;
+            self.store
+                .heap
+                .replace(id, Object::List(updated))
+                .map_err(fault)?;
+            return Ok(T::Unit);
+        }
+        // Copy handles, including Big IDs. The published source protects
+        // the elements while the allocation polls.
+        let values = range.indices().map(|i| items[i]).collect();
+        self.store
+            .alloc(Object::List(values))
+            .map(T::GcList)
+            .map_err(fault)
+    }
+
+    pub(super) fn open_iterator(&mut self, id: Id) -> TResult<T> {
+        let items = self.items(id)?.to_vec();
+        self.store
+            .alloc(Object::Iterator {
+                items,
+                index: 0,
+                element: None,
+            })
+            .map(T::GcIterator)
+            .map_err(fault)
+    }
+
+    pub(super) fn iterator_next(&mut self, id: Id) -> TResult<(T, bool)> {
+        let Object::Iterator { items, index, .. } = self.store.heap.get(id).map_err(fault)? else {
+            return Err("typed ITER_NEXT expects an iterator".into());
+        };
+        let Some(&item) = items.get(*index) else {
+            return Ok((T::Unit, false));
+        };
+        let value = self.decode(item)?;
+        self.store.heap.advance_iterator(id).map_err(fault)?;
+        Ok((value, true))
     }
 
     pub(super) fn get_item(&self, id: Id, index: &T) -> TResult<T> {

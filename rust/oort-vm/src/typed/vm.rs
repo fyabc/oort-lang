@@ -136,6 +136,47 @@ impl FramePool {
         get_item(container, index)
     }
 
+    fn open_iterator(&mut self, container: &TypedValue) -> TResult<TypedValue> {
+        #[cfg(test)]
+        if let TypedValue::GcList(id) = container {
+            return self.gc.as_mut().expect("managed list").open_iterator(*id);
+        }
+        open_iterator(container)
+    }
+
+    fn iterator_next(&mut self, iter: &TypedValue) -> TResult<(TypedValue, bool)> {
+        #[cfg(test)]
+        if let TypedValue::GcIterator(id) = iter {
+            return self
+                .gc
+                .as_mut()
+                .expect("managed iterator")
+                .iterator_next(*id);
+        }
+        iterator_next(iter)
+    }
+
+    fn slice(
+        &mut self,
+        container: &TypedValue,
+        start: Option<&TypedValue>,
+        stop: Option<&TypedValue>,
+        step: Option<&TypedValue>,
+        replacement: Option<&TypedValue>,
+    ) -> TResult<TypedValue> {
+        #[cfg(test)]
+        if let TypedValue::GcList(id) = container {
+            return self.gc.as_mut().expect("managed list").slice(
+                *id,
+                start,
+                stop,
+                step,
+                replacement,
+            );
+        }
+        typed_slice(container, start, stop, step, replacement)
+    }
+
     fn set_item(
         &mut self,
         container: &TypedValue,
@@ -912,11 +953,11 @@ fn execute_frame<const TRACE: bool>(
                     registers[a] = value;
                 }
                 OPEN_ITER => {
-                    registers[a] = open_iterator(&registers[b])?;
+                    registers[a] = run.pool.open_iterator(&registers[b])?;
                     run.meter.record(|s| s.allocations.iterators += 1);
                 }
                 ITER_NEXT => {
-                    let (value, valid) = iterator_next(&registers[b])?;
+                    let (value, valid) = run.pool.iterator_next(&registers[b])?;
                     registers[a] = value;
                     registers[c] = TypedValue::Bool(valid);
                 }
@@ -947,7 +988,9 @@ fn execute_frame<const TRACE: bool>(
                     };
                     let step = (b & 4 != 0).then(|| &registers[a + 3]);
                     let replacement = (b & 8 != 0).then(|| &registers[a + 4]);
-                    let result = typed_slice(&registers[a], start, stop, step, replacement)?;
+                    let result = run
+                        .pool
+                        .slice(&registers[a], start, stop, step, replacement)?;
                     run.meter.observe(|log| {
                         if matches!(result, TypedValue::List(_) | TypedValue::Tuple(_)) {
                             log.alloc(&result, Some(c));
@@ -956,6 +999,8 @@ fn execute_frame<const TRACE: bool>(
                     });
                     registers[c] = result;
                     run.meter.record(|s| match &registers[c] {
+                        #[cfg(test)]
+                        TypedValue::GcList(_) => s.allocations.lists += 1,
                         TypedValue::List(_) => s.allocations.lists += 1,
                         TypedValue::Tuple(_) => s.allocations.tuples += 1,
                         _ => {}

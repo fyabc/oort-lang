@@ -4,6 +4,7 @@ use crate::ExecutionStats;
 
 mod globals;
 mod lists;
+mod snapshots;
 
 fn load(name: &str) -> TResult<TypedModule> {
     let path = std::path::PathBuf::from(std::env::var_os("OORT_AUDIT_FIXTURES").unwrap());
@@ -32,6 +33,28 @@ fn invoke(vm: &mut TypedVm, name: &str, args: &[T]) -> TResult<T> {
     }
     assert!(vm.pool.frames.iter().all(Vec::is_empty));
     result
+}
+
+fn pin(vm: &mut TypedVm, value: &T) -> TResult<()> {
+    vm.pool
+        .gc
+        .as_mut()
+        .unwrap()
+        .store
+        .push(Scope::new(Kind::Host, "list", vec![root(value)]))
+        .map_err(fault)
+}
+
+fn unpin(vm: &mut TypedVm) -> TResult<()> {
+    vm.pool
+        .gc
+        .as_mut()
+        .unwrap()
+        .store
+        .leave(Ok(V::Unit))
+        .map_err(fault)?;
+    empty(vm);
+    Ok(())
 }
 
 fn stale(vm: &TypedVm, id: Id) {

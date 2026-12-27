@@ -1,0 +1,47 @@
+#lang oort-core
+def rows() -> List[List[Int]] { [[3], [1], [2]] }
+def selectRows(xs: List[List[Int]]) -> List[List[Int]] {
+    val part = xs[::-2]
+    xs[2][0] = 7
+    xs[0] = [9]
+    xs[:] = []
+    part
+}
+def replaceMiddle(xs: List[List[Int]]) -> List[List[Int]] {
+    val part = xs[:]
+    xs[1:2] = [[9]]
+    part
+}
+def reverse(xs: List[List[Int]]) -> List[List[Int]] {
+    xs[::-1] = xs
+    xs
+}
+def mismatch(xs: List[List[Int]]) -> Unit { xs[::2] = [[9]] }
+def stride(xs: List[List[Int]], n: Int) -> List[List[Int]] { xs[::n] }
+def readRow(row: List[Int]) -> Int { row[0] }
+def detach(xs: List[List[Int]]) -> Unit {
+    xs[1] = [9]
+    xs[2][0] = 7
+    xs[:] = []
+}
+def consume(xs: List[List[Int]]) -> Int {
+    var total = 0
+    for row in xs {
+        if total == 0 { detach(xs) }
+        total = total * 10 + readRow(row)
+    }
+    total
+}
+def stop(xs: List[List[Int]], i: Int) -> Int {
+    for row in xs {
+        detach(xs)
+        return row[i]
+    }
+    0
+}
+def digits(xs: List[List[Int]]) -> Int {
+    var total = 0
+    for row in xs { total = total * 10 + readRow(row) }
+    total
+}
+consume(rows()) + digits(selectRows(rows()))
