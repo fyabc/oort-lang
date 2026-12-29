@@ -1,0 +1,40 @@
+#lang oort-core
+from "./cycle" import probe
+
+# Each call leaves one unreachable closure and one captured cell.
+def churn(n: Int) -> Int {
+    var i = 0
+    var total = 0
+    while i < n {
+        total = total + probe(2)
+        i = i + 1
+    }
+    total
+}
+
+# Keep every node reachable while the heap grows, then read the whole chain.
+enum Chain { End, Link(prev: Chain) }
+def previous(node: Chain) -> Chain {
+    match node { Link(prev) => prev, End => node }
+}
+def present(node: Chain) -> Int {
+    match node { Link(prev) => 1, End => 0 }
+}
+def chain(n: Int) -> Int {
+    var top = End
+    var i = 0
+    while i < n {
+        top = Link(top)
+        i = i + 1
+    }
+    var count = 0
+    while i > 0 {
+        count = count + present(top)
+        top = previous(top)
+        i = i - 1
+    }
+    count
+}
+
+def burst(n: Int) -> Int { chain(n) + churn(3 * n) }
+def retry(n: Int, divisor: Int) -> Int { churn(n) // divisor }

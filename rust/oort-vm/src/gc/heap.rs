@@ -408,6 +408,20 @@ impl Heap {
         }
     }
 
+    // After a burst, trim only when at least half the table can be
+    // released without changing any live slot. A late survivor delays
+    // trimming until a future sweep. Keep ordinary size fluctuations cheap.
+    pub fn trim_after_burst(&mut self, limit: usize) {
+        for arena in &mut self.arenas {
+            let len = arena.slots.len();
+            if len >= limit.saturating_mul(4)
+                && arena.slots[len / 2..].iter().all(|s| s.object.is_none())
+            {
+                arena.trim();
+            }
+        }
+    }
+
     // Keep path construction out of normal collection. Diagnostics use the
     // same walk but record the first incoming edge for each discovered node.
     fn walk(

@@ -147,7 +147,14 @@ impl Module {
     /// There is no automatic collection, including within a long-running call.
     #[cfg(feature = "typed-gc")]
     pub fn instantiate_with_gc(&self) -> Result<Instance, Error> {
-        self.instance(TypedVm::embedded_gc(&self.0.code))
+        self.instantiate_with_gc_policy(crate::GcPolicy::Manual)
+    }
+
+    /// Select a tracing policy before module initialization. The same
+    /// integer-only boundary as [Self::instantiate_with_gc] applies.
+    #[cfg(feature = "typed-gc")]
+    pub fn instantiate_with_gc_policy(&self, policy: crate::GcPolicy) -> Result<Instance, Error> {
+        self.instance(TypedVm::embedded_gc(&self.0.code, policy))
     }
 
     fn instance(&self, initialized: Result<TypedVm, String>) -> Result<Instance, Error> {
@@ -192,6 +199,12 @@ pub struct Function {
 }
 
 impl Instance {
+    /// Observe the heap without collecting. Returns `None` for Rc instances.
+    #[cfg(feature = "typed-gc")]
+    pub fn gc_heap_stats(&self) -> Option<crate::GcHeapStats> {
+        self.vm.gc_heap_stats()
+    }
+
     /// Collect while the host owns the idle instance. The default Rc instance
     /// returns `Ok(None)`. Managed instances return counts for this sweep.
     #[cfg(feature = "typed-gc")]

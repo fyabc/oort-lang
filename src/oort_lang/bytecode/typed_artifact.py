@@ -9,8 +9,8 @@ it, and position tables use it as the filename.
 
 ``NEW_ADT`` operands index the artifact's constructor table. The loader
 resolves each entry to a merged declaration/constructor pair, patches the
-operand to a flat global id, merges ADT declarations, remaps ``DEF_FUN``
-function ids, and produces one ``TypedProgram`` for the typed VM.
+operand to a flat global id, merges ADT declarations, remaps function ids
+in ``DEF_FUN``, ``MK_FUN`` and ``MK_CLOSURE``, and produces one ``TypedProgram`` for the typed VM.
 """
 
 from __future__ import annotations
@@ -448,7 +448,7 @@ def _rewrite_proto(
                     proto.positions[0],
                 )
             word = encode_abx(op, decode_a(word), function_map[local])
-        elif op is TypedOp.MK_FUN and function_map is not None:
+        elif op in (TypedOp.MK_FUN, TypedOp.MK_CLOSURE) and function_map is not None:
             local = decode_bx(word)
             if local not in function_map:
                 raise UnsupportedSyntax(
@@ -595,7 +595,7 @@ def link_typed_artifacts(
     for artifact in [order[-1], *order[:-1]]:
         mapping = constructor_maps[artifact.module_id]
         protos = artifact.program.functions
-        # Assign every global slot first so MK_FUN inside any function can
+        # Assign every global slot first so functions and closures can
         # relocate against the complete map.
         function_map = {index: len(functions) + index for index in range(len(protos))}
         for proto in protos:

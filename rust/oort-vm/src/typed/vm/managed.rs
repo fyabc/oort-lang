@@ -2,9 +2,9 @@
 //! non-owning IDs. The Store owns all traced objects.
 use super::*;
 use crate::gc::{
-    heap::{Fault, Id, Instance, Object},
+    heap::{Fault, Id, Instance, Layout, Object},
     roots::{GlobalSlots, Kind, Scope, Value as V},
-    store::Store,
+    store::{GcPolicy, Store},
 };
 use TypedValue as T;
 
@@ -84,12 +84,12 @@ fn supported_type(ty: &TypedType) -> bool {
 impl TypedVm {
     #[cfg(test)]
     fn with_gc(module: &TypedModule) -> TResult<Self> {
-        Self::prepare_gc(module, true)
+        Self::prepare_gc(module, GcPolicy::Stress)
     }
 
     #[cfg(feature = "typed-gc")]
-    pub(in crate::typed) fn embedded_gc(module: &TypedModule) -> TResult<Self> {
-        let mut vm = Self::prepare_gc(module, false)?;
+    pub(in crate::typed) fn embedded_gc(module: &TypedModule, policy: GcPolicy) -> TResult<Self> {
+        let mut vm = Self::prepare_gc(module, policy)?;
         vm.execute_main(&mut ())?;
         Ok(vm)
     }
@@ -97,6 +97,11 @@ impl TypedVm {
     #[cfg(feature = "typed-gc")]
     pub(in crate::typed) fn uses_gc(&self) -> bool {
         self.pool.gc.is_some()
+    }
+
+    #[cfg(feature = "typed-gc")]
+    pub(in crate::typed) fn gc_heap_stats(&self) -> Option<crate::GcHeapStats> {
+        self.pool.gc.as_ref().map(|gc| gc.store.stats())
     }
 
     #[cfg(feature = "typed-gc")]
@@ -117,7 +122,7 @@ impl TypedVm {
 
     // Trusted compiler output only. Reject the entire module before main,
     // including unused functions. Only sorted may call back into the VM.
-    fn prepare_gc(module: &TypedModule, stress: bool) -> TResult<Self> {
+    fn prepare_gc(module: &TypedModule, policy: GcPolicy) -> TResult<Self> {
         let mut vm = Self::create(module, true);
         // The compiler emits the first STORE_G in main. Discover names
         // without installing values: an early LOAD_G must still fail.
@@ -185,7 +190,7 @@ impl TypedVm {
                 }
             }
         }
-        let mut store = Store::new(stress);
+        let mut store = Store::with_policy(policy, Layout::Shared);
         store.roots.instance = Some(vm.globals.clone());
         vm.pool.gc = Some(Box::new(Gc {
             store,

@@ -1,5 +1,7 @@
 //! Standalone acceptance checks. Run scripts/check_vm_roots.py --gc-host.
 //! Only the public host API is available here. Keep allocator checks single-threaded.
+#[path = "gc_host/automatic.rs"]
+mod automatic;
 mod counting;
 
 use oort_vm::{
@@ -62,6 +64,7 @@ fn repeat(module: &Module, cyclic: bool) {
     // Same linked image and build, but the ordinary API still uses Rc.
     let mut rc = module.instantiate().unwrap();
     assert_eq!(rc.collect_garbage().unwrap(), None);
+    assert_eq!(rc.gc_heap_stats(), None);
     let probe = bind(&rc, "probe", 1);
     // Warm the reusable call frames before measuring incremental growth.
     for _ in 0..10 {
@@ -168,6 +171,7 @@ fn retry(module: &Module) {
 fn main() {
     let dir = std::path::PathBuf::from(std::env::args_os().nth(1).expect("fixture directory"));
     let load = |name: &str| Module::load(&std::fs::read(dir.join(name)).unwrap()).unwrap();
+    automatic::check(&load("pressure.obc"), &load("initialized.obc"));
     repeat(&load("cycle.obc"), true);
     repeat(&load("broken.obc"), false);
     retry(&load("closures.obc"));

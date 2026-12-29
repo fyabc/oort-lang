@@ -104,9 +104,35 @@ if let Some(stats) = vm.collect_garbage()? {
 
 - GC 实例在初始化前检查[整个模块](../design/22-gc-roots-safepoints.md#83-复测与范围)。不支持的类型、指令或原生函数会导致 `Initialize` 错误，执行中不会切换到 `Rc` 重试。
 - 目前只能绑定参数全为 `Int`、结果为 `Int` 的函数，允许零个参数。整数保持任意精度。其他签名返回 `UnsupportedType`。
-- `collect_garbage()` 可以在初始化、调用成功或调用失败后执行。GC 实例返回本轮回收数和剩余活对象数，默认实例返回 `None`。目前没有自动回收，长调用期间分配的对象要等返回后才能收集。销毁 GC 实例会释放整个堆。
+- `collect_garbage()` 可以在初始化、调用成功或调用失败后执行。GC 实例返回本轮回收数和剩余活对象数，默认实例返回 `None`。使用 `instantiate_with_gc()` 时，长调用期间分配的对象要等返回后才能收集。销毁 GC 实例会释放整个堆。
 
 用 `uv run --frozen python scripts/check_vm_roots.py --gc-host` 复测[初始化、重复调用、错误重试和销毁](../design/22-gc-roots-safepoints.md#9-rust-宿主手动回收)。CLI 和 PyO3 不提供这个选项。
+
+### 在长调用中自动回收
+
+启用 `typed-gc` 后，也可以在实例化时传入 `GcPolicy`。策略从模块初始化开始生效。下面用 `pressure.ort` 的 `churn` 在一次调用中创建 20,000 个闭包环。
+
+```rust
+use oort_vm::GcPolicy;
+use std::num::NonZeroUsize;
+
+let mut vm = module.instantiate_with_gc_policy(GcPolicy::Automatic {
+    min_objects: NonZeroUsize::new(64).unwrap(),
+})?;
+let f = vm.bind("churn", &Signature {
+    params: vec![Type::Int],
+    result: Type::Int,
+})?;
+assert_eq!(vm.call(&f, &[Value::Int(20_000.into())])?, Value::Int(40_000.into()));
+let heap = vm.gc_heap_stats().unwrap();
+println!("collections {}, peak {}", heap.collections, heap.peak_objects);
+```
+
+- `Automatic` 在分配下一个受管对象之前检查堆中已有多少个对象。收集后，下一次的阈值取存活对象数的两倍和 `min_objects` 中较大的值。64 是本例的实验参数，不能用它限制字节数或进程内存。
+- `Manual` 等同于 `instantiate_with_gc()`。`Stress` 用于排查漏根，在受管分配和作用域交接时强制收集。三种模式都允许宿主主动调用 `collect_garbage()`。
+- `gc_heap_stats()` 只读计数，默认 `Rc` 实例返回 `None`。`objects` 包括尚未清扫的垃圾，`peak_objects` 是实例创建以来的占用峰值。`collections`、`reclaimed` 分别累计收集次数和回收对象数。`table_bytes` 只计算槽表和空闲表容量，`next_collection` 只在自动模式下给出阈值。
+
+仍只接受[手动模式](#由-rust-宿主手动回收)支持的模块和整数签名。对照结果和复测命令见 [Design 22 第 10 节](../design/22-gc-roots-safepoints.md#10-单次长调用中的自动回收)。
 
 ### 统计一次宿主调用
 

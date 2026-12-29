@@ -131,6 +131,7 @@ def compile_root_cases(work: Path) -> None:
 
 def check_gc_host(work: Path) -> None:
     compile_closure_cases(work)
+    compile_files_to_bundle(TYPED_FIXTURES / "pressure.ort", work / "pressure.obc")
     source = (TYPED_FIXTURES / "globals.ort").read_text(encoding="utf-8")
     initialized = source + "\ndef first(xs: List[Int]) -> Int { xs[0] }\nremember(40)\n"
     compile_to_linked_bundle(initialized, work / "initialized.obc")

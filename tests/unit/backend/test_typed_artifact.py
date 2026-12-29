@@ -600,6 +600,34 @@ def test_cache_env_precedence_and_no_cache(tmp_path, monkeypatch, capsys):
     assert not disabled_dir.exists()
 
 
+def test_link_relocates_capturing_closure_in_dependency(tmp_path, capsys):
+    (tmp_path / "lib.ort").write_text(
+        """#lang oort-core
+def addOne(n: Int) -> Int {
+    val f = do(x: Int) -> Int { n + x }
+    f(1)
+}
+""",
+        encoding="utf-8",
+    )
+    main = tmp_path / "main.ort"
+    # Root functions precede the dependency. A stale local closure index
+    # would call a different function in the linked table.
+    main.write_text(
+        """#lang oort-core
+from "./lib" import addOne
+def first(x: Int) -> Int { 100 }
+def second(x: Int) -> Int { 200 }
+print(addOne(41))
+""",
+        encoding="utf-8",
+    )
+    for _ in range(2):
+        compiler = get_compiler(["NOT_EXIST", "-t", "tvm", "--cache-dir", str(tmp_path / "cache")])
+        compiler.run_file(main)
+        assert capsys.readouterr().out == "42\n"
+
+
 def test_cli_cache_dir_produces_reusable_artifacts(tmp_path, capsys):
     lib = tmp_path / "lib.ort"
     lib.write_text(

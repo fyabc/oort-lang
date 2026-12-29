@@ -2,11 +2,54 @@
 use super::heap::{Heap, Id, Layout, Object, Result};
 use super::roots::{Kind, Roots, Scope, Value};
 use serde_json::{json, Value as Json};
+use std::num::NonZeroUsize;
+
+/// Collection schedule for an individual typed instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GcPolicy {
+    /// Collect only when requested by the host.
+    Manual,
+    /// Before allocating past the limit, collect and allow twice the
+    /// surviving object count, with this minimum. Counts objects, not bytes.
+    Automatic { min_objects: NonZeroUsize },
+    /// Diagnostic mode: collect at every allocation and root scope transition.
+    Stress,
+}
+
+impl GcPolicy {
+    fn limit(self, survivors: usize) -> Option<usize> {
+        match self {
+            Self::Automatic { min_objects } => {
+                Some(min_objects.get().max(survivors.saturating_mul(2)))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Per-instance counters. Reading these does not trigger a collection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GcHeapStats {
+    /// Occupied slots, including garbage not yet collected.
+    pub objects: usize,
+    /// Maximum occupancy since instantiation.
+    pub peak_objects: usize,
+    /// Capacity of the slot and free tables, excluding object payloads.
+    pub table_bytes: usize,
+    /// All completed collections, including explicit host requests.
+    pub collections: usize,
+    /// Total objects swept since instantiation.
+    pub reclaimed: usize,
+    /// Automatic collection threshold, absent in manual and stress modes.
+    pub next_collection: Option<usize>,
+}
 
 pub struct Store {
     pub roots: Roots,
     pub heap: Heap,
-    stress: bool,
+    policy: GcPolicy,
+    next_collection: Option<usize>,
+    peak_objects: usize,
     pub collections: usize,
     pub reclaimed: usize,
 }
@@ -17,17 +60,41 @@ impl Store {
     }
 
     pub fn with_layout(stress: bool, layout: Layout) -> Self {
+        Self::with_policy(
+            if stress {
+                GcPolicy::Stress
+            } else {
+                GcPolicy::Manual
+            },
+            layout,
+        )
+    }
+
+    pub fn with_policy(policy: GcPolicy, layout: Layout) -> Self {
         Self {
             roots: Roots::default(),
             heap: Heap::new(layout),
-            stress,
+            policy,
+            next_collection: policy.limit(0),
+            peak_objects: 0,
             collections: 0,
             reclaimed: 0,
         }
     }
 
+    pub fn stats(&self) -> GcHeapStats {
+        GcHeapStats {
+            objects: self.heap.len(),
+            peak_objects: self.peak_objects,
+            table_bytes: self.heap.table_bytes(),
+            collections: self.collections,
+            reclaimed: self.reclaimed,
+            next_collection: self.next_collection,
+        }
+    }
+
     fn poll(&mut self, handoff: Value) -> Result<()> {
-        if self.stress {
+        if self.policy == GcPolicy::Stress {
             self.collect(handoff)?;
         }
         Ok(())
@@ -35,15 +102,28 @@ impl Store {
 
     pub fn collect(&mut self, handoff: Value) -> Result<usize> {
         let n = self.heap.collect(&self.roots, handoff)?;
-        self.collections += 1;
-        self.reclaimed += n;
+        self.next_collection = self.policy.limit(self.heap.len());
+        if let Some(limit) = self.next_collection {
+            self.heap.trim_after_burst(limit);
+        }
+        self.collections = self.collections.saturating_add(1);
+        self.reclaimed = self.reclaimed.saturating_add(n);
         Ok(n)
     }
 
     /// Operands must already be protected. Insert revalidates all outgoing
     /// edges after the poll. Publish the result before the next poll.
     pub fn alloc(&mut self, obj: Object) -> Result<Id> {
-        self.poll(Value::Unit)?;
+        // Collect before insertion, never between returning an ID and its
+        // publication. No loop: even an entirely live heap must make progress.
+        if self
+            .next_collection
+            .is_some_and(|limit| self.heap.len() >= limit)
+        {
+            self.collect(Value::Unit)?;
+        } else {
+            self.poll(Value::Unit)?;
+        }
         // Attribute native work to its nearest guest caller.
         let typed = self
             .roots
@@ -56,7 +136,9 @@ impl Store {
                 Kind::Native | Kind::Host => None,
             })
             .unwrap_or(false);
-        self.heap.insert(obj, typed)
+        let id = self.heap.insert(obj, typed)?;
+        self.peak_objects = self.peak_objects.max(self.heap.len());
+        Ok(id)
     }
 
     pub fn slots(&mut self) -> &mut Vec<Value> {
@@ -117,5 +199,68 @@ impl Store {
             "scopes": scopes, "roots": roots, "objects": nodes,
             "collections": self.collections, "reclaimed": self.reclaimed
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::heap::Fault;
+    use super::*;
+
+    fn automatic(min: usize) -> Store {
+        Store::with_policy(
+            GcPolicy::Automatic {
+                min_objects: NonZeroUsize::new(min).unwrap(),
+            },
+            Layout::Shared,
+        )
+    }
+
+    #[test]
+    fn failed_mark_does_not_advance_the_schedule_or_insert() -> Result<()> {
+        let mut vm = automatic(1);
+        let dead = vm.alloc(Object::List(vec![]))?;
+        let foreign = Store::new(false).alloc(Object::List(vec![]))?;
+        vm.roots.globals.insert("invalid", Value::Ref(foreign));
+        let before = vm.stats();
+        assert_eq!(vm.alloc(Object::List(vec![])), Err(Fault::Foreign(foreign)));
+        assert_eq!(vm.stats(), before);
+        vm.heap.get(dead)?;
+        vm.roots.globals.clear();
+        vm.alloc(Object::List(vec![]))?;
+        assert!(matches!(vm.heap.get(dead), Err(Fault::Stale(_))));
+        assert_eq!(vm.collections, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn burst_trim_waits_for_tail_and_preserves_live_ids() -> Result<()> {
+        let mut vm = automatic(2);
+        vm.push(Scope::new(Kind::Host, "keep", vec![]))?;
+        for _ in 0..64 {
+            let id = vm.alloc(Object::List(vec![]))?;
+            vm.slots().push(Value::Ref(id));
+        }
+        let first = vm.slots()[0].id();
+        let last = vm.slots()[63].id();
+        let table = vm.heap.table_bytes();
+        vm.slots().retain(|v| v.id() == first || v.id() == last);
+        assert_eq!(vm.collect(Value::Unit)?, 62);
+        assert!(vm.heap.table_bytes() >= table);
+        vm.heap.get(last)?;
+        vm.slots().truncate(1);
+        assert_eq!(vm.collect(Value::Unit)?, 1);
+        assert!(vm.heap.table_bytes() < table);
+        vm.heap.get(first)?;
+        assert!(matches!(vm.heap.get(last), Err(Fault::Stale(_))));
+        assert_eq!(vm.stats().next_collection, Some(2));
+        assert_eq!(
+            GcPolicy::Automatic {
+                min_objects: NonZeroUsize::MIN
+            }
+            .limit(usize::MAX),
+            Some(usize::MAX)
+        );
+        Ok(())
     }
 }

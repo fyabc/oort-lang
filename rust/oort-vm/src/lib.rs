@@ -43,6 +43,8 @@ mod root_audit;
 mod typed;
 mod vm;
 
+#[cfg(feature = "typed-gc")]
+pub use gc::store::{GcHeapStats, GcPolicy};
 pub use num_bigint::BigInt;
 #[cfg(feature = "typed-gc")]
 pub use typed::embed::GcStats;
