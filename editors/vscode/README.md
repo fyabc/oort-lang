@@ -34,11 +34,12 @@ code .
 
 ## 打包与安装
 
-需要 Node.js（仅用于打包，运行插件不需要）：
+测试和打包使用 Node.js 22 或更高版本。运行插件无需安装 Node.js。
 
 ```bash
 cd editors/vscode
-npm install
+npm ci
+npm test
 npm run package
 code --install-extension oort-lang-0.1.4.vsix
 ```
