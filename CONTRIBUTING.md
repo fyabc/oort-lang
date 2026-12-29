@@ -192,7 +192,7 @@ uv run --frozen python scripts/rust_vm_check.py --diff-only
 ```
 
 CI 还会运行 `uv run --frozen python scripts/check_vm_roots.py`，用临时编译的字节码检查[真实执行路径的根登记](docs/design/22-gc-roots-safepoints.md#6-真实字节码的根登记检查)。
-CI 另加 `--gc-host` 在非测试构建中验证 [Rust 宿主手动回收](docs/design/22-gc-roots-safepoints.md#9-rust-宿主手动回收)和[长调用中的自动回收](docs/design/22-gc-roots-safepoints.md#10-单次长调用中的自动回收)。
+CI 另加 `--gc-host` 在非测试构建中验证 [Rust 宿主手动回收](docs/design/22-gc-roots-safepoints.md#9-rust-宿主手动回收)、[长调用中的自动回收](docs/design/22-gc-roots-safepoints.md#10-单次长调用中的自动回收)和[嵌套列表转换](docs/design/22-gc-roots-safepoints.md#11-rust-宿主复制嵌套列表)。
 加 `--typed-gc` 可单独运行 [typed VM 的强制回收测试](docs/design/22-gc-roots-safepoints.md#8-在现有-typed-vm-中回收闭包环)并测量实例销毁后的残留。
 加 `--calls-only` 可单独验证[跨方言调用](docs/design/23-dialect-interop.md#5-如何复验)、
 [调用中的对象生命周期](docs/design/22-gc-roots-safepoints.md#7-跨方言调用中的对象生命周期)和

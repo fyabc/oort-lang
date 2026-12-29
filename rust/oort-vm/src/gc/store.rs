@@ -93,7 +93,7 @@ impl Store {
         }
     }
 
-    fn poll(&mut self, handoff: Value) -> Result<()> {
+    pub(crate) fn poll(&mut self, handoff: Value) -> Result<()> {
         if self.policy == GcPolicy::Stress {
             self.collect(handoff)?;
         }

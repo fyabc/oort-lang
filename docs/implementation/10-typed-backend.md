@@ -103,7 +103,7 @@ if let Some(stats) = vm.collect_garbage()? {
 ```
 
 - GC 实例在初始化前检查[整个模块](../design/22-gc-roots-safepoints.md#83-复测与范围)。不支持的类型、指令或原生函数会导致 `Initialize` 错误，执行中不会切换到 `Rc` 重试。
-- 目前只能绑定参数全为 `Int`、结果为 `Int` 的函数，允许零个参数。整数保持任意精度。其他签名返回 `UnsupportedType`。
+- GC 实例支持 `Int` 和元素类型递归满足这条规则的 `List`，允许零个参数。整数保持任意精度。其他签名（例如 `List[Bool]`）在绑定时返回 `UnsupportedType`。
 - `collect_garbage()` 可以在初始化、调用成功或调用失败后执行。GC 实例返回本轮回收数和剩余活对象数，默认实例返回 `None`。使用 `instantiate_with_gc()` 时，长调用期间分配的对象要等返回后才能收集。销毁 GC 实例会释放整个堆。
 
 用 `uv run --frozen python scripts/check_vm_roots.py --gc-host` 复测[初始化、重复调用、错误重试和销毁](../design/22-gc-roots-safepoints.md#9-rust-宿主手动回收)。CLI 和 PyO3 不提供这个选项。
@@ -132,7 +132,30 @@ println!("collections {}, peak {}", heap.collections, heap.peak_objects);
 - `Manual` 等同于 `instantiate_with_gc()`。`Stress` 用于排查漏根，在受管分配和作用域交接时强制收集。三种模式都允许宿主主动调用 `collect_garbage()`。
 - `gc_heap_stats()` 只读计数，默认 `Rc` 实例返回 `None`。`objects` 包括尚未清扫的垃圾，`peak_objects` 是实例创建以来的占用峰值。`collections`、`reclaimed` 分别累计收集次数和回收对象数。`table_bytes` 只计算槽表和空闲表容量，`next_collection` 只在自动模式下给出阈值。
 
-仍只接受[手动模式](#由-rust-宿主手动回收)支持的模块和整数签名。对照结果和复测命令见 [Design 22 第 10 节](../design/22-gc-roots-safepoints.md#10-单次长调用中的自动回收)。
+仍只接受[手动模式](#由-rust-宿主手动回收)支持的模块和签名。对照结果和复测命令见 [Design 22 第 10 节](../design/22-gc-roots-safepoints.md#10-单次长调用中的自动回收)。
+
+### 传入和取回嵌套列表
+
+Rust 宿主用 `Type::List` 声明签名，用 `Value::List` 传值。手动、自动和强制回收都沿用按值复制的语义。下面调用 `rust/oort-vm/examples/gc_lab/typed/transfer.ort` 中的 `shuffle`。
+
+```rust
+let matrix = Type::List(Box::new(Type::List(Box::new(Type::Int))));
+let f = vm.bind("shuffle", &Signature {
+    params: vec![matrix.clone(), matrix.clone()],
+    result: matrix,
+})?;
+let row = |n: i64| Value::List(vec![Value::Int(n.into())]);
+let args = [
+    Value::List(vec![row(2), Value::List(vec![])]),
+    Value::List(vec![Value::List(vec![]), row(5)]),
+];
+let result = vm.call(&f, &args)?;
+assert_eq!(result, Value::List(vec![row(5), row(3), Value::List(vec![]), row(3)]));
+```
+
+函数把第一个参数里的 2 改为 3。Rust 原来的 `args` 不变。即使 Oort 返回值中有两处引用同一行，Rust 拿到的两行也各有自己的副本，收集后可以继续使用。
+
+若第二个参数的第二行里混入布尔值，`ErrorKind::Argument` 会指出具体下标，例如 `arg[1][1][1]`。此时还没调用函数。若函数已经执行，取回结果时才发现类型不符，错误为 `ErrorKind::Result`，已经发生的全局写入仍然有效。验证方法见 [Design 22 第 11 节](../design/22-gc-roots-safepoints.md#11-rust-宿主复制嵌套列表)。
 
 ### 统计一次宿主调用
 

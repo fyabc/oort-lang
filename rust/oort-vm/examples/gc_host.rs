@@ -3,6 +3,8 @@
 #[path = "gc_host/automatic.rs"]
 mod automatic;
 mod counting;
+#[path = "gc_host/lists.rs"]
+mod lists;
 
 use oort_vm::{
     ErrorKind, ExecutionStats, Function, GcStats, Instance, Module, Signature, Type, Value,
@@ -89,10 +91,12 @@ fn globals(module: &Module) {
         params: vec![Type::List(Box::new(Type::Int))],
         result: Type::Int,
     };
+    let first = a.bind("first", &sig).unwrap();
     assert_eq!(
-        a.bind("first", &sig).unwrap_err().kind,
-        ErrorKind::UnsupportedType
+        a.call(&first, &[Value::List(vec![int(77)])]).unwrap(),
+        int(77)
     );
+    sweep(&mut a, 1, 3);
     sweep(&mut a, 0, 3);
     assert_eq!(a.call(&read_a, &[]).unwrap(), int(41));
     sweep(&mut a, 0, 3);
@@ -171,6 +175,7 @@ fn retry(module: &Module) {
 fn main() {
     let dir = std::path::PathBuf::from(std::env::args_os().nth(1).expect("fixture directory"));
     let load = |name: &str| Module::load(&std::fs::read(dir.join(name)).unwrap()).unwrap();
+    lists::check(&load("transfer.obc"));
     automatic::check(&load("pressure.obc"), &load("initialized.obc"));
     repeat(&load("cycle.obc"), true);
     repeat(&load("broken.obc"), false);

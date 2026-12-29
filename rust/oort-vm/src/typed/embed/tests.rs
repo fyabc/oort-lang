@@ -229,3 +229,77 @@ fn boundary_counts_nodes_including_partial_input() {
         }
     );
 }
+
+#[cfg(feature = "typed-gc")]
+#[test]
+fn partial_gc_result_releases_roots_and_can_retry() {
+    // Trusted source cannot express this mismatch. Inject a malformed
+    // second row for n >= 10, after the first row has been copied.
+    let matrix = Type::List(Box::new(Type::List(Box::new(Type::Int))));
+    let mut rows = proto(
+        "rows",
+        vec![
+            NEW_LIST << 24 | 1 << 8 | 1, // r1 = [n]
+            MOVE << 24 | 2 << 16,        // r2 = n
+            LOAD_K << 24 | 3 << 16,      // r3 = 10
+            LT_I << 24 | 3 << 16 | 3,    // r3 = n < 10
+            JMP_FALSE << 24 | 3 << 16 | 6,
+            MOVE << 24 | 2 << 16 | 1 << 8,         // r2 = r1
+            NEW_LIST << 24 | 1 << 16 | 2 << 8 | 3, // r3 = [r1, r2]
+            RET << 24 | 3 << 16,
+        ],
+    );
+    Rc::make_mut(&mut rows).ret_type = matrix.clone();
+    let module = Module::from_decoded(
+        TypedModule {
+            main: proto("<main>", vec![LOAD_K << 24, RET << 24]),
+            functions: vec![rows],
+            adt_decls: vec![],
+        },
+        decode::Interface {
+            module_id: "copy".into(),
+            exports: vec![(0, 42)],
+        },
+    );
+    let mut vm = module
+        .instantiate_with_gc_policy(crate::GcPolicy::Stress)
+        .unwrap();
+    let f = vm
+        .bind(
+            "rows",
+            &Signature {
+                params: vec![Type::Int],
+                result: matrix,
+            },
+        )
+        .unwrap();
+    let mut stats = ExecutionStats::default();
+    for _ in 0..10 {
+        let err = vm.call_with_stats(&f, &[int(10)], &mut stats).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Result);
+        assert!(
+            err.message.contains("result[1]: expected List(Int)"),
+            "{err}"
+        );
+        assert_eq!(
+            stats.output,
+            BoundaryStats {
+                checks: 4,
+                copies: 2
+            }
+        );
+        assert_eq!(
+            vm.collect_garbage().unwrap().unwrap(),
+            crate::GcStats {
+                live: 0,
+                reclaimed: 0
+            }
+        );
+        let row = Value::List(vec![int(3)]);
+        assert_eq!(
+            vm.call(&f, &[int(3)]).unwrap(),
+            Value::List(vec![row.clone(), row])
+        );
+        assert_eq!(vm.gc_heap_stats().unwrap().objects, 0);
+    }
+}

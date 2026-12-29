@@ -26,6 +26,15 @@ pub struct Signature {
 }
 
 impl Type {
+    #[cfg(feature = "typed-gc")]
+    fn is_gc_host_type(&self) -> bool {
+        match self {
+            Self::Int => true,
+            Self::List(element) => element.is_gc_host_type(),
+            _ => false,
+        }
+    }
+
     /// Other types can occur in code but cannot cross this boundary.
     pub fn is_host_type(&self) -> bool {
         match self {
@@ -142,7 +151,7 @@ impl Module {
     }
 
     /// Experimental tracing heap. Checks the entire trusted module before main.
-    /// Only integer arguments and results can cross this boundary. Call
+    /// Accepts Int and recursively nested lists of Int. Call
     /// [Instance::collect_garbage] between calls to reclaim unreachable objects.
     /// There is no automatic collection, including within a long-running call.
     #[cfg(feature = "typed-gc")]
@@ -151,7 +160,7 @@ impl Module {
     }
 
     /// Select a tracing policy before module initialization. The same
-    /// integer-only boundary as [Self::instantiate_with_gc] applies.
+    /// value-copy boundary as [Self::instantiate_with_gc] applies.
     #[cfg(feature = "typed-gc")]
     pub fn instantiate_with_gc_policy(&self, policy: crate::GcPolicy) -> Result<Instance, Error> {
         self.instance(TypedVm::embedded_gc(&self.0.code, policy))
@@ -246,12 +255,12 @@ impl Instance {
         let sig = &exp.signature;
         #[cfg(feature = "typed-gc")]
         if self.vm.uses_gc()
-            && (sig.result != Type::Int || sig.params.iter().any(|t| *t != Type::Int))
+            && (!sig.result.is_gc_host_type() || !sig.params.iter().all(Type::is_gc_host_type))
         {
             return Err(self.diagnostic(
                 exp,
                 ErrorKind::UnsupportedType,
-                format!("GC host calls require Int parameters and an Int result, got {sig:?}"),
+                format!("GC host calls support only Int and nested lists of Int, got {sig:?}"),
             ));
         }
         if !sig.result.is_host_type() || !sig.params.iter().all(Type::is_host_type) {
@@ -319,6 +328,19 @@ impl Instance {
                 format!("expected {} arguments, got {}", params.len(), args.len()),
             ));
         }
+        #[cfg(feature = "typed-gc")]
+        if self.vm.uses_gc()
+            && (matches!(exp.signature.result, Type::List(_))
+                || params.iter().any(|t| matches!(t, Type::List(_))))
+        {
+            return self
+                .vm
+                .invoke_with_lists(exp.index, args, &exp.signature, meter)
+                .map_err(|(kind, message)| match kind {
+                    ErrorKind::Runtime => self.module.error(kind, &exp.name, message),
+                    _ => self.diagnostic(exp, kind, message),
+                });
+        }
         #[cfg(test)]
         let inputs = self.vm.copy_scope();
         let values = args
@@ -375,7 +397,7 @@ fn copy_in(v: &Value, t: &Type, meter: &mut impl Meter) -> Result<TypedValue, St
 }
 
 impl Value {
-    fn kind(&self) -> &'static str {
+    pub(super) fn kind(&self) -> &'static str {
         match self {
             Self::Unit => "Unit",
             Self::Bool(_) => "Bool",

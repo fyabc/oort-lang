@@ -8,6 +8,8 @@ use crate::gc::{
 };
 use TypedValue as T;
 
+#[cfg(feature = "typed-gc")]
+mod host;
 #[cfg(test)]
 mod tests;
 
@@ -192,17 +194,7 @@ impl TypedVm {
         }
         let mut store = Store::with_policy(policy, Layout::Shared);
         store.roots.instance = Some(vm.globals.clone());
-        vm.pool.gc = Some(Box::new(Gc {
-            store,
-            #[cfg(test)]
-            omit_return: false,
-            #[cfg(test)]
-            omit_iterator: false,
-            #[cfg(test)]
-            omit_sort_item: None,
-            #[cfg(test)]
-            cycles_at_exit: 0,
-        }));
+        vm.pool.gc = Some(Box::new(Gc::new(store)));
         Ok(vm)
     }
 }
@@ -222,6 +214,20 @@ fn root(v: &T) -> V {
 }
 
 impl Gc {
+    fn new(store: Store) -> Self {
+        Self {
+            store,
+            #[cfg(test)]
+            omit_return: false,
+            #[cfg(test)]
+            omit_iterator: false,
+            #[cfg(test)]
+            omit_sort_item: None,
+            #[cfg(test)]
+            cycles_at_exit: 0,
+        }
+    }
+
     pub(super) fn enter(&mut self, slots: &[T], active: Option<&T>) -> TResult<()> {
         // A Function parameter can also accept an Rc closure or a native
         // function on the ordinary path. Neither can enter this heap.

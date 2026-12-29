@@ -1,0 +1,16 @@
+#lang oort-core
+
+# Keep one argument after the call, even if the call later fails.
+var saved: List[List[Int]] = []
+def read() -> List[List[Int]] { saved }
+def replace(xs: List[List[Int]], divisor: Int) -> Int {
+    saved = xs
+    6 // divisor
+}
+def clear() -> Int { saved = []; 0 }
+def shuffle(xs: List[List[Int]], ys: List[List[Int]]) -> List[List[Int]] {
+    xs[0][0] = xs[0][0] + 1
+    [ys[1], xs[0], xs[1], xs[0]]
+}
+def echo(xs: List[List[List[Int]]]) -> List[List[List[Int]]] { xs }
+def unsupported(xs: List[Bool]) -> Int { 0 }
