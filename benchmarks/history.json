@@ -61,5 +61,14 @@
     "loop_ms": 67.59,
     "loop_speedup": 2.11,
     "note": "typed 后端与模块 artifact/缓存、集合表面、闭包、大整数、诊断输出；Python VM 未做微优化"
+  },
+  {
+    "date": "2026-12-30",
+    "status": "0.7.0",
+    "fib_ms": 54.07,
+    "fib_speedup": 2.17,
+    "loop_ms": 93.89,
+    "loop_speedup": 2.25,
+    "note": "泛型函数、类型化类与切片、类型推断解释、Rust 宿主接口与可选 GC。此表仍测 Python 动态 VM"
   }
 ]

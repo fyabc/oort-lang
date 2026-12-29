@@ -6,16 +6,51 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
 ### 新增
 
-- Rust typed VM 支持 `--trace-jsonl PATH`，按调用帧和对象编号追踪读写，支持 `--trace-limit N` 限制记录量。
-- Rust typed VM 新增 `--stats`，统计指令、调用、帧和对象创建。Rust 宿主可用 `Instance::call_with_stats` 核对输入与输出的检查和复制。
-- `oort --explain-types` 解释 core 的类型检查与推断。配合 `-t thir` 或 `-t tbc` 可查看泛型函数的特化与复用。
+- `oort-core` 支持顶层泛型函数，例如 `def id[T](x: T) -> T { x }`。
+  调用 `id(2)` 时推断出 `T = Int`。类型化后端按实参类型生成并复用专用函数，
+  目前限同一模块内直接调用，尚不支持导入泛型函数或把泛型函数赋给变量。
+- `oort --explain-types file.ort` 解释类型检查和推断。配合 `-t thir` 或
+  `-t tbc` 可在标准错误流中查看泛型函数的特化与复用。
+- 类型化后端支持入口模块的顶层 `val` 和 `var`、静态类和接口。函数可读写顶层
+  `var`。依赖模块的顶层变量仍不支持，类和接口不能跨 object → core 边界传递。
+- 类型化后端支持 List、Tuple、String 带步长切片、List 切片赋值和
+  `sorted(xs, key=f, reverse=true)`。Tuple 的切片端点和步长须在编译期确定。
+
+### 变更与升级
+
+- `oort-core` 的可写集合按不变型检查。即使 `Dog` 是 `Animal` 的子类，
+  已有的 `List[Dog]` 也不能当作 `List[Animal]` 写入其他动物。`val` 只固定绑定。
+  如需混合存放，在创建集合时标注合适的公共类型。Set 元素、Dict 键和值遵守相同规则。
+  合并不同分支的泛型 ADT 时按类型参数声明的变型检查。
+- **升级后请从源码重新编译已有的类型化 `.obc` 文件，并同步更新 Rust 运行时。**
+  与 0.6.0 相比，单模块程序从 v10 升至 v14，模块 artifact 从 v12 升至 v15，
+  链接 bundle 从 v5 升至 v8。动态字节码仍为 kind=0 v2。
+
+### Rust 运行时与嵌入
+
+以下入口需要从源码构建。PyPI 包仍为纯 Python，安装和默认执行无需 Rust 工具链。
+
+- Rust 宿主可用 `Module::load` 加载可信的类型化 bundle，创建独立实例，
+  按签名绑定入口模块的导出函数并重复调用。
+- object 调用 core 可选用 PyO3 扩展。`OORT_CORE_VM=python` 或 `rust`
+  可指定后端。默认 `auto` 在未安装扩展时使用 Python，扩展加载出错时报告错误。
+- Rust typed VM 提供 `--stats`、`--trace-jsonl PATH` 和 `--trace-limit N`，
+  可分别统计执行开销和追踪对象读写。宿主可用 `Instance::call_with_stats` 查看调用统计。
+- 实验性 `typed-gc` 特性允许宿主为单个 typed 实例启用非移动标记清扫，
+  支持手动或按对象数量触发回收。仅覆盖部分类型和指令，默认仍使用引用计数。
 
 ### 修复
 
-- Rust 动态和类型化 VM 的浮点整除与取模对齐 Python 后端，修复商在整数边界的舍入和零余数的符号。
+- 类型化后端生成的泛型专用函数不再覆盖程序最后一个表达式的值。
+  链接跨模块闭包时，按链接后的函数位置创建闭包。
 - Python 类型化 VM 在列表越界写入时报告带源码位置的 Oort 运行时错误。
+- Rust 动态和类型化 VM 的浮点整除与取模对齐 Python 后端，
+  修复商在整数边界的舍入和零余数的符号。
+- Rust typed VM 的全局读取缓存不再保留已被覆盖的旧值。
 
 ## [0.6.0] - 2026-11-25
 

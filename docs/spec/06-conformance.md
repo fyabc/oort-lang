@@ -93,6 +93,14 @@ typed 后端支持同模块泛型函数的直接调用，尚不支持导入泛�
 边界的类和接口、通用命名参数、Tuple 动态切片端点或步长，以及自定义比较器。
 参见 [typed 字节码](14-typed-bytecode.md)。
 
+两处已知的实现限制会拒绝本应可接受的程序。
+
+- 单参数函数类型 `(List[Int]) -> Int` 会报 `TypeCheckError`。当前可以写成
+  `(List[Int],) -> Int`。普通类型名 `(Int) -> Int` 不受影响。
+- 对 `enum Chain { End, Link(prev: Chain) }`，函数内的
+  `match node { Link(prev) => prev, End => End }` 可在默认 VM 执行。
+  typed 后端在返回无载荷构造器 `End` 时会误报 `closure over an unknown local`。
+
 不在子集中的构造会以带位置的 `UnsupportedSyntax` 或 `TypeCheckError` 拒绝；
 完整清单见 [11-core-probe.md](11-core-probe.md)。
 

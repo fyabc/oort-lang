@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "oort-lang"
-version = "0.6.0"
+version = "0.7.0"
 authors = [
     { name = "fyabc" },
 ]
@@ -240,6 +240,8 @@ exclude_dirs = ["src/oort_lang/parser/grammar"]
 skips = ["B101"]
 
 [tool.deptry]
+# The GC checks import a sibling script and our locally built PyO3 extension.
+known_first_party = ["rust_vm_check", "_oort_boundary"]
 extend_exclude = ["src/oort_lang/parser/grammar"]
 
 [tool.deptry.per_rule_ignores]
