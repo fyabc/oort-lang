@@ -95,7 +95,7 @@ rust/target/release/oort-vm --trace rust/target/hello.obc
 | `typed/value.rs` 的 `TypedValue` | 克隆会不会复制列表内容？ | 列表和 cell 存在共享引用里。克隆值时沿用原来的共享对象。标量、函数索引和闭包有各自的表示 |
 | `RET` 和 `FramePool::release` | 返回后还留下什么？ | 结果交给调用者，清除帧中的值并复用向量容量。闭包快照或其他别名仍可保留对象 |
 
-这里的帧是每次调用使用的寄存器向量。当前 `call` 会递归进入 `execute`。统一帧管理、共享堆和非移动标记清扫属于 [Design 21](../design/21-shared-runtime.md) 的后续工作。
+这里的帧是每次调用使用的寄存器向量。当前 `call` 会递归进入 `execute`。实验性的 [Rust 宿主接口](10-typed-backend.md#由-rust-宿主手动回收)可以在调用之间执行非移动标记清扫。统一帧管理和跨方言共享堆属于 [Design 21](../design/21-shared-runtime.md) 的后续工作。
 空闲帧回到 `FramePool` 后寄存器已清空。要找回调期间仍需保留的调用者和排序快照，见 [GC 根枚举与安全点](../design/22-gc-roots-safepoints.md)。
 
 ### 谁在调用 core 函数
@@ -107,7 +107,7 @@ Python 执行 object（vm 或 eval）
        └─ B3 → PyO3 · typed/embed/python.rs → Rust TypedVm
 
 Rust 宿主
-  └─ E1 → typed/embed.rs · Module::load → instantiate
+  └─ E1 → typed/embed.rs · Module::load → instantiate 或 instantiate_with_gc
            └─ Instance::bind → Instance::call → Rust TypedVm
 ```
 

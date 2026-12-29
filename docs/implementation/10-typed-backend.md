@@ -76,7 +76,7 @@ fn classify(bytes: &[u8]) -> Result<(), oort_vm::Error> {
 ```
 
 - **生命周期**。同一线程内共享只读代码。每个实例独立执行一次顶层初始化，失败时
-  不返回实例。函数句柄只对绑定它的实例有效，释放实例后失效。资源随 Rust 值离开作用域释放。
+  不返回实例。函数句柄只对绑定它的实例有效，释放实例后失效。默认使用 `Rc`，互相引用的闭包可能在实例销毁后仍占用内存。
 - **值**。支持 Unit、Bool、任意精度 Int（`BigInt`）、Float、String，以及递归组合的
   List 和 Tuple。参数和结果按值复制。签名含其他类型时，绑定返回 `UnsupportedType`。
 - **错误**。`ErrorKind` 区分加载、初始化、绑定、参数、执行和结果错误。嵌套参数
@@ -84,6 +84,29 @@ fn classify(bytes: &[u8]) -> Result<(), oort_vm::Error> {
   已执行的全局写入不会回滚。
 - **适用范围**。仅加载可信编译产物。嵌入模式不提供 `print`，请让模块通过返回值交付结果。
   当前没有完整的字节码安全验证、执行预算或内存限额，Rust API 仍处于实验阶段。
+
+### 由 Rust 宿主手动回收
+
+启用 `oort-vm` 的 Cargo 特性 `typed-gc` 后，宿主可以在同一程序里分别创建两种实例。`module.instantiate()?` 沿用默认的 `Rc`。实验接口 `module.instantiate_with_gc()?` 为每个实例创建独立的非移动堆。以下片段使用[闭包样例](../design/21-shared-runtime.md#61-两个可复现的引用环)的 `probe`。
+
+```rust
+let mut vm = module.instantiate_with_gc()?;
+let f = vm.bind("probe", &Signature {
+    params: vec![Type::Int],
+    result: Type::Int,
+})?;
+let result = vm.call(&f, &[Value::Int(2.into())])?;
+assert_eq!(result, Value::Int(2.into()));
+if let Some(stats) = vm.collect_garbage()? {
+    println!("reclaimed {}, live {}", stats.reclaimed, stats.live);
+}
+```
+
+- GC 实例在初始化前检查[整个模块](../design/22-gc-roots-safepoints.md#83-复测与范围)。不支持的类型、指令或原生函数会导致 `Initialize` 错误，执行中不会切换到 `Rc` 重试。
+- 目前只能绑定参数全为 `Int`、结果为 `Int` 的函数，允许零个参数。整数保持任意精度。其他签名返回 `UnsupportedType`。
+- `collect_garbage()` 可以在初始化、调用成功或调用失败后执行。GC 实例返回本轮回收数和剩余活对象数，默认实例返回 `None`。目前没有自动回收，长调用期间分配的对象要等返回后才能收集。销毁 GC 实例会释放整个堆。
+
+用 `uv run --frozen python scripts/check_vm_roots.py --gc-host` 复测[初始化、重复调用、错误重试和销毁](../design/22-gc-roots-safepoints.md#9-rust-宿主手动回收)。CLI 和 PyO3 不提供这个选项。
 
 ### 统计一次宿主调用
 

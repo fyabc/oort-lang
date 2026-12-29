@@ -11,17 +11,9 @@ mod contracts;
 #[path = "../../counting/mod.rs"]
 pub(super) mod counting;
 mod execute;
-#[allow(dead_code)]
-#[path = "../heap.rs"]
-pub(crate) mod heap;
 mod integers;
 mod packets;
-#[allow(dead_code)]
-#[path = "../roots.rs"]
-pub(super) mod roots;
-#[allow(dead_code)]
-#[path = "../store.rs"]
-pub(super) mod store;
+use crate::gc::{heap, roots, store};
 mod tests;
 mod timing;
 

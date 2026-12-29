@@ -138,8 +138,20 @@ impl Module {
 
     /// Initialize once. An error drops the unpublished VM, never exposing partial state.
     pub fn instantiate(&self) -> Result<Instance, Error> {
-        let vm = TypedVm::embedded(&self.0.code)
-            .map_err(|msg| self.error(ErrorKind::Initialize, "<main>", msg))?;
+        self.instance(TypedVm::embedded(&self.0.code))
+    }
+
+    /// Experimental tracing heap. Checks the entire trusted module before main.
+    /// Only integer arguments and results can cross this boundary. Call
+    /// [Instance::collect_garbage] between calls to reclaim unreachable objects.
+    /// There is no automatic collection, including within a long-running call.
+    #[cfg(feature = "typed-gc")]
+    pub fn instantiate_with_gc(&self) -> Result<Instance, Error> {
+        self.instance(TypedVm::embedded_gc(&self.0.code))
+    }
+
+    fn instance(&self, initialized: Result<TypedVm, String>) -> Result<Instance, Error> {
+        let vm = initialized.map_err(|msg| self.error(ErrorKind::Initialize, "<main>", msg))?;
         Ok(Instance {
             module: self.clone(),
             token: Rc::new(()),
@@ -157,6 +169,14 @@ impl Module {
     }
 }
 
+/// Object counts for one explicit collection, excluding unused heap capacity.
+#[cfg(feature = "typed-gc")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GcStats {
+    pub reclaimed: usize,
+    pub live: usize,
+}
+
 /// Independent mutable globals, caches and call frames. Drop to release.
 pub struct Instance {
     module: Module,
@@ -172,6 +192,15 @@ pub struct Function {
 }
 
 impl Instance {
+    /// Collect while the host owns the idle instance. The default Rc instance
+    /// returns `Ok(None)`. Managed instances return counts for this sweep.
+    #[cfg(feature = "typed-gc")]
+    pub fn collect_garbage(&mut self) -> Result<Option<GcStats>, Error> {
+        self.vm
+            .collect_garbage()
+            .map_err(|msg| self.module.error(ErrorKind::Runtime, "<gc>", msg))
+    }
+
     fn diagnostic(&self, exp: &Export, kind: ErrorKind, message: String) -> Error {
         let proto = &self.module.0.code.functions[exp.index];
         let message = match proto.positions.first() {
@@ -202,6 +231,16 @@ impl Instance {
                 )
             })?;
         let sig = &exp.signature;
+        #[cfg(feature = "typed-gc")]
+        if self.vm.uses_gc()
+            && (sig.result != Type::Int || sig.params.iter().any(|t| *t != Type::Int))
+        {
+            return Err(self.diagnostic(
+                exp,
+                ErrorKind::UnsupportedType,
+                format!("GC host calls require Int parameters and an Int result, got {sig:?}"),
+            ));
+        }
         if !sig.result.is_host_type() || !sig.params.iter().all(Type::is_host_type) {
             return Err(self.diagnostic(
                 exp,

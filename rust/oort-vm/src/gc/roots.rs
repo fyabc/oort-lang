@@ -20,10 +20,10 @@ pub enum Value {
     Export(usize),
     #[allow(dead_code)]
     Function(usize),
-    #[cfg(test)]
+    #[cfg(any(test, feature = "typed-gc"))]
     #[allow(dead_code)] // Only the typed VM captures a native in a closure snapshot.
     Native(usize),
-    #[cfg(test)]
+    #[cfg(any(test, feature = "typed-gc"))]
     #[allow(dead_code)] // Linked function index and receiver, inline as in the typed VM.
     Bound(u32, Id),
     #[allow(dead_code)]
@@ -34,7 +34,7 @@ pub enum Value {
 impl Value {
     pub fn reference(self) -> Option<Id> {
         match self {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             Self::Bound(_, id) => Some(id),
             Self::Ref(id) | Self::Big(id) => Some(id),
             _ => None,
@@ -86,14 +86,14 @@ impl Scope {
 
 // Unlike the standalone fixtures, an executing VM already owns a live
 // table of global slots. Read it at collection time, including while idle.
-#[cfg(test)]
+#[cfg(any(test, feature = "typed-gc"))]
 pub trait GlobalSlots {
     fn visit_slots(&self, emit: &mut dyn FnMut(usize, Id) -> Result<()>) -> Result<()>;
 }
 
 #[derive(Default)]
 pub struct Roots {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "typed-gc"))]
     pub instance: Option<std::rc::Rc<dyn GlobalSlots>>,
     pub globals: BTreeMap<&'static str, Value>,
     pub stack: Vec<Scope>,
@@ -105,7 +105,7 @@ impl Roots {
         result: Value,
         mut emit: impl FnMut(std::fmt::Arguments<'_>, Id) -> Result<()>,
     ) -> Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let Some(instance) = &self.instance {
             instance.visit_slots(&mut |i, id| emit(format_args!("global[{i}]"), id))?;
         }

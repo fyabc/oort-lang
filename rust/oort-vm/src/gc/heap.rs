@@ -1,7 +1,7 @@
 //! Single-store heap. Only handles travel between frames. Marking is iterative.
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
-#[cfg(test)]
+#[cfg(any(test, feature = "typed-gc"))]
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -33,7 +33,7 @@ pub type Result<T> = std::result::Result<T, Fault>;
 
 // The real typed VM stores function indices, not guest method objects.
 // Only initialized fields contribute edges. Slot indices survive overwrites.
-#[cfg(test)]
+#[cfg(any(test, feature = "typed-gc"))]
 #[allow(dead_code)] // The standalone lab uses Class/Method instead.
 #[derive(Debug)]
 pub struct Instance {
@@ -43,7 +43,7 @@ pub struct Instance {
     fields: Vec<Value>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "typed-gc"))]
 #[allow(dead_code)]
 impl Instance {
     pub fn new(name: Rc<str>, methods: HashMap<Rc<str>, usize>) -> Self {
@@ -91,10 +91,10 @@ pub enum Object {
         tag: u16,
         payload: Vec<Value>,
     },
-    #[cfg(test)]
+    #[cfg(any(test, feature = "typed-gc"))]
     #[allow(dead_code)]
     Instance(Box<Instance>),
-    #[cfg(test)]
+    #[cfg(any(test, feature = "typed-gc"))]
     #[allow(dead_code)]
     Text(Rc<str>),
     Class {
@@ -133,9 +133,9 @@ impl Object {
             Self::Slice(_) => "slice",
             Self::Iterator { .. } => "iterator",
             Self::Adt { .. } => "adt",
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             Self::Instance(_) => "instance",
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             Self::Text(_) => "text",
             Self::Class { .. } => "class",
             Self::Method { .. } => "method",
@@ -151,9 +151,9 @@ impl Object {
             Self::Slice(_) | Self::Big(_) => ("", &[], None),
             Self::Iterator { items, .. } => ("snapshot", items, None),
             Self::Adt { payload, .. } => ("payload", payload, None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             Self::Instance(obj) => ("slot", &obj.fields, None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             Self::Text(_) => ("", &[][..], None),
             Self::Class { methods } => ("method", methods, None),
             Self::Method { owner } => ("", &[][..], Some(("defining_type", *owner))),
@@ -318,7 +318,7 @@ impl Heap {
         Ok(self.arenas[index].insert(obj))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "typed-gc"))]
     #[allow(dead_code)]
     pub fn set_field(&mut self, id: Id, name: &Rc<str>, value: Value) -> Result<()> {
         let arena = self.check(id)?;

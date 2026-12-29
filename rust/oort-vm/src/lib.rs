@@ -33,6 +33,8 @@ macro_rules! guest_alloc {
 }
 
 mod disasm;
+#[cfg(any(test, feature = "typed-gc"))]
+mod gc;
 #[allow(dead_code)] // The dynamic VM currently executes a subset of spec 13.
 mod obc;
 mod opcodes;
@@ -42,6 +44,8 @@ mod typed;
 mod vm;
 
 pub use num_bigint::BigInt;
+#[cfg(feature = "typed-gc")]
+pub use typed::embed::GcStats;
 pub use typed::embed::{
     Error, ErrorKind, Export, Function, Instance, Module, Signature, Type, Value,
 };

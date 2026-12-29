@@ -14,10 +14,16 @@ name = "gc_lab"
 path = "examples/gc_lab/main.rs"
 test = true
 
+[[example]]
+name = "gc_host"
+required-features = ["typed-gc"]
+
 [features]
 python = ["dep:pyo3"]
 # gc_lab example and call lab tests only. Keep counters out of timing runs.
 gc-lab-heap = []
+# Explicit, manual collection for trusted integer-only Rust host calls.
+typed-gc = []
 
 [dependencies]
 pyo3 = { version = "0.27.2", optional = true, features = ["num-bigint"] }

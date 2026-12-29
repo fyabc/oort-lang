@@ -25,7 +25,7 @@ use super::value::{
 };
 use super::{TResult, TypedAdtDecl, TypedModule, TypedProto, TypedType};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "typed-gc"))]
 mod managed;
 
 pub struct TypedVm {
@@ -33,10 +33,10 @@ pub struct TypedVm {
     main: ResolvedProto,
     adt_decls: Vec<TypedAdtDecl>,
     pool: FramePool,
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "typed-gc")))]
     globals: GlobalTable,
-    // Stable identity for the test auditor, even when the VM moves.
-    #[cfg(test)]
+    // The auditor and collector must see live globals even when the VM moves.
+    #[cfg(any(test, feature = "typed-gc"))]
     globals: Rc<GlobalTable>,
     trace: bool,
 }
@@ -44,7 +44,7 @@ pub struct TypedVm {
 /// Reusable register frames; LIFO reuse matches recursive call unwinding.
 struct FramePool {
     // Per-VM storage shared by all active frames, including suspended callers.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "typed-gc"))]
     gc: Option<Box<managed::Gc>>,
     frames: Vec<Vec<TypedValue>>,
 }
@@ -52,7 +52,7 @@ struct FramePool {
 impl FramePool {
     fn new() -> Self {
         FramePool {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             gc: None,
             frames: Vec::with_capacity(16),
         }
@@ -74,7 +74,7 @@ impl FramePool {
 }
 
 fn is_cell(slot: &TypedValue) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "typed-gc"))]
     if matches!(slot, TypedValue::GcCell(_)) {
         return true;
     }
@@ -84,7 +84,7 @@ fn is_cell(slot: &TypedValue) -> bool {
 impl FramePool {
     fn cell(&mut self, slots: &[TypedValue], source: Option<usize>) -> TResult<TypedValue> {
         let value = source.map_or(TypedValue::Unit, |i| slots[i].clone());
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let Some(gc) = &mut self.gc {
             gc.publish(slots);
             return gc.cell(&value);
@@ -99,7 +99,7 @@ impl FramePool {
     }
 
     fn read(&self, slot: &TypedValue) -> TResult<TypedValue> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let TypedValue::GcCell(id) = slot {
             return self.managed().read(*id);
         }
@@ -108,7 +108,7 @@ impl FramePool {
 
     fn write(&mut self, slot: &TypedValue, value: TypedValue) -> TResult<()> {
         match slot {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             TypedValue::GcCell(id) => self.gc.as_mut().expect("managed cell").write(*id, &value)?,
             TypedValue::Cell(cell) => *cell.borrow_mut() = value,
             _ => return Err("typed closure write target is not a shared cell".into()),
@@ -117,14 +117,14 @@ impl FramePool {
     }
 
     fn guard_argument(&self, expected: &TypedType, value: &TypedValue) -> TResult<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let TypedValue::GcObject(id) | TypedValue::GcBound(_, id) = value {
             self.gc
                 .as_ref()
                 .ok_or("managed object outside a managed VM")?
                 .instance(*id)?;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let TypedValue::GcAdt(id) = value {
             let gc = self.gc.as_ref().ok_or("managed ADT outside a managed VM")?;
             let (actual, _, _) = gc.adt(*id)?;
@@ -140,7 +140,7 @@ impl FramePool {
         name: &str,
         payload: &[TypedValue],
     ) -> TResult<TypedValue> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let Some(gc) = &mut self.gc {
             return gc.new_adt(ty, tag, payload);
         }
@@ -158,7 +158,7 @@ impl FramePool {
     fn adt_tag(&self, value: &TypedValue) -> TResult<u16> {
         match value {
             TypedValue::Adt(adt) => Ok(adt.variant),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             TypedValue::GcAdt(id) => Ok(self.managed().adt(*id)?.1),
             _ => Err("typed ADT_TAG expects an ADT".into()),
         }
@@ -168,7 +168,7 @@ impl FramePool {
         let missing = || "typed ADT field index out of range".to_string();
         match value {
             TypedValue::Adt(adt) => adt.payload.get(index).cloned().ok_or_else(missing),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             TypedValue::GcAdt(id) => {
                 let gc = self.managed();
                 let (_, _, fields) = gc.adt(*id)?;
@@ -179,7 +179,7 @@ impl FramePool {
     }
 
     fn list(&mut self, items: &[TypedValue]) -> TResult<TypedValue> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let Some(gc) = &mut self.gc {
             return gc.list(items);
         }
@@ -191,7 +191,7 @@ impl FramePool {
     }
 
     fn item(&self, container: &TypedValue, index: &TypedValue) -> TResult<TypedValue> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let TypedValue::GcList(id) = container {
             return self.managed().get_item(*id, index);
         }
@@ -199,7 +199,7 @@ impl FramePool {
     }
 
     fn open_iterator(&mut self, container: &TypedValue) -> TResult<TypedValue> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let TypedValue::GcList(id) = container {
             return self.gc.as_mut().expect("managed list").open_iterator(*id);
         }
@@ -207,7 +207,7 @@ impl FramePool {
     }
 
     fn iterator_next(&mut self, iter: &TypedValue) -> TResult<(TypedValue, bool)> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let TypedValue::GcIterator(id) = iter {
             return self
                 .gc
@@ -226,7 +226,7 @@ impl FramePool {
         step: Option<&TypedValue>,
         replacement: Option<&TypedValue>,
     ) -> TResult<TypedValue> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let TypedValue::GcList(id) = container {
             return self.gc.as_mut().expect("managed list").slice(
                 *id,
@@ -246,7 +246,7 @@ impl FramePool {
         value: &TypedValue,
     ) -> TResult<()> {
         match container {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             TypedValue::GcList(id) => self
                 .gc
                 .as_mut()
@@ -272,7 +272,7 @@ impl FramePool {
         slots: &[TypedValue],
         parent: Option<&Rc<TypedClosure>>,
     ) -> TResult<TypedValue> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let Some(gc) = &mut self.gc {
             return gc.capture(index, slots);
         }
@@ -292,7 +292,7 @@ impl FramePool {
         depth: usize,
         index: usize,
     ) -> TResult<std::borrow::Cow<'a, TypedValue>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let Some(gc) = &self.gc {
             return gc.outer(depth, index).map(std::borrow::Cow::Owned);
         }
@@ -510,9 +510,9 @@ impl TypedVm {
         print: fn(&str) -> TResult<()>,
     ) -> TResult<Self> {
         let mut vm = Self::create(module, false);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "typed-gc")))]
         let globals = &mut vm.globals;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         let globals = Rc::get_mut(&mut vm.globals).unwrap();
         globals.print = print;
         vm.execute_main(&mut ())?;
@@ -542,7 +542,7 @@ impl TypedVm {
             proto: Rc::clone(&module.main),
             globals: resolve_globals(&module.main, &globals),
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         let globals = Rc::new(globals);
         TypedVm {
             functions,
@@ -635,14 +635,14 @@ fn execute<const TRACE: bool>(
     registers: &mut [TypedValue],
     active: Option<&TypedValue>,
 ) -> TResult<TypedValue> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "typed-gc"))]
     if let Some(gc) = &mut run.pool.gc {
         gc.enter(registers, active)?;
     }
     let result = execute_frame::<TRACE>(
         resolved, functions, globals, adt_decls, run, registers, active,
     );
-    #[cfg(test)]
+    #[cfg(any(test, feature = "typed-gc"))]
     if let Some(gc) = &mut run.pool.gc {
         gc.leave(result.as_ref().ok())?;
     }
@@ -707,7 +707,7 @@ fn execute_frame<const TRACE: bool>(
         run.meter.record(|s| s.instructions += 1);
         run.meter.observe(|log| log.step(proto, pc, word));
         let op = word >> 24;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         if let Some(gc) = &mut run.pool.gc {
             gc.publish(registers);
         }
@@ -1050,7 +1050,7 @@ fn execute_frame<const TRACE: bool>(
                     });
                     registers[c] = result;
                     run.meter.record(|s| match &registers[c] {
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "typed-gc"))]
                         TypedValue::GcList(_) => s.allocations.lists += 1,
                         TypedValue::List(_) => s.allocations.lists += 1,
                         TypedValue::Tuple(_) => s.allocations.tuples += 1,
@@ -1269,7 +1269,7 @@ fn sort_snapshot<const TRACE: bool>(
         values = keyed.into_iter().map(|(_, v)| v).collect();
     }
     run.meter.record(|s| s.allocations.lists += 1);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "typed-gc"))]
     if let Some(gc) = &mut run.pool.gc {
         return gc.list(&values);
     }
@@ -1311,7 +1311,7 @@ fn call<const TRACE: bool>(
     };
     match callee {
         TypedValue::Bound(obj, index) => call_bound(TypedValue::Object(obj), index),
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         TypedValue::GcBound(index, id) => call_bound(TypedValue::GcObject(id), index as usize),
         TypedValue::Native(TypedNative::New) => {
             let [TypedValue::Str(name), pairs @ ..] = arguments else {
@@ -1325,7 +1325,7 @@ fn call<const TRACE: bool>(
                 methods.insert(key.clone(), *index);
             }
             run.meter.record(|s| s.allocations.objects += 1);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             if let Some(gc) = &mut run.pool.gc {
                 return gc.new_object(name.clone(), methods);
             }
@@ -1341,7 +1341,7 @@ fn call<const TRACE: bool>(
             Ok(object)
         }
         TypedValue::Native(TypedNative::Bind) => {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             if let [TypedValue::GcObject(id), TypedValue::Function(index)] = arguments {
                 return run.pool.managed().bind(*id, *index);
             }
@@ -1351,7 +1351,7 @@ fn call<const TRACE: bool>(
             Ok(TypedValue::Bound(obj.clone(), *index))
         }
         TypedValue::Native(TypedNative::Get) => {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             if let [TypedValue::GcObject(id), TypedValue::Str(name)] = arguments {
                 return run.pool.managed().get_field(*id, name);
             }
@@ -1370,7 +1370,7 @@ fn call<const TRACE: bool>(
             Ok(TypedValue::Bound(obj.clone(), *index))
         }
         TypedValue::Native(TypedNative::Set) => {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             if let [TypedValue::GcObject(id), TypedValue::Str(name), value] = arguments {
                 run.pool
                     .gc
@@ -1413,7 +1413,7 @@ fn call<const TRACE: bool>(
             };
             let values = match source {
                 TypedValue::List(items) => items.borrow().clone(),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "typed-gc"))]
                 TypedValue::GcList(id) => run
                     .pool
                     .gc
@@ -1424,7 +1424,7 @@ fn call<const TRACE: bool>(
             };
             let result =
                 sort_snapshot::<TRACE>(functions, globals, adt_decls, run, values, options);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             if let TypedValue::GcList(_) = source {
                 run.pool
                     .gc
@@ -1438,7 +1438,7 @@ fn call<const TRACE: bool>(
             let (index, active) = match &callee {
                 TypedValue::Function(index) => (*index, None),
                 TypedValue::Closure(f) => (f.index, Some(&callee)),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "typed-gc"))]
                 TypedValue::GcClosure(id) => (run.pool.managed().index(*id)?, Some(&callee)),
                 _ => return Err("typed bytecode call target is not callable".into()),
             };

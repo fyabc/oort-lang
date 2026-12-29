@@ -3,10 +3,10 @@ mod cases;
 #[cfg(feature = "gc-lab-heap")]
 #[path = "../counting/mod.rs"]
 mod counting;
-mod heap;
+#[path = "../../src/gc/mod.rs"]
+mod gc;
 mod measure;
-mod roots;
-mod store;
+use gc::{heap, roots, store};
 #[cfg(test)]
 mod tests;
 

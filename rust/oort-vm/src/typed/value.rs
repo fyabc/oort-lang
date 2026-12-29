@@ -40,22 +40,22 @@ pub(crate) enum TypedValue {
     Object(Rc<TypedObject>),
     Bound(Rc<TypedObject>, usize),
     Closure(Rc<TypedClosure>),
-    // Non-owning handles used only by the forced-collection test VM.
-    #[cfg(test)]
-    GcClosure(super::call_lab::heap::Id),
-    #[cfg(test)]
-    GcCell(super::call_lab::heap::Id),
-    #[cfg(test)]
-    GcList(super::call_lab::heap::Id),
-    #[cfg(test)]
-    GcIterator(super::call_lab::heap::Id),
-    #[cfg(test)]
-    GcAdt(super::call_lab::heap::Id),
-    #[cfg(test)]
-    GcObject(super::call_lab::heap::Id),
-    #[cfg(test)]
+    // Non-owning handles into this instance’s tracing heap.
+    #[cfg(any(test, feature = "typed-gc"))]
+    GcClosure(crate::gc::heap::Id),
+    #[cfg(any(test, feature = "typed-gc"))]
+    GcCell(crate::gc::heap::Id),
+    #[cfg(any(test, feature = "typed-gc"))]
+    GcList(crate::gc::heap::Id),
+    #[cfg(any(test, feature = "typed-gc"))]
+    GcIterator(crate::gc::heap::Id),
+    #[cfg(any(test, feature = "typed-gc"))]
+    GcAdt(crate::gc::heap::Id),
+    #[cfg(any(test, feature = "typed-gc"))]
+    GcObject(crate::gc::heap::Id),
+    #[cfg(any(test, feature = "typed-gc"))]
     // The linked function index is metadata. Only the receiver is traced.
-    GcBound(u32, super::call_lab::heap::Id),
+    GcBound(u32, crate::gc::heap::Id),
     Cell(Rc<RefCell<TypedValue>>),
     Native(TypedNative),
 }
@@ -167,17 +167,17 @@ pub(crate) fn display_typed(value: &TypedValue) -> String {
                 format!("{}({})", value.variant_name, parts.join(", "))
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         TypedValue::GcClosure(_) | TypedValue::GcCell(_) | TypedValue::GcBound(..) => {
             "<function>".into()
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         TypedValue::GcList(id) => format!("<managed list {id}>"),
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         TypedValue::GcIterator(id) => format!("<managed iterator {id}>"),
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         TypedValue::GcAdt(id) => format!("<managed ADT {id}>"),
-        #[cfg(test)]
+        #[cfg(any(test, feature = "typed-gc"))]
         TypedValue::GcObject(id) => format!("<managed object {id}>"),
         TypedValue::Iterator(_) => "<iterator>".into(),
         TypedValue::Object(obj) => format!("<{} object>", obj.name),
@@ -784,7 +784,7 @@ pub(crate) fn guard(expected: &TypedType, value: &TypedValue) -> TResult<()> {
     if let TypedValue::Adt(adt) = value {
         return guard_adt(expected, &adt.type_);
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "typed-gc"))]
     if matches!(
         (expected, value),
         (

@@ -43,10 +43,10 @@ impl Ids {
             Object(v) => ("object", self.id(v)),
             Cell(v) => ("cell", self.id(v)),
             Closure(v) => ("closure", self.id(v)),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "typed-gc"))]
             GcCell(_) | GcClosure(_) | GcList(_) | GcIterator(_) | GcAdt(_) | GcObject(_)
             | GcBound(..) => {
-                unreachable!("managed fixtures use no event recorder")
+                unreachable!("managed execution does not expose event recording")
             }
             Bound(v, index) => {
                 return json!({"kind":"bound","receiver":self.id(v),"function":index})

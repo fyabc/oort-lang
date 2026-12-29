@@ -79,21 +79,28 @@ def compile_call_cases(work: Path, *, timing: bool) -> None:
         compile_files_to_bundle(fixtures / "numbers.ort", work / "numbers.obc")
 
 
-def compile_managed_cases(work: Path) -> None:
-    fixtures = ROOT / "rust/oort-vm/examples/gc_lab/typed"
-    cycle = (fixtures / "cycle.ort").read_text(encoding="utf-8")
+TYPED_FIXTURES = ROOT / "rust/oort-vm/examples/gc_lab/typed"
+
+
+def compile_closure_cases(work: Path) -> None:
+    cycle = (TYPED_FIXTURES / "cycle.ort").read_text(encoding="utf-8")
     broken = cycle.replace("    f = g\n", "    f = g\n    f = do(x: Int) -> Int { x }\n")
     assert broken != cycle
     compile_to_linked_bundle(cycle, work / "cycle.obc")
     compile_to_linked_bundle(broken, work / "broken.obc")
-    for name in ("closures", "globals", "lists", "snapshots", "sorting", "nominal", "objects"):
-        compile_files_to_bundle(fixtures / f"{name}.ort", work / f"{name}.obc")
+    compile_files_to_bundle(TYPED_FIXTURES / "closures.ort", work / "closures.obc")
+    compile_to_linked_bundle(
+        "#lang oort-core\ndef unused() -> Unit { print(7) }\n1\n", work / "native.obc"
+    )
+
+
+def compile_managed_cases(work: Path) -> None:
+    compile_closure_cases(work)
+    for name in ("globals", "lists", "snapshots", "sorting", "nominal", "objects"):
+        compile_files_to_bundle(TYPED_FIXTURES / f"{name}.ort", work / f"{name}.obc")
     compile_to_linked_bundle(
         "#lang oort-core\ndef unused(xs: List[String]) -> List[String] { xs }\n1\n",
         work / "unsupported.obc",
-    )
-    compile_to_linked_bundle(
-        "#lang oort-core\ndef unused() -> Unit { print(7) }\n1\n", work / "native.obc"
     )
     compile_to_linked_bundle(
         "#lang oort-core\ndef unused(xs: List[Int]) -> List[Int] { xs + xs }\n1\n",
@@ -122,6 +129,36 @@ def compile_root_cases(work: Path) -> None:
     compile_to_linked_bundle(HOST + "val invalid = base[1]\n", work / "failed_init.obc")
 
 
+def check_gc_host(work: Path) -> None:
+    compile_closure_cases(work)
+    source = (TYPED_FIXTURES / "globals.ort").read_text(encoding="utf-8")
+    initialized = source + "\ndef first(xs: List[Int]) -> Int { xs[0] }\nremember(40)\n"
+    compile_to_linked_bundle(initialized, work / "initialized.obc")
+    # Fail after creating a live cycle. Unsupported code must preempt this error.
+    failing = initialized + "replaceThenFail(0)\n"
+    compile_to_linked_bundle(failing, work / "init_error.obc")
+    compile_to_linked_bundle(
+        failing + "def unused(xs: List[String]) -> List[String] { xs }\n",
+        work / "preflight.obc",
+    )
+    subprocess.run(
+        [
+            "cargo",
+            "run",
+            "--locked",
+            "--release",
+            "--features",
+            "typed-gc",
+            "--example",
+            "gc_host",
+            "--",
+            str(work),
+        ],
+        cwd=ROOT / "rust",
+        check=True,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
@@ -130,6 +167,9 @@ def main() -> None:
         "--closures-only",
         action="store_true",
         help="run typed VM forced GC checks with allocation counters",
+    )
+    group.add_argument(
+        "--gc-host", action="store_true", help="run the standalone Rust GC host on linked bundles"
     )
     group.add_argument("--calls-only", action="store_true", help="run just the shared-heap calls")
     group.add_argument(
@@ -143,6 +183,9 @@ def main() -> None:
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
+        if args.gc_host:
+            check_gc_host(work)
+            return
         filters = ["typed::call_lab::tests::"]
         builds: list[list[str]] = [[]]
         if args.typed_gc:

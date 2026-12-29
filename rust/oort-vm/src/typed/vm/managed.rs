@@ -1,16 +1,17 @@
-//! Test-only storage for the ordinary typed dispatch loop. Registers carry
+//! Optional traced storage for the ordinary typed dispatch loop. Registers carry
 //! non-owning IDs. The Store owns all traced objects.
 use super::*;
-use crate::typed::call_lab::{
+use crate::gc::{
     heap::{Fault, Id, Instance, Object},
     roots::{GlobalSlots, Kind, Scope, Value as V},
     store::Store,
 };
 use TypedValue as T;
 
+#[cfg(test)]
 mod tests;
 
-// Indices here are internal to a single test run, never serialized. The
+// Indices here are local to this VM and never serialized. The
 // same allowlist governs both global lookup and closure snapshots.
 const NATIVES: &[TypedNative] = &[
     TypedNative::Sorted,
@@ -22,9 +23,13 @@ const NATIVES: &[TypedNative] = &[
 
 pub(super) struct Gc {
     store: Store,
+    #[cfg(test)]
     omit_return: bool,
+    #[cfg(test)]
     omit_iterator: bool,
+    #[cfg(test)]
     omit_sort_item: Option<usize>,
+    #[cfg(test)]
     cycles_at_exit: usize,
 }
 
@@ -77,9 +82,42 @@ fn supported_type(ty: &TypedType) -> bool {
 }
 
 impl TypedVm {
+    #[cfg(test)]
+    fn with_gc(module: &TypedModule) -> TResult<Self> {
+        Self::prepare_gc(module, true)
+    }
+
+    #[cfg(feature = "typed-gc")]
+    pub(in crate::typed) fn embedded_gc(module: &TypedModule) -> TResult<Self> {
+        let mut vm = Self::prepare_gc(module, false)?;
+        vm.execute_main(&mut ())?;
+        Ok(vm)
+    }
+
+    #[cfg(feature = "typed-gc")]
+    pub(in crate::typed) fn uses_gc(&self) -> bool {
+        self.pool.gc.is_some()
+    }
+
+    #[cfg(feature = "typed-gc")]
+    pub(in crate::typed) fn collect_garbage(&mut self) -> TResult<Option<crate::GcStats>> {
+        let Some(gc) = self.pool.gc.as_mut() else {
+            return Ok(None);
+        };
+        let store = &mut gc.store;
+        if !store.roots.stack.is_empty() {
+            return Err("expected idle VM before manual collection".into());
+        }
+        let reclaimed = store.collect(V::Unit).map_err(fault)?;
+        Ok(Some(crate::GcStats {
+            reclaimed,
+            live: store.heap.len(),
+        }))
+    }
+
     // Trusted compiler output only. Reject the entire module before main,
     // including unused functions. Only sorted may call back into the VM.
-    fn with_gc(module: &TypedModule) -> TResult<Self> {
+    fn prepare_gc(module: &TypedModule, stress: bool) -> TResult<Self> {
         let mut vm = Self::create(module, true);
         // The compiler emits the first STORE_G in main. Discover names
         // without installing values: an early LOAD_G must still fail.
@@ -147,13 +185,17 @@ impl TypedVm {
                 }
             }
         }
-        let mut store = Store::new(true);
+        let mut store = Store::new(stress);
         store.roots.instance = Some(vm.globals.clone());
         vm.pool.gc = Some(Box::new(Gc {
             store,
+            #[cfg(test)]
             omit_return: false,
+            #[cfg(test)]
             omit_iterator: false,
+            #[cfg(test)]
             omit_sort_item: None,
+            #[cfg(test)]
             cycles_at_exit: 0,
         }));
         Ok(vm)
@@ -213,17 +255,18 @@ impl Gc {
         let current = self.store.slots();
         current.clear();
         current.extend(slots.iter().map(|v| {
+            #[cfg(test)]
             if self.omit_iterator && matches!(v, T::GcIterator(_)) {
-                V::Unit
-            } else {
-                root(v)
+                return V::Unit;
             }
+            root(v)
         }));
     }
 
     pub(super) fn leave(&mut self, result: Option<&T>) -> TResult<()> {
         // Count direct cell -> closure -> cell cycles independently of mark bits.
         // A test that accidentally stopped creating a cycle must not pass.
+        #[cfg(test)]
         if self.store.roots.stack.len() == 1 {
             for (id, obj) in self.store.heap.objects() {
                 if let Object::Cell(V::Ref(f)) = obj {
@@ -234,6 +277,9 @@ impl Gc {
             }
         }
         let handoff = result.map_or(V::Unit, root);
+        #[cfg(not(test))]
+        let visible = handoff;
+        #[cfg(test)]
         let visible = if self.omit_return { V::Unit } else { handoff };
         self.store.leave(Ok(visible)).map_err(fault)?;
         // The caller has not written the result yet. Validate the actual ID
@@ -442,6 +488,7 @@ impl Gc {
             .iter()
             .map(|&v| self.decode(v))
             .collect::<TResult<_>>()?;
+        #[cfg(test)]
         if let Some(slot) = self.omit_sort_item.take().and_then(|i| slots.get_mut(i)) {
             *slot = V::Unit;
         }
