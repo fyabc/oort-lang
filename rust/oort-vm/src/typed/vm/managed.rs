@@ -21,9 +21,11 @@ const NATIVES: &[TypedNative] = &[
     TypedNative::Get,
     TypedNative::Set,
     TypedNative::Bind,
+    #[cfg(all(feature = "typed-gc", feature = "python"))]
+    TypedNative::Print,
 ];
 
-pub(super) struct Gc {
+pub(in crate::typed) struct Gc {
     store: Store,
     #[cfg(test)]
     omit_return: bool,
@@ -86,12 +88,16 @@ fn supported_type(ty: &TypedType) -> bool {
 impl TypedVm {
     #[cfg(test)]
     fn with_gc(module: &TypedModule) -> TResult<Self> {
-        Self::prepare_gc(module, GcPolicy::Stress)
+        Self::prepare_gc(module, GcPolicy::Stress, None)
     }
 
     #[cfg(feature = "typed-gc")]
-    pub(in crate::typed) fn embedded_gc(module: &TypedModule, policy: GcPolicy) -> TResult<Self> {
-        let mut vm = Self::prepare_gc(module, policy)?;
+    pub(in crate::typed) fn embedded_gc(
+        module: &TypedModule,
+        policy: GcPolicy,
+        print: Option<fn(&str) -> TResult<()>>,
+    ) -> TResult<Self> {
+        let mut vm = Self::prepare_gc(module, policy, print)?;
         vm.execute_main(&mut ())?;
         Ok(vm)
     }
@@ -124,8 +130,15 @@ impl TypedVm {
 
     // Trusted compiler output only. Reject the entire module before main,
     // including unused functions. Only sorted may call back into the VM.
-    fn prepare_gc(module: &TypedModule, policy: GcPolicy) -> TResult<Self> {
-        let mut vm = Self::create(module, true);
+    fn prepare_gc(
+        module: &TypedModule,
+        policy: GcPolicy,
+        print: Option<fn(&str) -> TResult<()>>,
+    ) -> TResult<Self> {
+        let mut vm = Self::create(module, print.is_none());
+        if let Some(print) = print {
+            Rc::get_mut(&mut vm.globals).unwrap().print = print;
+        }
         // The compiler emits the first STORE_G in main. Discover names
         // without installing values: an early LOAD_G must still fail.
         let mut declared = std::collections::HashSet::new();

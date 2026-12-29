@@ -10,6 +10,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PySet, PyTuple};
 use std::{cell::RefCell, rc::Rc};
 
+#[cfg(feature = "typed-gc")]
+mod managed;
+
 struct Nominal {
     name: String,
     ty: Type,
@@ -160,17 +163,19 @@ impl Boundary {
 struct CoreFunction {
     boundary: Rc<Boundary>,
     index: usize,
+    #[cfg(feature = "typed-gc")]
+    gc_signature: Option<super::Signature>,
 }
 
 #[pymethods]
 impl CoreFunction {
     fn __call__(&self, py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
         // One guard per instance, including Python iterators and constructors.
-        let mut vm = self
-            .boundary
-            .vm
-            .try_borrow_mut()
-            .map_err(|_| PyRuntimeError::new_err("reentrant core call"))?;
+        let mut vm = self.borrow_vm()?;
+        #[cfg(feature = "typed-gc")]
+        if let Some(signature) = &self.gc_signature {
+            return managed::call(py, &mut vm, self, signature, args);
+        }
         let result = self.call_guarded(py, args, &mut vm);
         #[cfg(test)]
         vm.copy_exit();
@@ -179,6 +184,13 @@ impl CoreFunction {
 }
 
 impl CoreFunction {
+    fn borrow_vm(&self) -> PyResult<std::cell::RefMut<'_, TypedVm>> {
+        self.boundary
+            .vm
+            .try_borrow_mut()
+            .map_err(|_| PyRuntimeError::new_err("reentrant core call"))
+    }
+
     fn call_guarded(
         &self,
         py: Python<'_>,
@@ -238,16 +250,30 @@ fn load<'py>(
             variants: code.adt_decls[*id as usize].constructors.clone(),
         });
     }
+    let vm = TypedVm::with_print(code, print_line).map_err(PyRuntimeError::new_err)?;
+    functions(py, &module, types, vm)
+}
+
+fn functions<'py>(
+    py: Python<'py>,
+    module: &Module,
+    types: Vec<Nominal>,
+    vm: TypedVm,
+) -> PyResult<Bound<'py, PyDict>> {
+    #[cfg(feature = "typed-gc")]
+    let managed = vm.uses_gc();
     let boundary = Rc::new(Boundary {
         objects: py.import("oort_lang.runtime.objects")?.unbind(),
         types,
-        vm: RefCell::new(TypedVm::with_print(code, print_line).map_err(PyRuntimeError::new_err)?),
+        vm: RefCell::new(vm),
     });
     let exports = PyDict::new(py);
     for export in module.exports() {
         let f = CoreFunction {
             boundary: boundary.clone(),
             index: export.index,
+            #[cfg(feature = "typed-gc")]
+            gc_signature: managed.then(|| export.signature.clone()),
         };
         exports.set_item(&export.name, Py::new(py, f)?)?;
     }
@@ -256,5 +282,10 @@ fn load<'py>(
 
 #[pymodule]
 pub(crate) fn _oort_boundary(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    #[cfg(feature = "typed-gc")]
+    {
+        m.add_function(wrap_pyfunction!(managed::_load_gc, m)?)?;
+        m.add_function(wrap_pyfunction!(managed::_gc_stats, m)?)?;
+    }
     m.add_function(wrap_pyfunction!(load, m)?)
 }

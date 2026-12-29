@@ -113,7 +113,9 @@ Rust 宿主
 
 `OORT_CORE_VM` 只控制上图中的 B1/B3 选择。`bytecode/typed_boundary.py` 的 `_rust_exports` 处理 `auto`、`python` 和 `rust`。定位跨界问题时分别强制两条路径，见[构建与验证命令](10-typed-backend.md#b3-进程内-rust-边界)。
 
-当前 B1 对每个容器参数复制，B3 在 PyO3 转换时复制。E1 走自己的宿主值与实例归属检查，相关测试见 `typed/embed/tests.rs`。GC 实例复制[嵌套整数列表](10-typed-backend.md#传入和取回嵌套列表)时，从 `typed/embed.rs` 的 `call_inner` 进入 `typed/vm/managed/host.rs`。同一次 core 内部调用可以共享列表。[OP 0034](../proposals/0034-container-contracts.md) 将改变方言之间的容器行为，当前结果仍按 [Spec 07](../spec/07-modules.md#跨方言函数调用) 解读。
+当前 B1 对每个容器参数复制，B3 在 PyO3 转换时复制。E1 走自己的宿主值与实例归属检查，相关测试见 `typed/embed/tests.rs`。同一次 core 内部调用可以共享列表。[OP 0034](../proposals/0034-container-contracts.md) 将改变方言之间的容器行为，当前结果仍按 [Spec 07](../spec/07-modules.md#跨方言函数调用) 解读。
+
+启用 GC 时，Rust 宿主从 `typed/embed.rs` 的 `call_inner` 进入[嵌套列表转换](10-typed-backend.md#传入和取回嵌套列表)。[PyO3 实验入口](10-typed-backend.md#pyo3-的-gc-实验入口)从 `typed/embed/python/managed.rs` 进入。两者共用 `typed/vm/managed/host.rs` 的 `transfer`，由它保存临时根并在调用结束时清理。
 
 ## Rust typed VM 执行统计
 

@@ -106,7 +106,7 @@ if let Some(stats) = vm.collect_garbage()? {
 - GC 实例支持 `Int` 和元素类型递归满足这条规则的 `List`，允许零个参数。整数保持任意精度。其他签名（例如 `List[Bool]`）在绑定时返回 `UnsupportedType`。
 - `collect_garbage()` 可以在初始化、调用成功或调用失败后执行。GC 实例返回本轮回收数和剩余活对象数，默认实例返回 `None`。使用 `instantiate_with_gc()` 时，长调用期间分配的对象要等返回后才能收集。销毁 GC 实例会释放整个堆。
 
-用 `uv run --frozen python scripts/check_vm_roots.py --gc-host` 复测[初始化、重复调用、错误重试和销毁](../design/22-gc-roots-safepoints.md#9-rust-宿主手动回收)。CLI 和 PyO3 不提供这个选项。
+用 `uv run --frozen python scripts/check_vm_roots.py --gc-host` 复测[初始化、重复调用、错误重试和销毁](../design/22-gc-roots-safepoints.md#9-rust-宿主手动回收)。CLI 和默认 PyO3 加载器不提供这个选项。
 
 ### 在长调用中自动回收
 
@@ -236,3 +236,16 @@ uv run --frozen python -m pytest tests/integration/test_boundary.py -q
   频繁往返大列表可能比 Python 更慢。尽量在 core 内连续处理数据，只返回所需结果。
   在扩展可见的会话中运行 `uv run --frozen python benchmarks/boundary_run.py --b3 --check --repeat 5`
   可单独[复测边界开销](https://github.com/fyabc/oort-lang/blob/main/benchmarks/README.md#python-与-rust-的-object--core-调用)。
+
+### PyO3 的 GC 实验入口
+
+`uv run --frozen python scripts/build_rust_boundary.py --typed-gc` 把扩展放在
+`rust/target/python-gc`，与常规扩展分开。即使加载这个版本，`OORT_CORE_VM=rust`
+和扩展的 `load` 仍选择 `Rc`。以下两个内部接口只用于[验证回调期间的回收](../design/22-gc-roots-safepoints.md#12-pyo3-转换与重入时的实际回收)。
+
+- `_load_gc(data)` 加载可信的链接包，返回导出函数字典。默认在安全点强制收集。
+  传入正整数 `min_objects` 可改用自动回收。每次加载都会新建独立的堆。
+  只允许导出参数和返回值为 `Int` 或嵌套整数列表的函数，在初始化之前检查签名。
+  调用时传入由 Oort 对象组成的参数元组。`print` 只允许输出整数。
+- `_gc_stats(function, collect=True)` 在导出函数所属的实例空闲时收集一次，
+  返回当前对象数、累计收集次数和累计回收对象数。省略 `collect` 只读取统计。

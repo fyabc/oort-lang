@@ -163,7 +163,7 @@ impl Module {
     /// value-copy boundary as [Self::instantiate_with_gc] applies.
     #[cfg(feature = "typed-gc")]
     pub fn instantiate_with_gc_policy(&self, policy: crate::GcPolicy) -> Result<Instance, Error> {
-        self.instance(TypedVm::embedded_gc(&self.0.code, policy))
+        self.instance(TypedVm::embedded_gc(&self.0.code, policy, None))
     }
 
     fn instance(&self, initialized: Result<TypedVm, String>) -> Result<Instance, Error> {

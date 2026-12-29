@@ -191,3 +191,22 @@ fn check_instances(report: &super::Report) {
     assert_eq!(release[1].paths.len(), 2);
     assert!(release[2].globals.is_empty() && release[2].paths.is_empty());
 }
+
+#[cfg(feature = "typed-gc")]
+#[test]
+#[ignore = "run uv run --frozen python scripts/check_python_roots.py"]
+fn real_python_gc() {
+    Python::initialize();
+    Python::attach(|py| {
+        let extension = pyo3::wrap_pymodule!(_oort_boundary)(py);
+        let exercise = py
+            .import("check_python_roots")
+            .unwrap()
+            .getattr("exercise_gc")
+            .unwrap();
+        if let Err(err) = exercise.call1((&extension,)) {
+            err.print(py);
+            panic!("Python managed boundary exercise failed");
+        }
+    });
+}

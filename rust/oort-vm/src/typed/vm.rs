@@ -27,6 +27,8 @@ use super::{TResult, TypedAdtDecl, TypedModule, TypedProto, TypedType};
 
 #[cfg(any(test, feature = "typed-gc"))]
 mod managed;
+#[cfg(all(feature = "typed-gc", feature = "python"))]
+pub(in crate::typed) use managed::Gc;
 
 pub struct TypedVm {
     functions: Vec<ResolvedProto>,
@@ -1388,8 +1390,19 @@ fn call<const TRACE: bool>(
             Ok(TypedValue::Unit)
         }
         TypedValue::Native(TypedNative::Print) => {
+            #[cfg(all(feature = "typed-gc", feature = "python"))]
+            if run.pool.gc.is_some() && !arguments.iter().all(|v| matches!(v, TypedValue::Int(_))) {
+                return Err("managed Python print supports only Int".into());
+            }
             let parts: Vec<String> = arguments.iter().map(display_typed).collect();
-            (globals.print)(&parts.join(" "))?;
+            let printed = (globals.print)(&parts.join(" "));
+            #[cfg(all(feature = "typed-gc", feature = "python"))]
+            if let Some(gc) = &mut run.pool.gc {
+                // The caller's published registers still protect the operands,
+                // including when the Python callback raised an exception.
+                gc.host_poll()?;
+            }
+            printed?;
             Ok(TypedValue::Unit)
         }
         TypedValue::Native(TypedNative::Len) => {

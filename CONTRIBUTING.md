@@ -197,7 +197,7 @@ CI 另加 `--gc-host` 在非测试构建中验证 [Rust 宿主手动回收](docs
 加 `--calls-only` 可单独验证[跨方言调用](docs/design/23-dialect-interop.md#5-如何复验)、
 [调用中的对象生命周期](docs/design/22-gc-roots-safepoints.md#7-跨方言调用中的对象生命周期)和
 [执行方案对照](docs/design/24-vm-execution.md#4-复现实验)。
-`uv run --frozen python scripts/check_python_roots.py` 在 Rust 测试进程内启动 CPython，检查 [PyO3 转换与重入](docs/design/22-gc-roots-safepoints.md#65-pyo3-边界转换与重入)。
+`uv run --frozen python scripts/check_python_roots.py` 在 Rust 测试进程内启动 CPython，检查 [PyO3 转换与重入时的根登记](docs/design/22-gc-roots-safepoints.md#65-pyo3-边界转换与重入)和[实际回收](docs/design/22-gc-roots-safepoints.md#12-pyo3-转换与重入时的实际回收)。
 随后运行[差分模糊测试](tests/README.md#vm-差分模糊测试)。
 发现差异时先回放缩小后的源码，再把回归用例加入固定测试集。
 
