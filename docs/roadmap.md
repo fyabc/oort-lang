@@ -110,9 +110,8 @@ key-safe ADT 键与静态类身份相等**（[OP 0024](proposals/0024-adt-and-sl
 已落地（线性寄存器指令、动态子集 lowering、集合/下标/切片/属性、`-t bc`/`-t vm`、
 寄存器 VM、lambda/闭包、一等函数值、动态/静态类、模块导入、core 的
 ADT/match 与完整参数绑定）。`examples/08_core` 与 `examples/` 已全部在 VM 下运行，包括循环内创建闭包、
-元类/`super`、扩展方法与扩展运算符。**默认后端已切换为 VM**（fib 2.92×、
-loop 2.05× 稳定 ≥2×，以 fib/loop 为门禁口径；`-t eval` 保留为回退，REPL 仍用
-eval）；method dispatch 1.44× 为已知弱项。最新数字见
+元类/`super`、扩展方法与扩展运算符。**默认后端已切换为 VM**。
+切换时 fib 和 loop 都达到了 2× 目标。`-t eval` 保留为回退，REPL 仍用 eval。最新数字见
 [`benchmarks/RESULTS.md`](https://github.com/fyabc/oort-lang/blob/main/benchmarks/RESULTS.md)。
 **Python VM 微优化已冻结**（调用点/属性缓存、寄存器复用、帧内联降级为可选
 学习练习 / Rust 设计输入）：玩具语言以语义为先，Python 宿主的性能天花板是
@@ -132,9 +131,8 @@ typed IR、静态模块单态化、GC/ARC 选择，以及关键路径的 Rust �
 
 ## 性能路线图（2026-11）
 
-现状：默认后端的 Python VM 已达成 v1 门禁（fib/loop ≥2× 树遍历解释器），但相对
-CPython 仍有约 100–727× 的耗时差距（见
-[`benchmarks/RESULTS.md`](https://github.com/fyabc/oort-lang/blob/main/benchmarks/RESULTS.md)）。
+0.7.0 的[干净快照](https://github.com/fyabc/oort-lang/blob/main/benchmarks/RESULTS.md)
+中，Python VM 相对树遍历解释器的 fib 加速达标，loop 略低于 2×，方法分派仍是弱项。
 Python 宿主的指令分发是结构性天花板，微优化已冻结；Rust spike 已验证消费同一份
 `.obc` 的可行性（fib(20) 5.23 ms，比 Python VM 快约 63×、仅慢 CPython 约 4×）。
 性能路径分三段，逐段验收：

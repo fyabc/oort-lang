@@ -110,24 +110,16 @@
 [`benchmarks/RESULTS.md`](https://github.com/fyabc/oort-lang/blob/main/benchmarks/RESULTS.md)。
 本文只保留测量方法、预算与结论，不复制整张结果表，避免多处数字漂移。
 
-**最近结论（详细数字见 RESULTS）**：
-
-- 树遍历解释器仍以预编译程序的 pytest-benchmark 中位数为基线；
-- 2026-11-22 两轮热路径优化（STORE_G/日志/循环不变量；属性访问去冗余
-  import 与 Type 检查、`for_class` 记忆化、动态实例字段直写、LOAD_K 整数
-  快路径）后，VM fib 2.92×、loop 2.05×，**双双稳定超过 2× 目标**；
-  method dispatch 1.44× 仍未达标，待类型对象/调用点缓存；
-- **默认后端已切换为 VM**（以 fib/loop 为 §6.2 门禁口径，methods 作为已知
-  弱项继续优化）；`-t eval` 保留为回退，REPL 仍用 eval；
-- 跨语言参考显示 Oort 仍比 CPython 慢数百倍，Node 数字仅作下限。
+2026-11-22 切换默认后端时，fib 和 loop 两项都达到 2× 目标。
+0.7.0 的干净快照中，fib 达标，loop 略低于目标，方法分派仍是弱项。
+[同机交替复验](https://github.com/fyabc/oort-lang/blob/main/benchmarks/README.md#070-动态-vm-复验)
+比较的是两个版本的动态 VM 耗时。是否比上一版本慢，与是否达到相对解释器的目标是两个问题。
 
 ### 6.2 目标
 
 - **正确性**：VM 与解释器在全部测试程序上结果/错误一致（差分测试）。
 - **VM v1**：宏基准 ≥ 2× 树遍历解释器；micro 与启动不出现回归。
-  门禁口径为 fib/loop（本文写就时跟踪的两项）；二者已稳定达标，默认后端
-  据此切换为 VM。method dispatch 为后纳入的跟踪项，1.44× 未达标，作为
-  已知弱项继续优化，不阻塞切换。
+  门禁口径为 fib/loop，方法分派作为后续跟踪项。
 - **VM v1.1**：宏基准 ≥ 5×；fib(25) < 5 s；100 万次循环 < 5 s；
   100 万次方法分派 < 10 s（本机）。
 - **可用级别（stretch）**：宏基准耗时进入 CPython 的 20–30 倍以内。
@@ -144,11 +136,5 @@
 
 ### 6.4 更新流程
 
-1. 运行 `pytest benchmarks/ --benchmark-json=benchmark.json` 和
-   `benchmarks/reference/run.py --json > reference.json`；
-2. 运行 `python benchmarks/report.py --benchmark benchmark.json --reference reference.json`
-   重新生成 RESULTS；需要时用 `--check` 验证已提交版本未漂移；
-3. 只手工更新 `benchmarks/history.json` 的历史里程碑元数据；
-4. 只有当结论跨过目标线时，才在本文/roadmap 更新一句结论并链接结果页；
-5. 不提交 benchmark JSON、profile 或临时图表；长期趋势由 CI benchmark
-   工作流维护。
+按[基准说明](https://github.com/fyabc/oort-lang/blob/main/benchmarks/README.md#结果报告生成)
+采集、复验和生成报告。只有结论跨过目标线时才更新本文和路线图。

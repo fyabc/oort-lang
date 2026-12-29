@@ -63,20 +63,34 @@ uv run pytest benchmarks/ --benchmark-json=current.json \
 
 ## 结果报告生成
 
-当前结果不手工维护。先产生机器可读输入，再由生成器写出
-[RESULTS.md](RESULTS.md)：
+先提交版本号、实现和依赖变更。在同一干净检出中构建 Rust 程序并采集两份 JSON。
+检查 `git status --short`，尤其注意未跟踪的源码和旧的构建产物。尽量使用独立检出，在安静的机器上串行测量。
+[参考套件](reference/README.md)需要 Python、Node、Ruby、Lua 和 Rust VM。
 
 ```bash
-uv run pytest benchmarks/ --benchmark-json=benchmark.json -q
-uv run python benchmarks/reference/run.py --repeat 5 --json > reference.json
-uv run python benchmarks/report.py --benchmark benchmark.json --reference reference.json
-# 验证已提交 RESULTS 是否漂移
-uv run python benchmarks/report.py --benchmark benchmark.json --reference reference.json --check
+cargo build --manifest-path rust/Cargo.toml --locked --release --bin oort-vm
+uv run --frozen pytest benchmarks/ --benchmark-json=benchmark.json -q
+uv run --frozen python benchmarks/reference/run.py --repeat 5 --runtime oort --runtime oort-vm --runtime oort-rust --runtime python --runtime node --runtime ruby --runtime lua --json > reference.json
+# 采集完成后再向 history.json 追加发布里程碑
+uv run --frozen python benchmarks/report.py --benchmark benchmark.json --reference reference.json
+uv run --frozen python benchmarks/report.py --benchmark benchmark.json --reference reference.json --check
 ```
 
 make 等价目标：`benchmark-json`、`benchmark-reference-json`、
-`benchmark-report`、`benchmark-report-check`。生成器只读取 JSON；只有
-`history.json` 的历史里程碑元数据是人工维护的。
+`benchmark-report`、`benchmark-report-check`。只手工维护 `history.json` 中的里程碑。
+将报告和里程碑作为后续提交，保留两份原始 JSON 供本地复验。
+
+生成与 `--check` 都核对采集时的 `commit_info`。两个提交 ID 必须完整且相同，
+两边的 `dirty` 都必须是 `false`。Git 检查覆盖已跟踪文件的暂存与未暂存修改。
+参考套件还会比较运行前后的状态。生成报告时更新里程碑或报告本身不会影响原始测量。
+旧 JSON 缺失来源时，正式快照需要重新采集。
+
+本地实验可用 `--allow-dirty --output local.md`，报告会标明实验性质，禁止写入正式的
+`benchmarks/RESULTS.md`。例如：
+
+```bash
+uv run --frozen python benchmarks/report.py --benchmark benchmark.json --reference reference.json --allow-dirty --output local.md
+```
 
 类型化路径单独生成，追加或替换 RESULTS 第 6 节。已退役的 M2 解释器只在读取
 包含该项的历史数据时展示。该节不进入门禁。
@@ -85,6 +99,38 @@ make 等价目标：`benchmark-json`、`benchmark-reference-json`、
 uv run python benchmarks/typed_run.py --repeat 5 --json > typed.json
 uv run python benchmarks/typed_report.py --typed typed.json
 ```
+
+## 回退复验
+
+发现明显回退时，先核对样例、计时范围、构建方式和运行时版本。把旧版记为 A、新版记为 B。
+在同一机器上按 A、B、B、A 交替运行相同用例，每次单独保存 JSON，比较各次中位数。
+如果两轮差异方向和幅度都稳定，再缩小到具体提交。公开结果要同时保留异常值、复测条件和结论范围。
+
+### 0.7.0 动态 VM 复验
+
+最初的发布快照记录了 `255eba3+dirty`。其中 fib(15) 的耗时从 0.6.0 的 29.43 ms
+升至 54.07 ms。两次历史快照采集于不同日期，单凭这两个数值无法确定原因。
+
+2026-12-30，在同一台 Windows 11、Ryzen 7 5800H、CPython 3.12.12 机器上，
+分别从 `v0.6.0`（`3f5775f`）和 `v0.7.0`（`7bad2c8`）的干净检出加载对应源码。
+每次用独立进程运行 `benchmarks/test_vm.py`，核对提交和 `dirty=false`。
+下表为 Python 动态 VM 各次运行的中位数，单位为毫秒。
+
+| 负载 | A 旧版 | B 新版 | B 新版 | A 旧版 |
+|---|---:|---:|---:|---:|
+| fib(15) | 32.55 | 31.93 | 30.88 | 30.81 |
+| loop 10000 | 75.45 | 72.96 | 71.26 | 70.50 |
+| method dispatch (5000) | 120.03 | 120.21 | 124.56 | 126.54 |
+
+三项都没有复现方向稳定的大幅回退。原快照异常的原因仍未确定。
+这一结论只覆盖这三个动态 VM 负载。[当前完整快照](RESULTS.md)另行采集，
+历史表保留最初的读数。
+
+完整复测直接运行 `v0.7.0` 标签中的代码。该版参考套件尚未记录 Git 状态，
+复测时由外层脚本在采集前后核对提交和工作树，并把来源写入参考 JSON。
+后续采集由 `reference/run.py` 自动记录。
+
+## 专项诊断
 
 ### 静态库 vs 动态库（诊断）
 

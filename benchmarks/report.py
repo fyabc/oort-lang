@@ -17,7 +17,6 @@ import difflib
 import json
 import re
 import sys
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -153,12 +152,20 @@ def _machine(payload: dict[str, Any]) -> tuple[str, str, str]:
     return str(cpu_name), str(system), str(python_version)
 
 
-def _version() -> str:
-    try:
-        with (ROOT / "pyproject.toml").open("rb") as file:
-            return str(tomllib.load(file)["project"]["version"])
-    except (KeyError, OSError, tomllib.TOMLDecodeError):
-        return "unknown"
+def _source_error(benchmark: dict[str, Any], reference: dict[str, Any]) -> str | None:
+    """Validate the measurements, independent of the checkout rendering them."""
+    for source, data in (("benchmark", benchmark), ("reference", reference)):
+        info = data.get("commit_info")
+        revision = info.get("id") if isinstance(info, dict) else None
+        if not isinstance(revision, str) or not re.fullmatch(
+            r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision
+        ):
+            return f"{source}: missing or invalid Git commit ID"
+        if info.get("dirty") is not False:
+            return f"{source}: dirty or unknown working tree at measurement time"
+    if benchmark["commit_info"]["id"] != reference["commit_info"]["id"]:
+        return "benchmark and reference were measured at different commits"
+    return None
 
 
 def _memory_limits() -> tuple[float, float]:
@@ -263,8 +270,8 @@ def _reference_section(reference: dict[str, Any]) -> list[str]:
             "Ruby/Lua 作语境参考。"
         )
         lines.append(
-            "本表是动态 kind=0 路径；typed kind=1 标量子集的 Rust/Python 结果见"
-            "第 6 节，工作负载与执行路径不同，不作直接对比。"
+            "本表测量动态 kind=0 路径。类型化基准的工作负载和执行路径见"
+            "[基准说明](README.md#类型化-vm-吞吐与堆分配)。"
         )
     return lines
 
@@ -305,7 +312,9 @@ def render(
     groups, entries, order = _pytest_sections(benchmark)
     vm_rows = _vm_rows(entries)
     cpu, system, python_version = _machine(benchmark)
-    commit_info = benchmark.get("commit_info") or {}
+    commit_info = benchmark.get("commit_info")
+    if not isinstance(commit_info, dict):
+        commit_info = {}
     commit = str(commit_info.get("id") or "unknown")[:7]
     if commit_info.get("dirty"):
         commit += "+dirty"
@@ -323,24 +332,26 @@ def render(
     command_runtime = " ".join(runtime_args)
     runtime_limit, program_limit = _memory_limits()
 
+    version = re.fullmatch(r"Oort ([0-9][0-9A-Za-z.+-]*)", reference_versions.get("oort", ""))
     lines = [
         "# 基准结果（当前快照）",
         "",
         "> 本文件由 `benchmarks/report.py` 从机器可读结果生成，请勿手改数字。",
         "> 手工维护的只有 `benchmarks/history.json` 的历史里程碑元数据。",
-        f"> 快照日期：{date}  ",
-        f"> 提交：`{commit}`  ",
-        f"> 环境：{cpu} / {system} / Python {python_version}  ",
-        f"> 版本：Oort {_version()}",
+        f"> 快照日期（UTC）：{date}<br>",
+        f"> 提交：`{commit}`<br>",
+        f"> 环境：{cpu} / {system} / Python {python_version}<br>",
+        f"> 版本：Oort {version[1] if version else 'unknown'}",
         "",
         "本文件是 Oort **当前结果的唯一人工入口**。运行方式、统计规则与 profiling",
         "见 [README.md](README.md)；跨语言套件的 caveat 见",
         "[reference/README.md](reference/README.md)；长期趋势由 GitHub Actions 的",
         "benchmark 工作流维护。",
         "",
-        "生成命令：",
+        "完整采集和复验步骤见[基准说明](README.md#结果报告生成)。",
         "",
         "```bash",
+        "cargo build --manifest-path rust/Cargo.toml --locked --release --bin oort-vm",
         f"uv run --frozen pytest benchmarks/ -q --benchmark-json={benchmark_path}",
         f"uv run --frozen python benchmarks/reference/run.py --repeat {repeat} "
         f"{command_runtime} --json > {reference_path}",
@@ -412,12 +423,12 @@ def render(
     lines.extend(
         [
             "",
-            "第一切片数字保留用于对照，不作为当前性能承诺。每次后端/优化改动后，",
-            "应重新生成当前快照并在 `benchmarks/history.json` 追加里程碑。",
+            "里程碑保留最初的测量结果。当前快照可来自同一版本的后续复测。",
             "",
             "## 5. 维护规则",
             "",
-            "1. 在安静机器上运行上面的三条命令，确认 benchmark 结果校验通过；",
+            "1. 在安静机器上从同一干净提交采集两份数据。发布和异常复验步骤见"
+            "[基准说明](README.md#结果报告生成)。",
             "2. reference 必须跑**完整运行时集**（oort/oort-vm/oort-rust/python/node/ruby/lua）；"
             "跨语言表与头部生成命令都按输入 JSON 的运行时生成，漏跑会让对应行消失。"
             "oort-rust 是 spike（需先构建 rust/），startup 含 Python 包装器开销、不作原生对比；",
@@ -429,6 +440,9 @@ def render(
         ]
     )
     return "\n".join(lines)
+
+
+RESULTS = Path(__file__).with_name("RESULTS.md")
 
 
 def parse_args() -> argparse.Namespace:
@@ -443,7 +457,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path(__file__).with_name("RESULTS.md"),
+        default=RESULTS,
+    )
+    parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="Allow unverified measurements for a local report with a separate --output.",
     )
     parser.add_argument(
         "--check",
@@ -457,6 +476,14 @@ def main() -> int:
     args = parse_args()
     benchmark = _load(args.benchmark)
     reference = _load(args.reference)
+    error = _source_error(benchmark, reference)
+    if args.allow_dirty and args.output.resolve() == RESULTS.resolve():
+        raise SystemExit("--allow-dirty requires a separate --output, not benchmarks/RESULTS.md")
+    if error and not args.allow_dirty:
+        raise SystemExit(
+            f"{error}. Rerun both suites at the same clean commit. "
+            "For local experiments use --allow-dirty --output <local.md>."
+        )
     history = _load(args.history)
     text = render(
         benchmark,
@@ -465,6 +492,8 @@ def main() -> int:
         benchmark_path=args.benchmark.name,
         reference_path=args.reference.name,
     )
+    if args.allow_dirty:
+        text = "> **本地实验，不能用作发布快照。**\n\n" + text
     if args.check:
         current = args.output.read_text(encoding="utf-8") if args.output.exists() else ""
         if current == text:

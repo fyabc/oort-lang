@@ -26,7 +26,10 @@ PyPI API token。发布工作流是 [`.github/workflows/publish.yml`](https://gi
 
 1. 更新 `pyproject.toml` 与 `uv.lock` 的版本号；
 2. 把 `CHANGELOG.md` 的 `Unreleased` 收口到新版本；
-3. 重新生成 `benchmarks/RESULTS.md` 并追加 `benchmarks/history.json` 里程碑；
+3. 先提交候选版本，再按[基准采集步骤](https://github.com/fyabc/oort-lang/blob/main/benchmarks/README.md#结果报告生成)从同一干净提交测量两套数据。
+   若出现明显回退，按[复验步骤](https://github.com/fyabc/oort-lang/blob/main/benchmarks/README.md#回退复验)记录同机对照。
+   采集后追加 `benchmarks/history.json` 里程碑，生成 `benchmarks/RESULTS.md` 并运行 `--check`。
+   将里程碑和快照单独提交，发布前如有影响测量的改动就重新采集。
 4. 运行完整门禁：
 
 ```bash

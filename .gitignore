@@ -85,6 +85,7 @@ target/
 
 # Benchmark / profile artifacts.
 /benchmark.json
+/reference.json
 /baseline.json
 /current.json
 /profile.svg

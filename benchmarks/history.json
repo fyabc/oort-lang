@@ -69,6 +69,6 @@
     "fib_speedup": 2.17,
     "loop_ms": 93.89,
     "loop_speedup": 2.25,
-    "note": "泛型函数、类型化类与切片、类型推断解释、Rust 宿主接口与可选 GC。此表仍测 Python 动态 VM"
+    "note": "原发布快照的工作树含未提交修改。[同机交替复验](README.md#070-动态-vm-复验)未复现大幅回退"
   }
 ]

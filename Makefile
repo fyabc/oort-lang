@@ -19,16 +19,16 @@ benchmark: ## Run benchmarks
 	uv run pytest benchmarks/ -v
 
 benchmark-json: ## Run benchmarks and write benchmark.json
-	uv run pytest benchmarks/ --benchmark-json=benchmark.json -q
+	uv run --frozen pytest benchmarks/ --benchmark-json=benchmark.json -q
 
 benchmark-reference-json: ## Run manual cross-language benchmarks as reference.json
-	uv run python benchmarks/reference/run.py --repeat 5 --json > reference.json
+	uv run --frozen python benchmarks/reference/run.py --repeat 5 --runtime oort --runtime oort-vm --runtime oort-rust --runtime python --runtime node --runtime ruby --runtime lua --json > reference.json
 
 benchmark-report: ## Regenerate benchmarks/RESULTS.md from JSON inputs
-	uv run python benchmarks/report.py --benchmark benchmark.json --reference reference.json
+	uv run --frozen python benchmarks/report.py --benchmark benchmark.json --reference reference.json
 
 benchmark-report-check: ## Verify RESULTS.md matches the JSON inputs
-	uv run python benchmarks/report.py --benchmark benchmark.json --reference reference.json --check
+	uv run --frozen python benchmarks/report.py --benchmark benchmark.json --reference reference.json --check
 
 lint: ## Run linters
 	uv run ruff check src/ tests/ benchmarks/ scripts/

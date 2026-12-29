@@ -166,6 +166,20 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _commit_info() -> dict[str, str | bool]:
+    """Match pytest-benchmark's definition of dirty (tracked changes, including staged)."""
+    try:
+        head = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, stderr=subprocess.DEVNULL
+        ).strip()
+        status = subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], cwd=ROOT, check=False)
+    except (OSError, subprocess.CalledProcessError):
+        return {}
+    if status.returncode not in (0, 1):
+        return {}
+    return {"id": head, "dirty": bool(status.returncode)}
+
+
 def main() -> int:
     args = parse_args()
     overrides: dict[str, str] = {}
@@ -188,6 +202,7 @@ def main() -> int:
     if "empty" not in workload_names:
         workload_names = ["empty", *workload_names]
 
+    commit = _commit_info() if args.json else {}
     bases: dict[str, list[str]] = {}
     versions: dict[str, str] = {}
     for name in selected:
@@ -232,7 +247,10 @@ def main() -> int:
         return numerator / denominator
 
     if args.json:
+        if commit != _commit_info():
+            commit = {}  # The measurements cannot be attributed to a single checkout.
         payload = {
+            "commit_info": commit,
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "repeat": args.repeat,
             "warmup": args.warmup,
