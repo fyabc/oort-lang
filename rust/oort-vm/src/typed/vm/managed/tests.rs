@@ -5,6 +5,7 @@ use crate::ExecutionStats;
 mod globals;
 mod lists;
 mod nominal;
+mod objects;
 mod snapshots;
 mod sorting;
 
@@ -250,6 +251,8 @@ fn repeat(m: &TypedModule, managed: bool, cyclic: bool) -> TResult<()> {
 #[test]
 #[ignore = "run scripts/check_vm_roots.py"]
 fn repeated_cycles() -> TResult<()> {
+    #[cfg(feature = "gc-lab-heap")]
+    eprintln!("typed test register: {} B", std::mem::size_of::<T>());
     for cyclic in [true, false] {
         let m = load(if cyclic { "cycle.obc" } else { "broken.obc" })?;
         for managed in [true, false] {

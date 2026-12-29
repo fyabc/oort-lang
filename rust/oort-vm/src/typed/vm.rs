@@ -118,6 +118,13 @@ impl FramePool {
 
     fn guard_argument(&self, expected: &TypedType, value: &TypedValue) -> TResult<()> {
         #[cfg(test)]
+        if let TypedValue::GcObject(id) | TypedValue::GcBound(_, id) = value {
+            self.gc
+                .as_ref()
+                .ok_or("managed object outside a managed VM")?
+                .instance(*id)?;
+        }
+        #[cfg(test)]
         if let TypedValue::GcAdt(id) = value {
             let gc = self.gc.as_ref().ok_or("managed ADT outside a managed VM")?;
             let (actual, _, _) = gc.adt(*id)?;
@@ -1289,19 +1296,23 @@ fn call<const TRACE: bool>(
             log.native(*native, arguments);
         }
     });
+    let mut call_bound = |receiver, index| {
+        let mut args = Vec::with_capacity(arguments.len() + 1);
+        args.push(receiver);
+        args.extend_from_slice(arguments);
+        call::<TRACE>(
+            functions,
+            globals,
+            adt_decls,
+            run,
+            TypedValue::Function(index),
+            &args,
+        )
+    };
     match callee {
-        TypedValue::Bound(obj, index) => {
-            let mut args = vec![TypedValue::Object(obj)];
-            args.extend_from_slice(arguments);
-            call::<TRACE>(
-                functions,
-                globals,
-                adt_decls,
-                run,
-                TypedValue::Function(index),
-                &args,
-            )
-        }
+        TypedValue::Bound(obj, index) => call_bound(TypedValue::Object(obj), index),
+        #[cfg(test)]
+        TypedValue::GcBound(index, id) => call_bound(TypedValue::GcObject(id), index as usize),
         TypedValue::Native(TypedNative::New) => {
             let [TypedValue::Str(name), pairs @ ..] = arguments else {
                 return Err("invalid typed object constructor".into());
@@ -1314,6 +1325,10 @@ fn call<const TRACE: bool>(
                 methods.insert(key.clone(), *index);
             }
             run.meter.record(|s| s.allocations.objects += 1);
+            #[cfg(test)]
+            if let Some(gc) = &mut run.pool.gc {
+                return gc.new_object(name.clone(), methods);
+            }
             let object = guest_alloc!(
                 "typed.object",
                 TypedValue::Object(Rc::new(TypedObject {
@@ -1326,12 +1341,20 @@ fn call<const TRACE: bool>(
             Ok(object)
         }
         TypedValue::Native(TypedNative::Bind) => {
+            #[cfg(test)]
+            if let [TypedValue::GcObject(id), TypedValue::Function(index)] = arguments {
+                return run.pool.managed().bind(*id, *index);
+            }
             let [TypedValue::Object(obj), TypedValue::Function(index)] = arguments else {
                 return Err("invalid typed method binding".into());
             };
             Ok(TypedValue::Bound(obj.clone(), *index))
         }
         TypedValue::Native(TypedNative::Get) => {
+            #[cfg(test)]
+            if let [TypedValue::GcObject(id), TypedValue::Str(name)] = arguments {
+                return run.pool.managed().get_field(*id, name);
+            }
             let [TypedValue::Object(obj), TypedValue::Str(name)] = arguments else {
                 return Err("invalid typed member access".into());
             };
@@ -1347,6 +1370,15 @@ fn call<const TRACE: bool>(
             Ok(TypedValue::Bound(obj.clone(), *index))
         }
         TypedValue::Native(TypedNative::Set) => {
+            #[cfg(test)]
+            if let [TypedValue::GcObject(id), TypedValue::Str(name), value] = arguments {
+                run.pool
+                    .gc
+                    .as_mut()
+                    .expect("managed object")
+                    .set_field(*id, name, value)?;
+                return Ok(TypedValue::Unit);
+            }
             let [TypedValue::Object(obj), TypedValue::Str(name), value] = arguments else {
                 return Err("invalid typed slot assignment".into());
             };

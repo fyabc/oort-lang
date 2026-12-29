@@ -1,6 +1,8 @@
 //! Single-store heap. Only handles travel between frames. Marking is iterative.
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
+#[cfg(test)]
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::roots::{Roots, Value};
@@ -28,6 +30,35 @@ pub enum Fault {
     Boundary(String),
 }
 pub type Result<T> = std::result::Result<T, Fault>;
+
+// The real typed VM stores function indices, not guest method objects.
+// Only initialized fields contribute edges. Slot indices survive overwrites.
+#[cfg(test)]
+#[allow(dead_code)] // The standalone lab uses Class/Method instead.
+#[derive(Debug)]
+pub struct Instance {
+    pub name: Rc<str>,
+    pub methods: HashMap<Rc<str>, usize>,
+    indices: HashMap<Rc<str>, usize>,
+    fields: Vec<Value>,
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+impl Instance {
+    pub fn new(name: Rc<str>, methods: HashMap<Rc<str>, usize>) -> Self {
+        Self {
+            name,
+            methods,
+            indices: HashMap::new(),
+            fields: Vec::new(),
+        }
+    }
+
+    pub fn field(&self, name: &str) -> Option<Value> {
+        self.indices.get(name).map(|&i| self.fields[i])
+    }
+}
 
 /// The subset exercised by Design 22. A scalar is never an edge.
 #[derive(Debug)]
@@ -60,6 +91,12 @@ pub enum Object {
         tag: u16,
         payload: Vec<Value>,
     },
+    #[cfg(test)]
+    #[allow(dead_code)]
+    Instance(Box<Instance>),
+    #[cfg(test)]
+    #[allow(dead_code)]
+    Text(Rc<str>),
     Class {
         methods: Vec<Value>,
     },
@@ -96,6 +133,10 @@ impl Object {
             Self::Slice(_) => "slice",
             Self::Iterator { .. } => "iterator",
             Self::Adt { .. } => "adt",
+            #[cfg(test)]
+            Self::Instance(_) => "instance",
+            #[cfg(test)]
+            Self::Text(_) => "text",
             Self::Class { .. } => "class",
             Self::Method { .. } => "method",
             Self::Cell(_) => "cell",
@@ -110,6 +151,10 @@ impl Object {
             Self::Slice(_) | Self::Big(_) => ("", &[], None),
             Self::Iterator { items, .. } => ("snapshot", items, None),
             Self::Adt { payload, .. } => ("payload", payload, None),
+            #[cfg(test)]
+            Self::Instance(obj) => ("slot", &obj.fields, None),
+            #[cfg(test)]
+            Self::Text(_) => ("", &[][..], None),
             Self::Class { methods } => ("method", methods, None),
             Self::Method { owner } => ("", &[][..], Some(("defining_type", *owner))),
             Self::Cell(value) => ("contents", std::slice::from_ref(value), None),
@@ -271,6 +316,26 @@ impl Heap {
         self.validate(&obj)?;
         let index = usize::from(self.layout == Layout::Split && typed);
         Ok(self.arenas[index].insert(obj))
+    }
+
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub fn set_field(&mut self, id: Id, name: &Rc<str>, value: Value) -> Result<()> {
+        let arena = self.check(id)?;
+        if let Some(child) = value.reference() {
+            self.check(child)?;
+        }
+        let Some(Object::Instance(obj)) = self.arenas[arena].slots[id.slot].object.as_deref_mut()
+        else {
+            return Err(Fault::Guest("instance expected"));
+        };
+        if let Some(&i) = obj.indices.get(name) {
+            obj.fields[i] = value;
+        } else {
+            obj.indices.insert(name.clone(), obj.fields.len());
+            obj.fields.push(value);
+        }
+        Ok(())
     }
 
     // The call lab checks the contract first. Keep handle validation here,

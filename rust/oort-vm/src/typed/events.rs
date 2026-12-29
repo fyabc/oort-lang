@@ -44,7 +44,8 @@ impl Ids {
             Cell(v) => ("cell", self.id(v)),
             Closure(v) => ("closure", self.id(v)),
             #[cfg(test)]
-            GcCell(_) | GcClosure(_) | GcList(_) | GcIterator(_) | GcAdt(_) => {
+            GcCell(_) | GcClosure(_) | GcList(_) | GcIterator(_) | GcAdt(_) | GcObject(_)
+            | GcBound(..) => {
                 unreachable!("managed fixtures use no event recorder")
             }
             Bound(v, index) => {

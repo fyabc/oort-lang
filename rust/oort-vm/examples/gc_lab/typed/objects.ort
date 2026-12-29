@@ -1,0 +1,76 @@
+#lang oort-core
+def zero() -> Int { 0 }
+class Counter {
+    var data: List[Int]
+    var hook: () -> Int = zero
+    def __init__(n: Int) { this.data = [n] }
+    def read() -> Int { this.data[0] }
+    def divide(n: Int) -> Int { this.hook() // n }
+    def bump() -> Int {
+        this.data[0] = this.data[0] + 1
+        this.read()
+    }
+}
+class Double < Counter {
+    def __init__(n: Int) { super.__init__(n) }
+    def read() -> Int { super.read() * 2 }
+}
+def make(n: Int) -> Counter { Counter(n) }
+def method(n: Int) -> () -> Int {
+    val c: Counter = Double(n)
+    c.bump
+}
+def bind(c: Counter) -> () -> Int { c.bump }
+def apply(f: () -> Int) -> Int { f() }
+def read(c: Counter) -> Int { c.read() }
+def replace(c: Counter, n: Int) -> Unit { c.data = [n] }
+def connect(c: Counter, other: Counter) -> Unit { c.hook = other.bump }
+def reset(c: Counter) -> Unit { c.hook = zero }
+def run(c: Counter) -> Int { c.hook() }
+def ring() -> Counter {
+    val c = Counter(7)
+    connect(c, c)
+    c
+}
+class Gate {
+    var value: Int
+    var hook: () -> Int = zero
+    def __init__(n: Int) {
+        this.value = n
+        this.hook = this.read
+        this.value = 6 // n
+    }
+    def read() -> Int { this.value }
+}
+def build(n: Int) -> Int { Gate(n).hook() }
+def broken(c: Counter, n: Int) -> Int { c.divide(n) }
+def save(c: Counter) -> List[() -> Int] { [c.bump, c.read] }
+def replay(fs: List[() -> Int]) -> Int { fs[0]() + fs[1]() }
+class Link {
+    var next: Link
+    var value: Int
+    def __init__(n: Int) {
+        this.value = n
+        this.next = this
+    }
+}
+def pair(n: Int) -> Link {
+    val a = Link(n)
+    val b = Link(n + 1)
+    a.next = b
+    b.next = a
+    a
+}
+def total(a: Link) -> Int { a.value + a.next.value }
+def cut(a: Link) -> Unit { a.next = a }
+def enclose(f: () -> Int) -> () -> Int { do() -> Int { f() } }
+def wrap(c: Counter) -> Unit { c.hook = enclose(c.bump) }
+def inlineWrap(c: Counter) -> Unit {
+    val f = c.bump
+    c.hook = do() -> Int { f() }
+}
+def probe() -> Int {
+    val f = method(4)
+    apply(f) + apply(f)
+}
+probe()

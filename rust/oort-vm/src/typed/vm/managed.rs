@@ -1,14 +1,24 @@
 //! Test-only storage for the ordinary typed dispatch loop. Registers carry
-//! non-owning IDs. Only the Store owns closure snapshots, cells, lists, iterators and ADTs.
+//! non-owning IDs. The Store owns all traced objects.
 use super::*;
 use crate::typed::call_lab::{
-    heap::{Fault, Id, Object},
+    heap::{Fault, Id, Instance, Object},
     roots::{GlobalSlots, Kind, Scope, Value as V},
     store::Store,
 };
 use TypedValue as T;
 
 mod tests;
+
+// Indices here are internal to a single test run, never serialized. The
+// same allowlist governs both global lookup and closure snapshots.
+const NATIVES: &[TypedNative] = &[
+    TypedNative::Sorted,
+    TypedNative::New,
+    TypedNative::Get,
+    TypedNative::Set,
+    TypedNative::Bind,
+];
 
 pub(super) struct Gc {
     store: Store,
@@ -60,6 +70,7 @@ fn supported_type(ty: &TypedType) -> bool {
         | TypedType::Bool
         | TypedType::Unit
         | TypedType::Function
+        | TypedType::Object
         | TypedType::Iterator => true,
         _ => false,
     }
@@ -84,7 +95,15 @@ impl TypedVm {
         }
         for resolved in vm.functions.iter().chain([&vm.main]) {
             let p = &resolved.proto;
-            for ty in p.types.iter().chain(&p.param_types).chain([&p.ret_type]) {
+            // Object lowering uses string constants for class and slot names.
+            // Do not admit string parameters, results or nested string types.
+            for ty in p
+                .types
+                .iter()
+                .filter(|ty| **ty != TypedType::String)
+                .chain(&p.param_types)
+                .chain([&p.ret_type])
+            {
                 if !supported_type(ty) {
                     return Err(format!("unsupported typed GC type {ty:?} in {}", p.name));
                 }
@@ -96,13 +115,11 @@ impl TypedVm {
                         let name = global_name(p, bx)?;
                         declared.contains(name)
                             || (word >> 24 == LOAD_G
-                                && matches!(
-                                    vm.globals.lookup(name),
-                                    Some(
-                                        GlobalSlot::Function(_)
-                                            | GlobalSlot::Native(TypedNative::Sorted)
-                                    )
-                                ))
+                                && match vm.globals.lookup(name) {
+                                    Some(GlobalSlot::Function(_)) => true,
+                                    Some(GlobalSlot::Native(native)) => NATIVES.contains(&native),
+                                    _ => false,
+                                })
                     }
                     LOAD_K => matches!(
                         p.constants.get(bx),
@@ -111,6 +128,7 @@ impl TypedVm {
                                 | Constant::Bool(_)
                                 | Constant::Int(_)
                                 | Constant::BigInt(_)
+                                | Constant::Str(_)
                         )
                     ),
                     NEW_ADT | ADT_TAG | ADT_FIELD | NEW_LIST | GET_ITEM | SET_ITEM | SLICE
@@ -145,9 +163,13 @@ impl TypedVm {
 // Only IDs are roots. Scalars in the interpreter already own their data.
 fn root(v: &T) -> V {
     match v {
-        T::GcClosure(id) | T::GcCell(id) | T::GcList(id) | T::GcIterator(id) | T::GcAdt(id) => {
-            V::Ref(*id)
-        }
+        T::GcClosure(id)
+        | T::GcCell(id)
+        | T::GcList(id)
+        | T::GcIterator(id)
+        | T::GcAdt(id)
+        | T::GcObject(id) => V::Ref(*id),
+        T::GcBound(index, id) => V::Bound(*index, *id),
         _ => V::Unit,
     }
 }
@@ -166,6 +188,8 @@ impl Gc {
                     | T::GcClosure(_)
                     | T::GcList(_)
                     | T::GcAdt(_)
+                    | T::GcObject(_)
+                    | T::GcBound(..)
             )
         }) {
             return Err("unsupported argument in managed frame".into());
@@ -242,12 +266,27 @@ impl Gc {
                 }
             },
             T::Function(i) => V::Function(*i),
-            // An inline key closure captures the register holding sorted.
-            T::Native(TypedNative::Sorted) => V::NativeSorted,
-            T::GcClosure(id) | T::GcCell(id) | T::GcList(id) | T::GcIterator(id) | T::GcAdt(id) => {
-                V::Ref(*id)
+            // MK_CLOSURE copies the entire frame, including any temporary
+            // member names and object helpers left by an earlier lookup.
+            T::Native(native) => V::Native(
+                NATIVES
+                    .iter()
+                    .position(|n| n == native)
+                    .ok_or("unsupported native in typed GC snapshot")?,
+            ),
+            T::Str(name) => {
+                let id = self
+                    .store
+                    .alloc(Object::Text(name.clone()))
+                    .map_err(fault)?;
+                self.store.slots().push(V::Ref(id));
+                V::Ref(id)
             }
-            _ => return Err("unsupported value in typed GC snapshot".into()),
+            // Preserve both parts of a bound method when storing it.
+            _ => match root(v) {
+                V::Unit => return Err("unsupported value in typed GC snapshot".into()),
+                handle => handle,
+            },
         })
     }
 
@@ -257,13 +296,19 @@ impl Gc {
             V::Bool(b) => T::Bool(b),
             V::Int(i) => T::Int(i.into()),
             V::Function(i) => T::Function(i),
-            V::NativeSorted => T::Native(TypedNative::Sorted),
+            V::Native(index) => T::Native(*NATIVES.get(index).ok_or("invalid typed GC native")?),
+            V::Bound(index, receiver) => {
+                self.instance(receiver)?;
+                T::GcBound(index, receiver)
+            }
             V::Big(id) | V::Ref(id) => match self.store.heap.get(id).map_err(fault)? {
                 Object::Big(n) => T::Int(n.clone()),
+                Object::Text(s) => T::Str(s.clone()),
                 Object::Closure { .. } => T::GcClosure(id),
                 Object::Cell(_) => T::GcCell(id),
                 Object::List(_) => T::GcList(id),
                 Object::Adt { .. } => T::GcAdt(id),
+                Object::Instance(_) => T::GcObject(id),
                 Object::Iterator { .. } => T::GcIterator(id),
                 _ => return Err("unsupported typed GC object".into()),
             },
@@ -275,6 +320,50 @@ impl Gc {
     // through the final allocation, including when fields share a handle.
     fn encode_fields(&mut self, items: &[T]) -> TResult<Vec<V>> {
         items.iter().map(|v| self.encode(v)).collect()
+    }
+
+    pub(super) fn new_object(
+        &mut self,
+        name: Rc<str>,
+        methods: HashMap<Rc<str>, usize>,
+    ) -> TResult<T> {
+        let obj = Instance::new(name, methods);
+        self.store
+            .alloc(Object::Instance(Box::new(obj)))
+            .map(T::GcObject)
+            .map_err(fault)
+    }
+
+    pub(super) fn instance(&self, id: Id) -> TResult<&Instance> {
+        match self.store.heap.get(id).map_err(fault)? {
+            Object::Instance(object) => Ok(object),
+            _ => Err("expected managed instance".into()),
+        }
+    }
+
+    pub(super) fn bind(&self, id: Id, index: usize) -> TResult<T> {
+        self.instance(id)?;
+        let index = u32::try_from(index).map_err(|_| "method index out of range")?;
+        Ok(T::GcBound(index, id))
+    }
+
+    pub(super) fn get_field(&self, id: Id, name: &str) -> TResult<T> {
+        let object = self.instance(id)?;
+        if let Some(value) = object.field(name) {
+            return self.decode(value);
+        }
+        let index = object
+            .methods
+            .get(name)
+            .ok_or_else(|| format!("uninitialized slot '{name}'"))?;
+        self.bind(id, *index)
+    }
+
+    pub(super) fn set_field(&mut self, id: Id, name: &Rc<str>, value: &T) -> TResult<()> {
+        // Encoding can collect. The caller's published registers protect
+        // both operands. Recheck the handles before changing the old field.
+        let field = self.encode(value)?;
+        self.store.heap.set_field(id, name, field).map_err(fault)
     }
 
     pub(super) fn new_adt(&mut self, ty: TypedType, tag: u16, fields: &[T]) -> TResult<T> {

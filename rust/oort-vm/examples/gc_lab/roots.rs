@@ -22,7 +22,10 @@ pub enum Value {
     Function(usize),
     #[cfg(test)]
     #[allow(dead_code)] // Only the typed VM captures a native in a closure snapshot.
-    NativeSorted,
+    Native(usize),
+    #[cfg(test)]
+    #[allow(dead_code)] // Linked function index and receiver, inline as in the typed VM.
+    Bound(u32, Id),
     #[allow(dead_code)]
     Bool(bool),
     Ref(Id),
@@ -31,6 +34,8 @@ pub enum Value {
 impl Value {
     pub fn reference(self) -> Option<Id> {
         match self {
+            #[cfg(test)]
+            Self::Bound(_, id) => Some(id),
             Self::Ref(id) | Self::Big(id) => Some(id),
             _ => None,
         }

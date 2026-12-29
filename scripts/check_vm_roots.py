@@ -86,7 +86,7 @@ def compile_managed_cases(work: Path) -> None:
     assert broken != cycle
     compile_to_linked_bundle(cycle, work / "cycle.obc")
     compile_to_linked_bundle(broken, work / "broken.obc")
-    for name in ("closures", "globals", "lists", "snapshots", "sorting", "nominal"):
+    for name in ("closures", "globals", "lists", "snapshots", "sorting", "nominal", "objects"):
         compile_files_to_bundle(fixtures / f"{name}.ort", work / f"{name}.obc")
     compile_to_linked_bundle(
         "#lang oort-core\ndef unused(xs: List[String]) -> List[String] { xs }\n1\n",

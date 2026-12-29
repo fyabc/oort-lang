@@ -51,6 +51,11 @@ pub(crate) enum TypedValue {
     GcIterator(super::call_lab::heap::Id),
     #[cfg(test)]
     GcAdt(super::call_lab::heap::Id),
+    #[cfg(test)]
+    GcObject(super::call_lab::heap::Id),
+    #[cfg(test)]
+    // The linked function index is metadata. Only the receiver is traced.
+    GcBound(u32, super::call_lab::heap::Id),
     Cell(Rc<RefCell<TypedValue>>),
     Native(TypedNative),
 }
@@ -102,7 +107,7 @@ impl TypedIterator {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TypedNative {
     Print,
     Len,
@@ -163,13 +168,17 @@ pub(crate) fn display_typed(value: &TypedValue) -> String {
             }
         }
         #[cfg(test)]
-        TypedValue::GcClosure(_) | TypedValue::GcCell(_) => "<function>".into(),
+        TypedValue::GcClosure(_) | TypedValue::GcCell(_) | TypedValue::GcBound(..) => {
+            "<function>".into()
+        }
         #[cfg(test)]
         TypedValue::GcList(id) => format!("<managed list {id}>"),
         #[cfg(test)]
         TypedValue::GcIterator(id) => format!("<managed iterator {id}>"),
         #[cfg(test)]
         TypedValue::GcAdt(id) => format!("<managed ADT {id}>"),
+        #[cfg(test)]
+        TypedValue::GcObject(id) => format!("<managed object {id}>"),
         TypedValue::Iterator(_) => "<iterator>".into(),
         TypedValue::Object(obj) => format!("<{} object>", obj.name),
         TypedValue::Bound(..)
@@ -778,7 +787,10 @@ pub(crate) fn guard(expected: &TypedType, value: &TypedValue) -> TResult<()> {
     #[cfg(test)]
     if matches!(
         (expected, value),
-        (TypedType::Function, TypedValue::GcClosure(_))
+        (
+            TypedType::Function,
+            TypedValue::GcClosure(_) | TypedValue::GcBound(..)
+        ) | (TypedType::Object, TypedValue::GcObject(_))
             | (TypedType::List(_), TypedValue::GcList(_))
             | (TypedType::Iterator, TypedValue::GcIterator(_))
     ) {
