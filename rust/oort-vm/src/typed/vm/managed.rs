@@ -10,6 +10,7 @@ use TypedValue as T;
 
 #[cfg(feature = "typed-gc")]
 mod host;
+mod output;
 #[cfg(test)]
 mod tests;
 
@@ -21,12 +22,14 @@ const NATIVES: &[TypedNative] = &[
     TypedNative::Get,
     TypedNative::Set,
     TypedNative::Bind,
-    #[cfg(all(feature = "typed-gc", feature = "python"))]
+    #[cfg(feature = "typed-gc")]
     TypedNative::Print,
 ];
 
 pub(in crate::typed) struct Gc {
     store: Store,
+    #[cfg(all(feature = "typed-gc", feature = "python"))]
+    pub(super) python_print: bool,
     #[cfg(test)]
     omit_return: bool,
     #[cfg(test)]
@@ -128,30 +131,38 @@ impl TypedVm {
         }))
     }
 
-    // Trusted compiler output only. Reject the entire module before main,
-    // including unused functions. Only sorted may call back into the VM.
+    #[cfg(feature = "typed-gc")]
+    pub(crate) fn program_gc(module: &TypedModule, policy: GcPolicy) -> TResult<Self> {
+        Self::create(module, false).enable_gc(policy, None)
+    }
+
     fn prepare_gc(
         module: &TypedModule,
         policy: GcPolicy,
         print: Option<fn(&str) -> TResult<()>>,
     ) -> TResult<Self> {
-        let mut vm = Self::create(module, print.is_none());
-        if let Some(print) = print {
-            Rc::get_mut(&mut vm.globals).unwrap().print = print;
-        }
+        Self::create(module, print.is_none()).enable_gc(policy, print)
+    }
+
+    // Validate all functions before main, including unused ones.
+    fn enable_gc(
+        mut self,
+        policy: GcPolicy,
+        python_print: Option<fn(&str) -> TResult<()>>,
+    ) -> TResult<Self> {
         // The compiler emits the first STORE_G in main. Discover names
         // without installing values: an early LOAD_G must still fail.
         let mut declared = std::collections::HashSet::new();
-        for &word in &module.main.code {
+        for &word in &self.main.proto.code {
             if word >> 24 == STORE_G {
-                let name = global_name(&module.main, (word & 0xffff) as usize)?;
-                if vm.globals.lookup(name).is_some() {
+                let name = global_name(&self.main.proto, (word & 0xffff) as usize)?;
+                if self.globals.lookup(name).is_some() {
                     return Err(format!("unsupported typed GC global shadowing '{name}'"));
                 }
                 declared.insert(name);
             }
         }
-        for resolved in vm.functions.iter().chain([&vm.main]) {
+        for resolved in self.functions.iter().chain([&self.main]) {
             let p = &resolved.proto;
             // Object lowering uses string constants for class and slot names.
             // Do not admit string parameters, results or nested string types.
@@ -173,7 +184,7 @@ impl TypedVm {
                         let name = global_name(p, bx)?;
                         declared.contains(name)
                             || (word >> 24 == LOAD_G
-                                && match vm.globals.lookup(name) {
+                                && match self.globals.lookup(name) {
                                     Some(GlobalSlot::Function(_)) => true,
                                     Some(GlobalSlot::Native(native)) => NATIVES.contains(&native),
                                     _ => false,
@@ -205,10 +216,17 @@ impl TypedVm {
                 }
             }
         }
-        let mut store = Store::with_policy(policy, Layout::Shared);
-        store.roots.instance = Some(vm.globals.clone());
-        vm.pool.gc = Some(Box::new(Gc::new(store)));
-        Ok(vm)
+        let mut gc = Gc::new(Store::with_policy(policy, Layout::Shared));
+        if let Some(print) = python_print {
+            Rc::get_mut(&mut self.globals).unwrap().print = print;
+            #[cfg(all(feature = "typed-gc", feature = "python"))]
+            {
+                gc.python_print = true;
+            }
+        }
+        gc.store.roots.instance = Some(self.globals.clone());
+        self.pool.gc = Some(Box::new(gc));
+        Ok(self)
     }
 }
 
@@ -230,6 +248,8 @@ impl Gc {
     fn new(store: Store) -> Self {
         Self {
             store,
+            #[cfg(all(feature = "typed-gc", feature = "python"))]
+            python_print: false,
             #[cfg(test)]
             omit_return: false,
             #[cfg(test)]

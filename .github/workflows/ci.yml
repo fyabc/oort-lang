@@ -108,6 +108,7 @@ jobs:
         run: |
           uv run --frozen python scripts/check_vm_roots.py
           uv run --frozen python scripts/check_vm_roots.py --gc-host
+          uv run --frozen python scripts/check_gc_programs.py
           uv run --frozen python scripts/check_python_roots.py
 
       - name: Differential fuzzing (bounded smoke test)

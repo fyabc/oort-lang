@@ -146,6 +146,18 @@ impl Program {
         }
     }
 
+    /// Run one trusted typed program on an isolated tracing heap.
+    /// Uses CLI output and error conventions. Unsupported modules fail before main.
+    #[cfg(feature = "typed-gc")]
+    pub fn run_with_gc(self, policy: GcPolicy, trace: bool) -> Result<String, String> {
+        let Code::Typed(module) = self.0 else {
+            return Err("error: typed GC requires typed bytecode".into());
+        };
+        let mut vm = typed::TypedVm::program_gc(&module, policy)?;
+        vm.set_trace(trace);
+        vm.run_main(&mut ()).map(|value| vm::display(&value))
+    }
+
     /// Run with CLI stdout/trace semantics and format the final value.
     pub fn run(self, trace: bool) -> Result<String, String> {
         let result = match self.0 {

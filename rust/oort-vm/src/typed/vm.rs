@@ -100,6 +100,20 @@ impl FramePool {
         })
     }
 
+    fn display(&self, value: &TypedValue, _decls: &[TypedAdtDecl]) -> TResult<String> {
+        #[cfg(any(test, feature = "typed-gc"))]
+        if let Some(gc) = &self.gc {
+            return gc.display(value, _decls);
+        }
+        Ok(display_typed(value))
+    }
+
+    fn trace_value(&self, value: &TypedValue, decls: &[TypedAdtDecl]) -> String {
+        // A diagnostic must not change the instruction that fails.
+        self.display(value, decls)
+            .unwrap_or_else(|e| format!("<{e}>"))
+    }
+
     fn read(&self, slot: &TypedValue) -> TResult<TypedValue> {
         #[cfg(any(test, feature = "typed-gc"))]
         if let TypedValue::GcCell(id) = slot {
@@ -583,7 +597,13 @@ impl TypedVm {
     }
 
     pub fn run_main(&mut self, meter: &mut impl Meter) -> TResult<Value> {
-        self.execute_main(meter).and_then(to_value)
+        let result = self.execute_main(meter)?;
+        #[cfg(any(test, feature = "typed-gc"))]
+        if let Some(gc) = &self.pool.gc {
+            // No guest allocation or poll between frame exit and the owned copy.
+            return gc.main_result(&result, &self.adt_decls);
+        }
+        to_value(result)
     }
 
     fn execute_main(&mut self, meter: &mut impl Meter) -> TResult<TypedValue> {
@@ -1148,7 +1168,10 @@ fn execute_frame<const TRACE: bool>(
                     let mut text = trace_text(proto, pc, op, a, b, c, bx);
                     if let Some(dest) = trace_dest(op, a, c) {
                         if let Some(value) = registers.get(dest) {
-                            text.push_str(&format!(" -> R{dest}={}", display_typed(value)));
+                            text.push_str(&format!(
+                                " -> R{dest}={}",
+                                run.pool.trace_value(value, adt_decls)
+                            ));
                         }
                     }
                     eprintln!("{text}");
@@ -1167,7 +1190,7 @@ fn execute_frame<const TRACE: bool>(
                     eprintln!(
                         "{} -> ret {}",
                         trace_text(proto, pc, op, a, b, c, bx),
-                        display_typed(&value)
+                        run.pool.trace_value(&value, adt_decls)
                     );
                 }
                 return Ok(value);
@@ -1391,13 +1414,18 @@ fn call<const TRACE: bool>(
         }
         TypedValue::Native(TypedNative::Print) => {
             #[cfg(all(feature = "typed-gc", feature = "python"))]
-            if run.pool.gc.is_some() && !arguments.iter().all(|v| matches!(v, TypedValue::Int(_))) {
+            if run.pool.gc.as_ref().is_some_and(|gc| gc.python_print)
+                && !arguments.iter().all(|v| matches!(v, TypedValue::Int(_)))
+            {
                 return Err("managed Python print supports only Int".into());
             }
-            let parts: Vec<String> = arguments.iter().map(display_typed).collect();
+            let parts = arguments
+                .iter()
+                .map(|value| run.pool.display(value, adt_decls))
+                .collect::<TResult<Vec<_>>>()?;
             let printed = (globals.print)(&parts.join(" "));
             #[cfg(all(feature = "typed-gc", feature = "python"))]
-            if let Some(gc) = &mut run.pool.gc {
+            if let Some(gc) = run.pool.gc.as_mut().filter(|gc| gc.python_print) {
                 // The caller's published registers still protect the operands,
                 // including when the Python callback raised an exception.
                 gc.host_poll()?;

@@ -174,7 +174,7 @@ pub(crate) fn display_typed(value: &TypedValue) -> String {
         #[cfg(any(test, feature = "typed-gc"))]
         TypedValue::GcList(id) => format!("<managed list {id}>"),
         #[cfg(any(test, feature = "typed-gc"))]
-        TypedValue::GcIterator(id) => format!("<managed iterator {id}>"),
+        TypedValue::GcIterator(_) => "<iterator>".into(),
         #[cfg(any(test, feature = "typed-gc"))]
         TypedValue::GcAdt(id) => format!("<managed ADT {id}>"),
         #[cfg(any(test, feature = "typed-gc"))]

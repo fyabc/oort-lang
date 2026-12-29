@@ -39,6 +39,17 @@ Python typed VM 使用装箱的 Oort 对象。Rust typed VM 的 `TypedValue` 直
 `Rc` 与 `RefCell`。集合与字典目前用向量和线性查找。具体布局见
 `rust/oort-vm/src/typed/value.rs`，它可以在不改变可观察语义的前提下调整。
 
+## 用 GC 运行完整程序
+
+启用 Cargo 特性 `typed-gc` 后，`Program::run_with_gc(policy, trace)` 可在独立堆上运行一份可信的 typed 程序。它沿用命令行的打印和报错格式，成功时返回最终值的显示文本。`Program::run` 和常规 `oort-vm` 仍使用 `Rc`。在仓库根目录复测枚举输出的命令如下。
+
+```bash
+uv run --frozen python scripts/compile_obc.py --bundle examples/08_core/08_03_adt_match.ort -o rust/target/shape.obc
+cargo run --manifest-path rust/Cargo.toml --locked --features typed-gc --example gc_program -- stress rust/target/shape.obc
+```
+
+`stress` 在安全点强制收集，换成 `auto` 可按对象数自动回收。在文件名后加 `--trace` 查看指令。最后一行程序输出应为 `Circle(1)`，主函数的返回值另报 `value: null`。支持范围和失败案例见[完整程序对照](../design/22-gc-roots-safepoints.md#13-完整程序的输出返回值和异常)。
+
 ## Rust 宿主调用
 
 `rust/oort-vm` 同时构建 `oort_vm` 库和 `oort-vm` 命令行工具。宿主可以直接链接
@@ -226,7 +237,7 @@ uv run --frozen python -m pytest tests/integration/test_boundary.py -q
   Set、Dict 和 ADT，任意精度 Int 保持精度。ADT 类型通过 proto 类型槽与前端的
   `adt_runtime_name` 对应，保留模块来源和泛型实参。对象侧只能持有并回传 ADT。
 - **错误与输出**。参数错误指向动态调用点，core 执行错误按模块 id 和行列映射回源码。
-  经 B3 调用的 core 函数使用 Python 输出流。纯 Rust 宿主仍禁用内置 `print`。
+  经 B3 调用的 core 函数使用 Python 输出流。Rust 的 `Module` 嵌入接口仍禁用内置 `print`。
   初始化或执行失败不会切换到另一个 VM 重试，避免重复副作用。
 - **重入**。PyO3 适配器从读取参数到构造完返回值都拒绝再次调用同一实例的导出函数，
   报 `RuntimeError("reentrant core call")`。回调可以调用其他实例。外层调用成功或失败后

@@ -66,6 +66,8 @@ Program::run
 
 `--link` 接受根模块和依赖的独立 typed artifact。`--bundle` 产生的是已链接结果。两条路可以交叉检查链接器。Rust CLI 把程序的 `print` 写到 stdout，把最终值和可选的 `--trace` 写到 stderr。
 
+[GC 完整程序示例](10-typed-backend.md#用-gc-运行完整程序)从 `examples/gc_program.rs` 调用 `Program::run_with_gc`，预检后也进入 `TypedVm::run_main`。若枚举能匹配却显示不对，检查 `typed/vm/managed/output.rs` 如何把声明编号、构造器编号和字段还原为显示值。
+
 ### 动态路径的最短练习
 
 在仓库根目录构建一次 Rust CLI，从最短的 `print` 调用开始。以下命令分别验证默认 Python VM 和 Rust 动态 VM。

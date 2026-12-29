@@ -18,11 +18,15 @@ test = true
 name = "gc_host"
 required-features = ["typed-gc"]
 
+[[example]]
+name = "gc_program"
+required-features = ["typed-gc"]
+
 [features]
 python = ["dep:pyo3"]
 # gc_lab example and call lab tests only. Keep counters out of timing runs.
 gc-lab-heap = []
-# Explicit, manual collection for trusted integer-only Rust host calls.
+# Opt-in tracing heap for trusted typed programs and host calls.
 typed-gc = []
 
 [dependencies]
