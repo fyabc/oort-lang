@@ -39,6 +39,12 @@ Python typed VM 使用装箱的 Oort 对象。Rust typed VM 的 `TypedValue` 直
 `Rc` 与 `RefCell`。集合与字典目前用向量和线性查找。具体布局见
 `rust/oort-vm/src/typed/value.rs`，它可以在不改变可观察语义的前提下调整。
 
+### 枚举和类实例的相等比较
+
+[指令 `EQ_ADT` 和 `NE_ADT`](../spec/14-typed-bytecode.md) 共用一次比较，`!=` 对结果取反。枚举先比较链接后的声明编号和完整类型实参，再比较构造器和各个字段。不同模块的同名枚举可以打印得完全一样，比较时仍能区分。类实例只比较是否是同一对象，包括它作为枚举字段的情况。
+
+默认执行器的实现见 `typed/value.rs`。GC 执行器在 `typed/vm/managed/equality.rs` 直接读取堆里的字段，用待比较的值对逐步展开嵌套结构。两者都只在本次比较中记录已经访问的对象对，见[循环载荷的例子](../design/22-gc-roots-safepoints.md#133-比较相互引用的枚举和列表)。
+
 ## 用 GC 运行完整程序
 
 启用 Cargo 特性 `typed-gc` 后，`Program::run_with_gc(policy, trace)` 可在独立堆上运行一份可信的 typed 程序。它沿用命令行的打印和报错格式，成功时返回最终值的显示文本。`Program::run` 和常规 `oort-vm` 仍使用 `Rc`。在仓库根目录复测枚举输出的命令如下。

@@ -8,6 +8,7 @@ use crate::gc::{
 };
 use TypedValue as T;
 
+mod equality;
 #[cfg(feature = "typed-gc")]
 mod host;
 mod output;
@@ -200,11 +201,12 @@ impl TypedVm {
                                 | Constant::Str(_)
                         )
                     ),
-                    NEW_ADT | ADT_TAG | ADT_FIELD | NEW_LIST | GET_ITEM | SET_ITEM | SLICE
-                    | OPEN_ITER | ITER_NEXT | LOAD_L | STORE_L | DEF_FUN | MK_FUN | MK_CLOSURE
-                    | FRESH_CELL | LOAD_OUTER | STORE_OUTER | MOVE | CALL | RET | JMP
-                    | JMP_FALSE | JMP_TRUE | ADD_I | SUB_I | MUL_I | FLOORDIV_I | MOD_I | NEG_I
-                    | POS_I | NOT_B | LT_I | LE_I | GT_I | GE_I | EQ_I | NE_I | EQ_B | NE_B => true,
+                    NEW_ADT | ADT_TAG | ADT_FIELD | EQ_ADT | NE_ADT | NEW_LIST | GET_ITEM
+                    | SET_ITEM | SLICE | OPEN_ITER | ITER_NEXT | LOAD_L | STORE_L | DEF_FUN
+                    | MK_FUN | MK_CLOSURE | FRESH_CELL | LOAD_OUTER | STORE_OUTER | MOVE | CALL
+                    | RET | JMP | JMP_FALSE | JMP_TRUE | ADD_I | SUB_I | MUL_I | FLOORDIV_I
+                    | MOD_I | NEG_I | POS_I | NOT_B | LT_I | LE_I | GT_I | GE_I | EQ_I | NE_I
+                    | EQ_B | NE_B => true,
                     _ => false,
                 };
                 if !ok {

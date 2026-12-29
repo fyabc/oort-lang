@@ -15,12 +15,64 @@ OUTPUT = {
     "08_03": "12\n12\n0\nCircle(1)\n",
     "08_04": "6\n15\n",
     "08_05": "5\n15\n",
+    "08_18": "12\n12\n0\n6\ntrue false true\nCircle(2)\n",
     "08_19": "7\n9\n3 9\n7\n",
 }
 
 # The examples all end in Unit. Exercise values that must survive main's
 # frame exit, and errors after an observable side effect.
 CASES = {
+    "equality": """#lang oort-core
+enum Item[T] { First(value: T), Second(value: T), Empty, Missing }
+enum Pair { Both(left: Item[List[Int]], right: Item[List[Int]]) }
+val n = 1267650600228229401496703205376
+val row = [n, 2]
+val shared = First(row)
+val x = Both(shared, shared)
+val y = Both(First([n, 2]), First([n, 2]))
+val z = Both(First([n, 2]), First([n, 3]))
+val empty: Item[Int] = Empty
+val missing: Item[Int] = Missing
+print(empty == empty, empty != missing, First(1) == Second(1))
+print(x == y, x != y, x == z, z != x)
+print(First([n]) == First([n + 1]), First([n]) != First([n, 2]))
+row[1] = 3
+print(x == y, x != y)
+row[1] = 2
+x == y
+""",
+    "identity": """#lang oort-core
+class Point {
+    var n: Int
+    def __init__(n: Int) { this.n = n }
+}
+enum Box { Hold(point: Point) }
+val a = Point(1)
+val b = Point(1)
+val alias = a
+print(a == alias, a == b, a != b)
+print(Hold(a) == Hold(alias), Hold(a) == Hold(b))
+Hold(a) != Hold(b)
+""",
+    "rings": """#lang oort-core
+enum Chain { Stop, Link(rows: List[Chain], label: Int) }
+def ring(n: Int) -> Chain {
+    val rows = [Stop]
+    val c = Link(rows, n)
+    rows[0] = c
+    c
+}
+val x = ring(7)
+val y = ring(7)
+val z = ring(8)
+print(x == x, x == y, x != y)
+print(x == z, x != z)
+val row = [y]
+val other = Link(row, 7)
+print(x == other)
+row[0] = z
+x != other
+""",
     "nested": """#lang oort-core
 enum Tree { Leaf(row: List[Int]), Node(left: Tree, right: Tree), Empty }
 enum Box[T] { Wrap(item: T) }
@@ -80,6 +132,13 @@ id
 
 TREE = "Node(Leaf([1, 1267650600228229401496703205376]), Node(Empty, Leaf([1, 1267650600228229401496703205376])))"
 EXPECTED = {
+    "equality": (
+        0,
+        "true true false\ntrue false false true\nfalse true\nfalse true\n",
+        "value: true\n",
+    ),
+    "identity": (0, "true false true\ntrue false\n", "value: true\n"),
+    "rings": (0, "true true false\nfalse true\ntrue\n", "value: true\n"),
     "nested": (0, TREE + "\n", "value: Wrap(" + TREE.replace("[1,", "[4,") + ")\n"),
     "rows": (0, "[1, 2] true\n", "value: [[1, 2], [1, 2], [3]]\n"),
     "object": (0, "7\n", "value: <Counter object>\n"),
@@ -124,9 +183,11 @@ def check(work: Path, target: Path) -> None:
         for cmd in (rc, *modes):
             actual = run(cmd, bundle)
             assert actual == expected, (source.name, cmd, actual, expected)
-        if source.name.startswith("08_03") or source.stem == "nested":
+        if source.name.startswith(("08_03", "08_18")) or source.stem in ("nested", "equality"):
             traced = run(rc, bundle, trace=True)
             assert traced[0:2] == expected[0:2] and traced[2].endswith(expected[2])
+            if source.stem == "equality":
+                assert "EQ_ADT" in traced[2] and "NE_ADT" in traced[2]
             for cmd in modes:
                 assert run(cmd, bundle, trace=True) == traced, (source.name, cmd, "trace")
 
@@ -143,15 +204,18 @@ def check(work: Path, target: Path) -> None:
             continue
         bundle = work / (source.stem + ".obc")
         compile_files_to_bundle(source, bundle)
-        reason = "instruction 78 " if key == "08_18" else "type "
         for cmd in modes:
             code, stdout, stderr = run(cmd, bundle)
-            assert (
-                code == 1 and stdout == "" and stderr.startswith("unsupported typed GC " + reason)
-            ), (source.name, cmd, code, stdout, stderr)
+            assert code == 1 and stdout == "" and stderr.startswith("unsupported typed GC type "), (
+                source.name,
+                cmd,
+                code,
+                stdout,
+                stderr,
+            )
         rejected.add(key)
     assert passed == OUTPUT.keys()
-    assert rejected == {f"08_{i:02}" for i in range(6, 26)} - {"08_19"}
+    assert rejected == {f"08_{i:02}" for i in range(6, 26)} - {"08_18", "08_19"}
     print(f"Core examples: {len(passed)} matched, {len(rejected)} rejected before main")
 
     for name, source in CASES.items():

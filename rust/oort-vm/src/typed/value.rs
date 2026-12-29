@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use num_bigint::BigInt;
@@ -246,10 +246,34 @@ fn typed_to_value(value: &TypedValue) -> TResult<Value> {
 }
 
 pub(crate) fn typed_equal(lhs: &TypedValue, rhs: &TypedValue) -> TResult<bool> {
+    equal_inner(lhs, rhs, &mut HashSet::new())
+}
+
+// The operands keep their graphs alive throughout this read-only comparison.
+// Never carry visited pairs into another comparison after a possible mutation.
+type SeenPairs = HashSet<(*const (), *const ())>;
+
+fn compare_fields(
+    left: &[TypedValue],
+    right: &[TypedValue],
+    seen: &mut SeenPairs,
+) -> TResult<bool> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (a, b) in left.iter().zip(right) {
+        if !equal_inner(a, b, seen)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn equal_inner(lhs: &TypedValue, rhs: &TypedValue, seen: &mut SeenPairs) -> TResult<bool> {
     Ok(match (lhs, rhs) {
         (TypedValue::Object(a), TypedValue::Object(b)) => Rc::ptr_eq(a, b),
         (TypedValue::Unit, TypedValue::Unit) => true,
-        (TypedValue::Cell(a), TypedValue::Cell(b)) => typed_equal(&a.borrow(), &b.borrow())?,
+        (TypedValue::Cell(a), TypedValue::Cell(b)) => equal_inner(&a.borrow(), &b.borrow(), seen)?,
         (TypedValue::Function(_), _) | (TypedValue::Closure(_), _) => {
             return Err("functions cannot be compared".into())
         }
@@ -260,20 +284,10 @@ pub(crate) fn typed_equal(lhs: &TypedValue, rhs: &TypedValue) -> TResult<bool> {
         (TypedValue::Float(a), TypedValue::Int(b)) => cmp_int_f64(b, *a) == Some(Ordering::Equal),
         (TypedValue::Str(a), TypedValue::Str(b)) => a == b,
         (TypedValue::List(a), TypedValue::List(b)) => {
-            let left = a.borrow();
-            let right = b.borrow();
-            left.len() == right.len()
-                && left
-                    .iter()
-                    .zip(right.iter())
-                    .all(|(l, r)| typed_equal(l, r).unwrap_or(false))
+            !seen.insert((Rc::as_ptr(a).cast(), Rc::as_ptr(b).cast()))
+                || compare_fields(&a.borrow(), &b.borrow(), seen)?
         }
-        (TypedValue::Tuple(a), TypedValue::Tuple(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .zip(b.iter())
-                    .all(|(l, r)| typed_equal(l, r).unwrap_or(false))
-        }
+        (TypedValue::Tuple(a), TypedValue::Tuple(b)) => compare_fields(a, b, seen)?,
         (TypedValue::Set(a), TypedValue::Set(b)) => {
             let left = a.borrow();
             let right = b.borrow();
@@ -287,13 +301,13 @@ pub(crate) fn typed_equal(lhs: &TypedValue, rhs: &TypedValue) -> TResult<bool> {
         (TypedValue::Adt(a), TypedValue::Adt(b)) => {
             a.type_ == b.type_
                 && a.variant == b.variant
-                && a.payload.len() == b.payload.len()
-                && a.payload
-                    .iter()
-                    .zip(b.payload.iter())
-                    .all(|(l, r)| typed_equal(l, r).unwrap_or(false))
+                && (!seen.insert((Rc::as_ptr(a).cast(), Rc::as_ptr(b).cast()))
+                    || compare_fields(&a.payload, &b.payload, seen)?)
         }
         (TypedValue::Dict(a), TypedValue::Dict(b)) => {
+            if !seen.insert((Rc::as_ptr(a).cast(), Rc::as_ptr(b).cast())) {
+                return Ok(true);
+            }
             let left = a.borrow();
             let right = b.borrow();
             if left.len() != right.len() {
@@ -303,7 +317,7 @@ pub(crate) fn typed_equal(lhs: &TypedValue, rhs: &TypedValue) -> TResult<bool> {
                 let Some(other) = dict_get(&right, key)? else {
                     return Ok(false);
                 };
-                if !typed_equal(value, &other)? {
+                if !equal_inner(value, &other, seen)? {
                     return Ok(false);
                 }
             }

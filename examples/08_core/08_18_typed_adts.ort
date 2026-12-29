@@ -1,9 +1,9 @@
 #lang oort-core
 
 # 类型化 IR 子集（S4a）：单态 ADT、构造器、match、递归 ADT、相等与打印。
-# - 当前只支持单态 enum；泛型 Option/Result 留到 S4b；
+# - 本例使用单态 enum；泛型 enum 和 Option 见 08_19；
 # - 构造器直接调用会生成 typed ADT 值；match 由 typed 专用 lowering 编译；
-# - S4a 的模式支持构造器/通配/变量/嵌套构造器，字面量/Tuple/或模式暂不支持；
+# - 下方演示构造器与变量模式，更多模式见 08_10；
 # - 由 `-t tvm` 执行，并参与 Rust typed VM 差分。
 
 # 普通 ADT：空载荷与带载荷构造器混用。

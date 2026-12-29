@@ -84,6 +84,53 @@ fn nominal_guards_distinguish_origin_and_type_arguments() -> TResult<()> {
 
 #[test]
 #[ignore = "run scripts/check_vm_roots.py --typed-gc"]
+fn equality_uses_linked_declarations_and_arguments_even_when_text_matches() -> TResult<()> {
+    let m = load("nominal.obc")?;
+    let mut vm = TypedVm::with_gc(&m)?;
+    let mut rc = TypedVm::create(&m, true);
+    // Source-level comparisons of these distinct types are rejected by the
+    // checker. Feed independently compiled results to the VM comparator.
+    for (local, other) in [("local", "foreignPacket"), ("vacant", "otherArg")] {
+        let left = invoke(&mut vm, local, &[])?;
+        pin(&mut vm, &left)?;
+        let right = vm.invoke(function(&vm, other), &[], &mut ())?;
+        assert_eq!(
+            vm.pool.display(&left, &m.adt_decls)?,
+            vm.pool.display(&right, &m.adt_decls)?
+        );
+        assert!(!vm.pool.equal(&left, &right)?);
+        let a = invoke(&mut rc, local, &[])?;
+        let b = invoke(&mut rc, other, &[])?;
+        assert!(!rc.pool.equal(&a, &b)?);
+        unpin(&mut vm)?;
+        assert!(vm.pool.equal(&left, &left).unwrap_err().contains("Stale("));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py --typed-gc"]
+fn comparison_does_not_keep_either_ring_alive() -> TResult<()> {
+    let m = load("nominal.obc")?;
+    let mut vm = TypedVm::with_gc(&m)?;
+    let mut other = TypedVm::with_gc(&m)?;
+    let foreign = invoke(&mut other, "ring", &[])?;
+    assert!(vm
+        .pool
+        .equal(&foreign, &foreign)
+        .unwrap_err()
+        .contains("Foreign("));
+    for _ in 0..1000 {
+        assert!(matches!(invoke(&mut vm, "sameRings", &[])?, T::Bool(true)));
+        empty(&vm);
+    }
+    // Two independent rings per call: each has Stop, a list, and Links.
+    assert_eq!(vm.pool.managed().store.reclaimed, 6000);
+    Ok(())
+}
+
+#[test]
+#[ignore = "run scripts/check_vm_roots.py --typed-gc"]
 fn constructor_must_belong_to_target_declaration() -> TResult<()> {
     let mut m = load("nominal.obc")?;
     // Swap just the flattened constructor symbol with the other module's

@@ -100,6 +100,14 @@ impl FramePool {
         })
     }
 
+    fn equal(&self, left: &TypedValue, right: &TypedValue) -> TResult<bool> {
+        #[cfg(any(test, feature = "typed-gc"))]
+        if let Some(gc) = &self.gc {
+            return gc.equal(left, right);
+        }
+        typed_equal(left, right)
+    }
+
     fn display(&self, value: &TypedValue, _decls: &[TypedAdtDecl]) -> TResult<String> {
         #[cfg(any(test, feature = "typed-gc"))]
         if let Some(gc) = &self.gc {
@@ -1099,7 +1107,7 @@ fn execute_frame<const TRACE: bool>(
                 }
                 EQ_LIST | NE_LIST | EQ_TUPLE | NE_TUPLE | EQ_SET | NE_SET | EQ_DICT | NE_DICT
                 | EQ_ADT | NE_ADT => {
-                    let mut equal = typed_equal(&registers[b], &registers[c])?;
+                    let mut equal = run.pool.equal(&registers[b], &registers[c])?;
                     if matches!(op, NE_LIST | NE_TUPLE | NE_SET | NE_DICT | NE_ADT) {
                         equal = !equal;
                     }

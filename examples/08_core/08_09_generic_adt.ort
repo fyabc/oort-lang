@@ -2,7 +2,7 @@
 
 # 泛型 ADT：用户定义的泛型 enum + 内建 Option。
 #
-# - 类型参数 [T] 只存在于检查期；HIR/字节码前擦除，运行时仍是 variant + payload。
+# - typed VM 在枚举值中保留具体类型实参，例如 Maybe[Int] 和 Maybe[String]。
 # - 构造器类型实参由期望类型或实参类型推断。
 # - match 按 scrutinee 的实参代换载荷类型。
 

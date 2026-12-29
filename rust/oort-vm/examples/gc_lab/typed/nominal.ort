@@ -47,6 +47,11 @@ def ring() -> Chain {
     xs[0] = node
     node
 }
+def sameRings() -> Bool {
+    val left = ring()
+    val right = ring()
+    left == right and not (left != right)
+}
 def check(c: Chain, n: Int) -> Int {
     match c {
         Links(xs) => match xs[0] {
