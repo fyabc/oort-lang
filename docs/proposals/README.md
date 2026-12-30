@@ -60,6 +60,7 @@
 | [0036](0036-object-adts.md) | object 的代数数据类型与模式匹配 | Accepted（部分实现，ADT1 预置模式与 ADT2a 守卫） |
 | [0037](0037-stdlib-namespace.md) | 标准库命名空间与模块来源 | Implemented |
 | [0038](0038-file-metadata.md) | 文件元数据与只读 FileInfo | Implemented |
+| [0039](0039-caller-location.md) | 调用者源码位置与位置值 | Draft（暂缓） |
 
 ## 流程
 
