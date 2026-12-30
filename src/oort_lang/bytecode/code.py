@@ -3,9 +3,11 @@
 """Bytecode code objects shared by the compiler, disassembler and VM."""
 
 import dataclasses
+from functools import cached_property
 
-from ..runtime.call_protocol import SignatureSpec
+from ..runtime.call_protocol import ParamKind, SignatureSpec
 from ..source.source_position import SourcePosition
+from .opcodes import Decoded, decode
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -77,7 +79,7 @@ class ImportSpec:
     is_from: bool = False
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True)
 class Proto:
     name: str
     params: tuple[str, ...]
@@ -92,6 +94,19 @@ class Proto:
     local_count: int = 0
     uses_cells: bool = False
     defines_extensions: bool = False
+
+    # Keep derived data on the immutable proto. Imported module entries can
+    # disappear before their VM, and a later proto may reuse the same id.
+    @cached_property
+    def decoded(self) -> tuple[Decoded, ...]:
+        return tuple(decode(word) for word in self.code)
+
+    @cached_property
+    def is_simple_positional(self) -> bool:
+        return all(
+            param.kind in (ParamKind.POS_ONLY, ParamKind.POS_OR_KW) and not param.has_default
+            for param in self.signature.params
+        )
 
     def line_for(self, pc: int) -> int:
         if 0 <= pc < len(self.line_table):

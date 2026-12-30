@@ -15,14 +15,12 @@ from ..bytecode import (
     BytecodeModule,
     CallSpec,
     ClassSpec,
-    Decoded,
     EnumSpec,
     ExtensionSpec,
     ImportSpec,
     MatchSpec,
     PatternSpec,
     Proto,
-    decode,
 )
 from ..bytecode.opcodes import (
     BINARY_OPCODES,
@@ -216,8 +214,6 @@ class BytecodeVM:
             allow_redefine=True,
             is_module_root=True,
         )
-        self._decoded_cache: dict[int, tuple[Decoded, ...]] = {}
-        self._simple_protos: dict[int, bool] = {}
         self._global_caches: dict[Environment, dict[str, OortObject]] = {}
 
     def run(self, module: BytecodeModule, env: Environment | None = None) -> OortObject:
@@ -269,7 +265,7 @@ class BytecodeVM:
         proto = closure.proto
         signature = proto.signature
         params = signature.params
-        if len(args) == len(params) and self._is_simple_positional(proto):
+        if len(args) == len(params) and proto.is_simple_positional:
             if signature.has_this and this is None:
                 raise OortTypeError(
                     f"Method {proto.name!r} requires a receiver.",
@@ -299,21 +295,6 @@ class BytecodeVM:
             )
         evaluated = [EvaluatedArg(value) for value in args]
         return self.invoke_evaluated_closure(closure, evaluated, position, this)
-
-    def _is_simple_positional(self, proto: Proto) -> bool:
-        """Whether every parameter is positional without a default.
-
-        Cached per proto: the check walks the whole signature, and the
-        positional fast path above runs on every call.
-        """
-        cached = self._simple_protos.get(id(proto))
-        if cached is None:
-            cached = all(
-                param.kind in (ParamKind.POS_ONLY, ParamKind.POS_OR_KW) and not param.has_default
-                for param in proto.signature.params
-            )
-            self._simple_protos[id(proto)] = cached
-        return cached
 
     def invoke_evaluated_closure(
         self,
@@ -463,7 +444,7 @@ class BytecodeVM:
             )
         frame = VMFrame(registers, parent_frame, ext_env)
         constants = proto.constants
-        instructions = self._decoded(proto)
+        instructions = proto.decoded
         positions = proto.positions
         positions_count = len(positions)
         instructions_count = len(instructions)
@@ -1278,14 +1259,6 @@ class BytecodeVM:
             )
         self.interpreter.check_instance_slots(instance, cls)
         return instance
-
-    def _decoded(self, proto: Proto) -> tuple[Decoded, ...]:
-        cached = self._decoded_cache.get(id(proto))
-        if cached is not None:
-            return cached
-        decoded = tuple(decode(word) for word in proto.code)
-        self._decoded_cache[id(proto)] = decoded
-        return decoded
 
     def _wrap_constant(self, value: object) -> OortObject:
         if value is None:

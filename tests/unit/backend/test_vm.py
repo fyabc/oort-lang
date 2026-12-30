@@ -4,8 +4,33 @@
 
 import pytest
 
+from oort_lang.bytecode import compile_module
 from oort_lang.driver.compiler import CompilerError
-from tests.helpers import get_compiler
+from oort_lang.hir import lower_module
+from oort_lang.runtime import bytecode_vm
+from oort_lang.runtime.interpreter import ASTInterpreter
+from tests.helpers import build_ast, get_compiler
+
+
+def test_reused_module_entry_address_does_not_reuse_instructions(monkeypatch):
+    compiler = get_compiler(["NOT_EXIST", "-t", "vm"])
+    vm = bytecode_vm.BytecodeVM(ASTInterpreter(compiler.error_handler))
+    # Module entry protos can die between imports. Simulate address reuse
+    # deterministically, without relying on the host allocator or GC timing.
+    monkeypatch.setattr(bytecode_vm, "id", lambda _: 1, raising=False)
+    for source, expected in [("3 + 4", 7), ("3 * 4", 12), ("3 - 4", -1)]:
+        assert vm.run(compile_module(lower_module(build_ast(source)))).value == expected
+
+
+def test_vm_distinguishes_equal_function_bodies_with_different_signatures(monkeypatch):
+    compiler = get_compiler(["NOT_EXIST", "-t", "vm"])
+    vm = bytecode_vm.BytecodeVM(ASTInterpreter(compiler.error_handler))
+    # Only the signature changes how the argument must be bound.
+    monkeypatch.setattr(bytecode_vm, "id", lambda proto: int(proto.name == "<main>"), raising=False)
+    positional = compile_module(lower_module(build_ast("def f(x) { x }\nf(3)")))
+    variadic = compile_module(lower_module(build_ast("def g(*xs) { xs }\ng(3)")))
+    assert repr(vm.run(positional)) == "3"
+    assert repr(vm.run(variadic)) == "(3,)"
 
 
 def run_target(source: str, target: str):

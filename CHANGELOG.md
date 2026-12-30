@@ -18,6 +18,8 @@
 
 ### 修复
 
+- 修复 `oort-object` 字节码 VM 连续加载模块时偶尔复用旧指令或参数绑定规则的问题。
+  这可能导致计算结果错误，或在无关的源码位置报告属性错误。
 - 当 `oort-object` 读取 `oort-core` 返回的枚举值时，访问不存在的属性会在该处报告
   `OortAttributeError`。Python 和 Rust 两种 core 后端都不再泄漏 Python 异常。
 
