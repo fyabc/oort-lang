@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from ..source.source_position import SourcePosition
+from ..source.source_position import SourcePosition, SourceSpan
 from .base import OortException
 
 
@@ -18,15 +18,25 @@ class RuntimeErrorKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class OperationFailure:
-    """Data safe to retain after unwinding. Coordinates are one-based."""
+    """Immutable data safe to retain after unwinding. Script coordinates are one-based."""
 
     code: str
     message: str
     operation: str
     path: str
-    filename: str | None
-    line: int | None
-    column: int | None
+    origin: SourceSpan | None
+
+    @property
+    def filename(self) -> str | None:
+        return self.origin.filename if self.origin else None
+
+    @property
+    def line(self) -> int | None:
+        return self.origin.start_line if self.origin else None
+
+    @property
+    def column(self) -> int | None:
+        return self.origin.start_column + 1 if self.origin else None
 
 
 class OortRuntimeError(OortException):
@@ -45,35 +55,15 @@ class OortOperationError(OortRuntimeError):
     kind = RuntimeErrorKind.OPERATION
     diagnostic_name = "OortRuntimeError"
 
-    def __init__(self, msg: str, position: SourcePosition, *, code: str, operation: str, path: str):
-        super().__init__(msg, position)
-        located = position.start is not None and position.filename != "<builtin>"
-        self.failure = OperationFailure(
-            code=code,
-            message=msg,
-            operation=operation,
-            path=path,
-            filename=position.filename if located else None,
-            line=position.start_line if located else None,
-            column=position.start_column + 1 if located else None,
-        )
+    def __init__(self, failure: OperationFailure):
+        super().__init__(failure.message, failure.origin)
+        self.failure = failure
 
     @classmethod
-    def from_failure(cls, failure: OperationFailure) -> "OortOperationError":
-        """Re-raise at the original call site without keeping the old token stream."""
-        position = SourcePosition.from_location(
-            failure.line or 1,
-            (failure.column or 1) - 1,
-            failure.operation,
-            filename=failure.filename or "<builtin>",
-        )
-        return cls(
-            failure.message,
-            position,
-            code=failure.code,
-            operation=failure.operation,
-            path=failure.path,
-        )
+    def at(
+        cls, msg: str, position: SourcePosition | None, *, code: str, operation: str, path: str
+    ) -> "OortOperationError":
+        return cls(OperationFailure(code, msg, operation, path, SourceSpan.capture(position)))
 
 
 class OortHostError(OortRuntimeError):

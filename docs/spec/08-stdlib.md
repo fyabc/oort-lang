@@ -166,8 +166,11 @@ for path in ["draft.txt", "notes.txt"] {
 - 可以保存、打印或传递结果。库已固定结果的两个类型实参，调用者无需标注。
   不能把它直接传给要求 `Result[Int, String]` 等具体类型的 core 函数。
 - `result.propagate(error)` 只接受从 `attempt` 的失败分支取出的
-  操作错误，按首次失败的位置重新抛出。传入整个 `Err` 或字符串会报类型错误。
+  操作错误，向当前调用栈的外层传播。传入整个 `Err` 或字符串会报类型错误。
   上例可将 `print(err.code, err.path)` 换成 `result.propagate(err)`，让调用方处理失败。
+- 操作错误是只读快照。`filename`、`line` 和 `column` 指向首次失败的调用，行列从 1 开始。
+  多次传播同一份错误不会重新执行操作或改写记录。诊断保留原调用的实际范围，包括别名与跨行调用。
+  加载仅记录起点的字节码时只标出起点。没有源码位置时三个字段均为 `null`。
 
 ### 在 object 中匹配 Result 和 Option
 

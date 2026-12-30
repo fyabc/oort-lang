@@ -1,5 +1,6 @@
 #! /usr/bin/env python
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from antlr4 import ParserRuleContext, Token
@@ -45,6 +46,33 @@ class AbstractSourcePosition:
             return f"{self.filename}:{self.start_line}"
         else:
             return f"{self.filename}:{self.start_line}:{self.start_column + 1}"
+
+
+@dataclass(frozen=True, slots=True)
+class SourceSpan(AbstractSourcePosition):
+    """Token-free diagnostic range. Columns are zero-based and inclusive."""
+
+    filename: str = field()
+    start_line: int = field()
+    start_column: int = field()
+    stop_line: int = field()
+    stop_column: int = field()
+
+    @property
+    def sort_key(self) -> tuple[int, int]:
+        return self.start_line, self.start_column
+
+    @classmethod
+    def capture(cls, position: "SourcePosition | None") -> "SourceSpan | None":
+        if position is None or position.start is None:
+            return None
+        if position.filename in ("<builtin>", "<bytecode>"):
+            return None
+        line, column = position.start_line, position.start_column
+        # Serialized bytecode may only carry the start of an instruction.
+        if position.stop is None or not position.stop.text:
+            return cls(position.filename, line, column, line, column)
+        return cls(position.filename, line, column, position.stop_line, position.stop_column)
 
 
 class SourcePosition(AbstractSourcePosition):

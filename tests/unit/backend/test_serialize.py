@@ -4,12 +4,14 @@
 
 import contextlib
 import io
+from dataclasses import replace
 
 import pytest
 
 from oort_lang.bytecode import compile_module
 from oort_lang.bytecode.serialize import ObcError, read_obc, write_obc
 from oort_lang.diagnostics.error_handler import CompilerErrorHandler
+from oort_lang.diagnostics.runtime_errors import OortOperationError
 from oort_lang.hir import lower_module
 from oort_lang.runtime.bytecode_vm import BytecodeVM
 from oort_lang.runtime.interpreter import ASTInterpreter
@@ -128,12 +130,48 @@ def test_standard_imports_keep_full_path_and_bind_leaf_after_round_trip(tmp_path
     write_obc(program, path)
     restored = read_obc(path)
     assert _structural(restored) == _structural(program)
+    assert _run_with_stdlib(restored, tmp_path).host_value == 3
+
+
+def _run_with_stdlib(program, tmp_path):
     compiler = get_compiler("NOT_EXIST -t vm")
     interpreter = ASTInterpreter(compiler.error_handler)
     vm = BytecodeVM(interpreter)
     interpreter.module_loader = compiler.make_vm_module_loader(interpreter, vm, tmp_path)
     with interpreter.runtime.activate():
-        assert vm.run(restored).host_value == 3
+        return vm.run(program)
+
+
+@pytest.mark.parametrize("strip_positions", [False, True])
+def test_propagated_operation_uses_only_available_bytecode_coordinates(tmp_path, strip_positions):
+    program = _compile(
+        'from "std/io" import stat as f\n'
+        'from "std/result" import attempt, propagate, Err\n'
+        'val r = attempt do { f("") }\n'
+        "match r { Err(e) => propagate(e) }\n"
+    )
+    if strip_positions:
+        program = replace(
+            program,
+            main=replace(program.main, positions=()),
+            functions=tuple(replace(proto, positions=()) for proto in program.functions),
+        )
+    path = tmp_path / "rethrow.obc"
+    write_obc(program, path)
+    with pytest.raises(OortOperationError) as raised:
+        _run_with_stdlib(read_obc(path), tmp_path)
+    error = raised.value
+    assert error.failure.code == "io.invalid_path"
+    if strip_positions:
+        assert error.position is None
+        assert (error.failure.filename, error.failure.line, error.failure.column) == (
+            None,
+            None,
+            None,
+        )
+    else:
+        assert (error.failure.line, error.failure.column) == (3, 22)
+        assert error.position.start_column == error.position.stop_column == 21
 
 
 def test_bad_magic_is_rejected(tmp_path):

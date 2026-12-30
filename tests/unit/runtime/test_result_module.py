@@ -250,13 +250,81 @@ val err = match failed { result.Err(e) => e }
         target,
     ).value
     record = payload(first, "Err").failure
-    assert payload(second, "Err").failure == record
+    assert payload(second, "Err").failure is record
     assert record.line == 3
     propagated = failure(target, source + "result.propagate(err)")
     assert isinstance(propagated, OortOperationError)
     assert propagated.failure == record
     assert type(failure(target, source + "result.propagate(failed)")) is OortTypeError
     assert type(failure(target, source + 'err.code = "new"')) is OortTypeError
+
+
+@pytest.mark.parametrize("call", ['f("x")', 'f(\n    "x"\n)'])
+def test_repeated_propagation_keeps_call_span(target, tmp_path, monkeypatch, caplog, call):
+    monkeypatch.chdir(tmp_path)
+    source = (
+        'from "std/io" import read_file as f\n'
+        'from "std/result" import attempt, propagate, Err\n'
+        f"val cached = attempt do {{ {call} }}\n"
+        "val original = match cached { Err(e) => e }\n"
+        "val again = attempt do { propagate(original) }\n"
+        "match again { Err(e) => propagate(e) }\n"
+    )
+    error = failure(target, source)
+    assert isinstance(error, OortOperationError)
+    pos = error.position
+    assert (pos.start_line, pos.start_column) == (3, 26)
+    if "\n" in call:
+        assert (pos.stop_line, pos.stop_column) == (5, 0)
+        assert "... (1 lines) ..." in caplog.text
+    else:
+        assert (pos.stop_line, pos.stop_column) == (3, 31)
+        assert "^^^^^^\n" in caplog.text
+    assert error.failure.operation == "io.read_file"
+
+
+def test_cached_failure_can_be_propagated_twice_after_repair(
+    target, tmp_path, monkeypatch, run_source
+):
+    monkeypatch.chdir(tmp_path)
+    original, first, second, fresh = run_source(
+        """\
+import "std/io"
+from "std/result" import attempt, propagate, Err
+val cache = attempt do { io.read_file("draft") }
+def report() { match cache { Err(e) => propagate(e) } }
+val a = attempt do { report() }
+io.write_file("draft", "ready")
+val b = attempt do { report() }
+val retry = attempt do { io.read_file("draft") }
+(cache, a, b, retry)
+""",
+        target,
+    ).value
+    record = payload(original, "Err").failure
+    assert record.code == "io.not_found"
+    assert payload(first, "Err").failure is payload(second, "Err").failure is record
+    assert payload(fresh, "Ok").host_value == "ready"
+
+
+def test_propagation_uses_imported_source(target, tmp_path, monkeypatch, caplog):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "lib.ort").write_text(
+        'from "std/io" import stat as query\n'
+        'from "std/result" import attempt\n'
+        'def read() { attempt do { query("missing") } }\n',
+        encoding="utf-8",
+    )
+    error = failure(
+        target,
+        'import "./lib"\nfrom "std/result" import propagate, Err\n'
+        "match lib.read() { Err(e) => propagate(e) }",
+    )
+    assert isinstance(error, OortOperationError)
+    assert error.position.filename.endswith("lib.ort")
+    assert (error.failure.line, error.failure.column) == (3, 27)
+    assert 'query("missing")' in caplog.text
+    assert "^" * len('query("missing")') + "\n" in caplog.text
 
 
 def test_native_import_precedence_and_identity(target, tmp_path, monkeypatch, run_source):

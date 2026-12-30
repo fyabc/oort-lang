@@ -56,10 +56,16 @@ def test_file_failure_survives_callback(compiler, tmp_path, caplog, call, operat
         "message": error.msg,
         "operation": operation,
         "path": path.as_posix(),
-        "filename": "<string>",
-        "line": 4,
-        "column": 5,
+        "origin": {
+            "filename": "<string>",
+            "start_line": 4,
+            "start_column": 4,
+            "stop_line": 4,
+            "stop_column": 4 + len(call) - 1,
+        },
     }
+    with pytest.raises(FrozenInstanceError):
+        error.failure.origin.stop_column = 99
     with pytest.raises(FrozenInstanceError):
         error.failure.code = "changed"
     assert "<string>:4:5: error[OortRuntimeError]" in caplog.text

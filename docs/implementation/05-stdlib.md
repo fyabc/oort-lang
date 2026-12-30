@@ -53,8 +53,10 @@
 - `result_module.py` 用 `NativeContext.call` 执行一次回调。只在这次调用周围捕获
   `OortOperationError`，将独立的错误记录装入 `Err`。正常返回的 Oort 值直接装入 `Ok`，
   保留对象身份。两个分支共用模块初始化时创建的同一个 `OortType`。
-  `propagate` 用 VALUE 模式检查载荷来源，按记录中的文件、行和列恢复诊断起点，
-  无需保留异常对象、栈帧或原来的词法单元。
+  文件操作在失败时把可用的起止坐标复制到不可变的 `SourceSpan`。列号在内部从 0 开始，对脚本从 1 开始。
+  `propagate` 用 VALUE 模式检查载荷来源，每次都用同一份 `OperationFailure` 创建新的传播异常。
+  记录不引用旧异常、栈帧或词法单元，也无需用操作名猜测调用的长度。
+  若报告时源码已不可读或缺少对应行，诊断仍保留原位置和消息，省略源码片段。
 - `string_module.py`：字符串函数（含 `ord`/`chr`），HOST 模式，显式类型检查；
 - `__init__.py` 的 `STANDARD_MODULES` 记录完整路径、支持的方言和构造函数。
 

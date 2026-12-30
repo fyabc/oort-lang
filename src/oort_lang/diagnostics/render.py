@@ -100,8 +100,13 @@ def _source_excerpt(
     if position is None:
         return []
 
-    lines = input_info.get_lines()
-    if position.start_line > len(lines):
+    # A saved failure can outlive its source file. Keep the diagnostic header
+    # even when its original range can no longer be displayed.
+    try:
+        lines = input_info.get_lines()
+    except (OSError, UnicodeError):
+        return []
+    if not 1 <= position.start_line <= position.stop_line <= len(lines):
         return []
 
     out: list[str] = []

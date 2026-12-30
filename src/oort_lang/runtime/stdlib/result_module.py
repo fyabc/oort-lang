@@ -49,7 +49,7 @@ def build_result_module(interpreter, module_name: str) -> OortModule:
                 raise TypeError(
                     "result.propagate() expects an operation error from result.attempt()"
                 )
-            raise OortOperationError.from_failure(error.failure)
+            raise OortOperationError(error.failure)
 
         env.define("attempt", OortNativeFunction(attempt, name="attempt", mode=NativeMode.CONTEXT))
         env.define(

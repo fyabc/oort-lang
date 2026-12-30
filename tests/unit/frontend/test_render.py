@@ -3,8 +3,8 @@
 """Tests for standard diagnostic rendering (GCC/Clang style)."""
 
 from oort_lang.diagnostics.render import render_diagnostic, render_note, resolve_color
-from oort_lang.source.input_info import StringInputInfo
-from oort_lang.source.source_position import SourcePosition
+from oort_lang.source.input_info import FileInputInfo, StringInputInfo
+from oort_lang.source.source_position import SourcePosition, SourceSpan
 
 
 class _Stream:
@@ -35,6 +35,17 @@ def test_header_and_caret_follow_standard_layout():
     assert lines[1] == "var a = a"
     assert lines[2] == "        ^"
     assert "\x1b[" not in text
+
+
+def test_saved_span_still_reports_origin_without_a_usable_source_file(tmp_path):
+    path = tmp_path / "lib.ort"
+    pos = SourceSpan(str(path), 1, 3, 5, 0)
+    expected = f"{path}:1:4: error: missing"
+    assert render_diagnostic("missing", pos, FileInputInfo(path)) == expected
+    path.write_text("short", encoding="utf-8")
+    assert render_diagnostic("missing", pos, FileInputInfo(path)) == expected
+    path.write_bytes(b"\xff")
+    assert render_diagnostic("missing", pos, FileInputInfo(path)) == expected
 
 
 def test_color_is_opt_in():

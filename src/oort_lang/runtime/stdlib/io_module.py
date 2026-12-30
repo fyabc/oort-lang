@@ -31,9 +31,9 @@ def _path(ctx: NativeContext, operation: str, value) -> str:
         raise TypeError("io functions expect a String path")
     path = value.value
     if not path or "\0" in path:
-        raise OortOperationError(
+        raise OortOperationError.at(
             f"{operation} requires a non-empty path without NUL characters, got {path!r}",
-            ctx.position or ctx.interpreter._builtin_position(),
+            ctx.position,
             code="io.invalid_path",
             operation=operation,
             path=path,
@@ -44,7 +44,6 @@ def _path(ctx: NativeContext, operation: str, value) -> str:
 def _file_error(
     ctx: NativeContext, operation: str, path: str, error: OSError | UnicodeError
 ) -> OortRuntimeError:
-    position = ctx.position or ctx.interpreter._builtin_position()
     if isinstance(error, FileNotFoundError):
         code = "io.not_found"
     elif isinstance(error, PermissionError):
@@ -54,10 +53,12 @@ def _file_error(
     elif isinstance(error, UnicodeEncodeError):
         code = "io.encode"
     elif isinstance(error, OSError) and error.errno in (errno.ENOMEM, errno.EMFILE, errno.ENFILE):
-        return OortHostError(str(error), position)
+        return OortHostError(str(error), ctx.position or ctx.interpreter._builtin_position())
     else:
         code = "io.other"
-    return OortOperationError(str(error), position, code=code, operation=operation, path=path)
+    return OortOperationError.at(
+        str(error), ctx.position, code=code, operation=operation, path=path
+    )
 
 
 def _read_file(ctx: NativeContext, *args):
