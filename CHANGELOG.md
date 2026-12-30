@@ -8,6 +8,8 @@
 
 ### 新增
 
+- 动态字节码支持 `-t registers` 和 `--explain-registers`。按函数报告寄存器申请次数、
+  槽位峰值和连续工作区，超限时指出是 HIR 分配还是字节码工作区导致，并标明源码位置。
 - 文件与 `-c` 支持[可选 Rust 语法解析器](README.md#可选-rust-语法解析器)。
   用 `--parser rust` 或 `OORT_PARSER=rust` 启用。默认继续走 Python，分词和错误诊断保持不变。
 - `oort-object` 新增 `io.stat(path)`。只读 `FileInfo` 快照提供 `kind` 和 `size_bytes`。

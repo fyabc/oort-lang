@@ -3,6 +3,7 @@
 """Lower HIR into fixed 32-bit bytecode words."""
 
 import dataclasses
+from collections.abc import Callable
 
 from ..diagnostics.syntax_errors import UnsupportedSyntax
 from ..hir.nodes import (
@@ -76,8 +77,7 @@ from .opcodes import (
     encode_abx,
     encode_asbx,
 )
-
-_MAX_REGISTERS = 256
+from .registers import RegisterUsage
 
 
 def _pattern_spec(pattern: Pattern) -> PatternSpec:
@@ -130,70 +130,10 @@ class _ProtoCompiler:
         self.defines_extensions = any(
             isinstance(instruction, RegisterExtension) for instruction in function.code
         )
-        self.max_call_slots = max(
-            (
-                1
-                + len(instruction.args)
-                + len(instruction.keywords)
-                + (1 if instruction.block is not None else 0)
-                for instruction in function.code
-                if isinstance(instruction, Call)
-            ),
-            default=0,
-        )
-        self.has_iterator = any(
-            isinstance(instruction, IteratorNext) for instruction in function.code
-        )
-        build_elements = max(
-            (
-                len(instruction.elements)
-                for instruction in function.code
-                if isinstance(instruction, (BuildList, BuildTuple, BuildSet))
-            ),
-            default=0,
-        )
-        build_dict_slots = max(
-            (
-                2 * len(instruction.items)
-                for instruction in function.code
-                if isinstance(instruction, BuildDict)
-            ),
-            default=0,
-        )
-        has_build = any(
-            isinstance(instruction, (BuildList, BuildTuple, BuildSet, BuildDict))
-            for instruction in function.code
-        )
-        has_slice = any(isinstance(instruction, BuildSlice) for instruction in function.code)
-        has_get_attr = any(isinstance(instruction, GetAttr) for instruction in function.code)
-        has_set_attr = any(isinstance(instruction, SetAttr) for instruction in function.code)
-        attr_scratch = 2 if has_set_attr else 1 if has_get_attr else 0
-        has_match = any(isinstance(instruction, Match) for instruction in function.code)
-        class_bases = max(
-            (
-                len(instruction.bases) + (1 if instruction.metaclass is not None else 0)
-                for instruction in function.code
-                if isinstance(instruction, BuildClass)
-            ),
-            default=0,
-        )
-        self.scratch = max(
-            self.max_call_slots,
-            1 if self.has_iterator else 0,
-            1 if has_build else 0,
-            3 if has_slice else 0,
-            attr_scratch,
-            build_elements,
-            build_dict_slots,
-            class_bases,
-            1 if has_match else 0,
-        )
-        self.register_count = function.local_count + self.scratch
-        if self.register_count > _MAX_REGISTERS:
-            raise UnsupportedSyntax(
-                f"Bytecode register limit ({_MAX_REGISTERS}) exceeded in '{function.name}'.",
-                function.position,
-            )
+        self.usage = RegisterUsage.measure(function)
+        self.usage.check_limit()
+        self.scratch = self.usage.workspace
+        self.register_count = self.usage.total
 
     def compile(self) -> Proto:
         for instruction in self.function.code:
@@ -626,8 +566,17 @@ class _ProtoCompiler:
         self.positions.append(position)
 
 
-def compile_module(module: HirModule) -> BytecodeModule:
+def compile_module(
+    module: HirModule, *, on_registers: Callable[[RegisterUsage], None] | None = None
+) -> BytecodeModule:
     """Compile HIR into bytecode protos (main + top-level functions)."""
-    functions = tuple(_ProtoCompiler(function, module).compile() for function in module.functions)
-    main = _ProtoCompiler(module.main, module).compile()
-    return BytecodeModule(main=main, functions=functions)
+
+    def compile_function(function: HirFunction) -> Proto:
+        compiler = _ProtoCompiler(function, module)
+        proto = compiler.compile()
+        if on_registers is not None:
+            on_registers(compiler.usage)
+        return proto
+
+    functions = tuple(compile_function(function) for function in module.functions)
+    return BytecodeModule(main=compile_function(module.main), functions=functions)

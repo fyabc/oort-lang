@@ -121,7 +121,16 @@ oort test.ort -t eval     # 回退到树遍历解释器
 
 # 解释 oort-core 的类型推断，不执行程序
 oort --explain-types examples/08_core/08_24_generic_functions.ort
+
+# 查看每个函数的寄存器占用，不执行程序
+oort -t registers examples/02_collections/02_01_for_loop.ort
+
+# 运行程序，另将实际编译的模块的寄存器报告写到 stderr
+oort -t vm --explain-registers test.ort
 ```
+
+报告分别列出 HIR 槽位和调用、构造集合等操作需要的连续工作区。
+两者相加不得超过 256 格。参见[怎样读寄存器报告](docs/implementation/11-execution-map.md#怎样读寄存器报告)。
 
 ### 可选 Rust 语法解析器
 

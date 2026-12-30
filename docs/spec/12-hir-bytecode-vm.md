@@ -21,9 +21,14 @@
 |------|------|
 | `-t vm` | 寄存器 VM 执行。**文件与 `-c` 的默认后端**。 |
 | `-t bc` | 降低并编译到字节码，打印反汇编，不执行。 |
+| `-t registers` | 编译入口模块到动态字节码，按函数打印寄存器占用，不执行。 |
 | `-t eval` | 树遍历解释器执行。**回退选项**；REPL 仍用它。 |
 | `-t ast` / `-t astm` | 打印 AST / 带推断类型元数据的 AST，不执行。 |
 | `-t hir` | 降低到 HIR 并打印，不执行。诊断视图，文本格式不承诺稳定。 |
+
+`--explain-registers` 单独使用时选择 `-t registers`，报告写入标准输出。显式配合
+`-t bc` 或 `-t vm` 时，报告写入标准错误，保留原目标的标准输出和执行行为。
+VM 报告包括实际编译的动态导入模块。此选项不用于 REPL、解释器或 typed 后端。
 
 `-t vm` 与 `-t eval` 对同一合法程序必须产生**相同的输出与返回值**（差分一致性，
 见下文）；对非法程序的拒绝时机可能不同（见「显式拒绝」）。
@@ -113,7 +118,8 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
   `base+1+nargs`，block 再后一格。
 - **scratch 需求**：`register_count = local_count + scratch`，scratch 取各类窗口
   需求最大值（调用 `1+nargs+nkw+block`、迭代器 1、集合元素数、字典 `2*对数`、切片 3、
-  `SET_ATTR` 2/`GET_ATTR` 1、类 bases+metaclass、match 1）。超 256 拒绝。
+  `SET_ATTR` 2/`GET_ATTR` 1、类 bases+metaclass、match 1）。空集合构造仍保留一格作为基址。
+  总数超过 256 时，诊断指向需要最大窗口的操作。多条指令并列时取 HIR 顺序中的第一条。
 - **this 槽 0**：方法 `has_this=True`，slot 0 为不可变 `this`，参数从 slot 1 起且
   **必须连续**。
 - **参数绑定**：`SignatureSpec`/`ParamSpec` 描述六类参数（位置限定/位置或关键字/

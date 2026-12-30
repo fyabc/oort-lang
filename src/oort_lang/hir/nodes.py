@@ -359,6 +359,16 @@ class Unpack(Instruction):
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class RegisterAllocation:
+    """Compile-time allocation history, independent of runtime liveness."""
+
+    requests: int
+    named: int  # Includes parameter slots and implicit receivers.
+    peak_reason: str
+    peak_position: SourcePosition
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class HirFunction:
     name: str
     params: tuple[str, ...]
@@ -369,6 +379,9 @@ class HirFunction:
     is_lambda: bool = False
     has_this: bool = False
     signature: SignatureSpec = dataclasses.field(default_factory=lambda: SignatureSpec(()))
+    allocation: RegisterAllocation | None = dataclasses.field(
+        default=None, compare=False, repr=False
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

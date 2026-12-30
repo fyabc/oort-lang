@@ -40,6 +40,7 @@ COMPILER_MODE_HELPS = {
     "thir": "Lower to typed HIR and print per-module units (research).",
     "tbc": "Compile and link typed units to typed bytecode and print disassembly (research).",
     "bc": "Compile to bytecode and print disassembly.",
+    "registers": "Report dynamic bytecode register usage without executing the program.",
     "tvm": "Compile and link typed units, then execute the typed bytecode (research).",
     "vm": "Execute the supported bytecode subset (default).",
     "eval": "Evaluate the AST (tree-walking interpreter, fallback).",
@@ -100,6 +101,11 @@ def get_main_parser() -> argparse.ArgumentParser:
         "--explain-types",
         action="store_true",
         help="Explain oort-core type checking (default target: types) or annotate thir/tbc on stderr.",
+    )
+    parser.add_argument(
+        "--explain-registers",
+        action="store_true",
+        help="Report register usage (default target: registers) or annotate bc/vm on stderr.",
     )
     parser.add_argument(
         "-c",
@@ -173,6 +179,13 @@ def parse_main_args(
         args.parser = os.environ.get("OORT_PARSER") or "python"
         if args.parser not in ("python", "rust"):
             parser.error("OORT_PARSER must be python or rust")
+    if args.explain_registers and args.target is None:
+        args.target = "registers"
+    if args.target == "registers" or args.explain_registers:
+        if args.target not in ("registers", "bc", "vm"):
+            parser.error("--explain-registers requires -t registers, bc or vm")
+        if args.cmd is None and args.input_file is None:
+            parser.error("register explanations require a file or -c")
     if args.target is None:
         args.target = "types" if args.explain_types else "vm"
     if args.target == "types":

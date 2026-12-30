@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     import os
 
     from ..bytecode import TypedProgram
+    from ..bytecode.registers import RegisterUsage
     from ..bytecode.typed_cache import TypedArtifactCache
     from ..hir.typed_link import TypedUnit
     from ..runtime.bytecode_vm import BytecodeVM
@@ -112,6 +113,15 @@ class Compiler:
         self._unit_cache: dict[Path, CompiledUnit] = {}
         self._compile_stack: list[Path] = []
         self._rust_parser: RustParser | None = None
+        self._on_registers = (
+            self._report_registers
+            if args.target == "registers" or getattr(args, "explain_registers", False)
+            else None
+        )
+
+    def _report_registers(self, usage: RegisterUsage) -> None:
+        stream = sys.stdout if self.args.target == "registers" else sys.stderr
+        print(usage.format(), file=stream)
 
     def _run_input(self, input_info: InputInfo) -> Any:
         """Share the optional worker with imports, never across program runs."""
@@ -200,19 +210,20 @@ class Compiler:
             print(format_typed_units(units))
             return None
 
-        if self.args.target == "bc":
+        if self.args.target in ("bc", "registers"):
             from ..bytecode import compile_module, disassemble_module
             from ..hir import lower_module
 
             assert isinstance(ast, nodes.ModuleNode)
             try:
-                program = compile_module(lower_module(ast))
+                program = compile_module(lower_module(ast), on_registers=self._on_registers)
             except OortException as e:
                 matched = self.error_handler.input_info_for(e.position) or input_info
                 self.error_handler.add(e, matched)
                 self.error_handler.report(exit_on_error=False, clear=True)
                 raise CompilerError() from None
-            print(disassemble_module(program))
+            if self.args.target == "bc":
+                print(disassemble_module(program))
             return None
 
         if self.args.target == "tbc":
@@ -462,7 +473,8 @@ class Compiler:
 
         def execute_module(ast: nodes.ModuleNode, env: Environment) -> OortObject:
             with interpreter.runtime.activate():
-                return vm.run_module(compile_bytecode(lower_module(ast)), env)
+                program = compile_bytecode(lower_module(ast), on_registers=self._on_registers)
+                return vm.run_module(program, env)
 
         return ModuleLoader(
             compile_module=compile_module,

@@ -19,7 +19,7 @@
             ├─ 树遍历 AST → Python ASTInterpreter             -t eval
             │
             ├─ 动态 HIR                                    [-t hir]
-            │    └─ 动态字节码                              [-t bc]
+            │    └─ 动态字节码                              [-t bc / registers]
             │         └─ Python BytecodeVM                   -t vm（默认）
             │
             └─ 仅 core → 各模块 typed HIR                    [-t thir]
@@ -43,6 +43,33 @@ Python 文件以下相对于 `src/oort_lang/`。先查 `driver/compiler.py` 的 
 | 为什么默认运行和 typed 路径表现不同 | `runtime/interpreter.py`、`runtime/bytecode_vm.py`、`bytecode/typed_vm.py` 三个执行入口 | [动态执行规则](../spec/12-hir-bytecode-vm.md)和[支持矩阵](../spec/06-conformance.md) |
 | 类型信息怎样进入指令 | `hir/typed_link.py` 收集模块，`hir/typed.py` 降为 typed HIR，`bytecode/typed_compile.py` 把操作编码到函数原型 | [Typed 字节码](../spec/14-typed-bytecode.md) |
 | 为什么模块里有函数却找不到 | `bytecode/typed_artifact.py` 构建、复用和链接产物。比较逐模块 `thir` 与链接后的 `tbc` | [模块链接与根导出](10-typed-backend.md#从类型检查到模块链接) |
+
+## 怎样读寄存器报告
+
+用一个字典构造观察函数的寄存器开销。下列命令只编译，不会调用 `table`。
+
+```bash
+oort -t registers -c 'def table() { {: "a": 1, "b": 2 :} }'
+```
+
+找到 `table` 一行。两个键和两个值各占一格，字典结果占一格，所以 HIR 需要 5 格。
+构造字典时，编译器再把两对键值复制到 4 个连续位置。因此函数需要
+`9/256 slots = HIR 5 + workspace 4`。同一函数中的调用和集合构造共用这段工作区，取最大值。
+
+- `requests` 统计生成 HIR 时申请了几次寄存器。参数包括方法的隐式接收者，
+  局部变量按绑定计数，同名遮蔽会另占一格。其余申请计作临时值。
+- `HIR peak` 表示为 HIR 保留的槽位峰值。当前分配器只增加编号，申请次数恰好等于峰值。
+  这两个数都不能告诉我们某一时刻还有多少值会被后续指令使用。
+- 两个 `peak at` 分别标出 HIR 达到峰值的申请和工作区需求最大的指令。指令名沿用 HIR，
+  例如 `BuildDict` 对应反汇编中的 `NEW_DICT`。没有额外工作区时只显示 HIR 峰值位置。
+
+遇到 `HIR register limit`，先看第 257 次申请发生在哪里。例如连续拼接列表后，
+最后一行 `len(xs)` 可能首次越界，前面多次拼接已经占用了大部分编号。
+遇到 `Bytecode register limit`，则看工作区的来源。64 对键值需要 129 格 HIR 和
+128 格工作区，单次构造就会超限。缩短其他函数无法释放当前函数的槽位。
+
+分配记录来自 `hir/lower.py`。动态编译与报告共用 `bytecode/registers.py` 的工作区计算。
+报告只描述编译时的布局，不写入字节码文件，也不测量运行时内存。
 
 ## Rust 从哪一行接手
 

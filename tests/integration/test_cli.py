@@ -56,6 +56,49 @@ print(fib(10))
     assert capsys.readouterr().out == "55\n"
 
 
+@pytest.mark.parametrize("options", [["-t", "registers"], ["--explain-registers"]])
+def test_register_report_does_not_run_code(monkeypatch, capsys, options):
+    source = 'def f(xs) { len(xs) }\nprint("should not run")'
+    assert _run_cli(monkeypatch, [*options, "-c", source]) == 0
+    out, err = capsys.readouterr()
+    assert not err
+    assert "should not run" not in out
+    assert "f @ <string>:1:1: 6/256 slots = HIR 4 + workspace 2" in out
+    assert "requests=4 (parameters=1, locals=0, temporaries=3)" in out
+    assert "workspace peak at Call" in out
+    assert "<main> @ " in out
+
+
+@pytest.mark.parametrize("target", ["vm", "bc"])
+def test_register_report_does_not_change_stdout(monkeypatch, capsys, target):
+    args = ["-t", target, "-c", "print(42)"]
+    assert _run_cli(monkeypatch, args) == 0
+    expected, err = capsys.readouterr()
+    assert not err
+    assert _run_cli(monkeypatch, ["--explain-registers", *args]) == 0
+    out, err = capsys.readouterr()
+    assert out == expected
+    assert "<main> @ <string>:1:1" in err
+
+
+def test_register_report_vm_includes_imports(monkeypatch, capsys, tmp_path):
+    lib = tmp_path / "helper.ort"
+    lib.write_text("def twice(x) { x * 2 }", encoding="utf-8")
+    main = tmp_path / "main.ort"
+    main.write_text('from "./helper" import twice\nprint(twice(21))', encoding="utf-8")
+    assert _run_cli(monkeypatch, ["--explain-registers", "-t", "vm", str(main)]) == 0
+    out, err = capsys.readouterr()
+    assert out == "42\n"
+    assert "twice @ " in err and "helper.ort:1:1" in err
+    assert "main.ort:1:1" in err
+
+
+@pytest.mark.parametrize("target", ["eval", "hir", "thir", "tbc", "tvm"])
+def test_register_report_rejects_other_backends(monkeypatch, capsys, target):
+    assert _run_cli(monkeypatch, ["--explain-registers", "-t", target, "-c", "1"]) == 2
+    assert "--explain-registers requires" in capsys.readouterr().err
+
+
 def test_bytecode_target_prints_disassembly(monkeypatch, capsys):
     source = """\
 def f(a) { a + 1 }
