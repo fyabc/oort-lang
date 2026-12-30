@@ -2,6 +2,7 @@
 
 """Tests for standard diagnostic rendering (GCC/Clang style)."""
 
+from oort_lang.diagnostics.base import ErrorContext
 from oort_lang.diagnostics.render import render_diagnostic, render_note, resolve_color
 from oort_lang.source.input_info import FileInputInfo, StringInputInfo
 from oort_lang.source.source_position import SourcePosition, SourceSpan
@@ -46,6 +47,13 @@ def test_saved_span_still_reports_origin_without_a_usable_source_file(tmp_path):
     assert render_diagnostic("missing", pos, FileInputInfo(path)) == expected
     path.write_bytes(b"\xff")
     assert render_diagnostic("missing", pos, FileInputInfo(path)) == expected
+
+
+def test_context_without_position_keeps_plain_output_on_one_line():
+    entry = ErrorContext("review\r\n\x1b[31m", None)
+    text = render_diagnostic("failed", None, StringInputInfo(""), contexts=(entry,))
+    assert text.splitlines() == ["error: failed", r"  note: review\r\n\x1b[31m"]
+    assert entry.message == "review\r\n\x1b[31m"
 
 
 def test_color_is_opt_in():

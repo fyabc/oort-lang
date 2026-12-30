@@ -171,6 +171,33 @@ for path in ["draft.txt", "notes.txt"] {
 - 操作错误是只读快照。`filename`、`line` 和 `column` 指向首次失败的调用，行列从 1 开始。
   多次传播同一份错误不会重新执行操作或改写记录。诊断保留原调用的实际范围，包括别名与跨行调用。
   加载仅记录起点的字节码时只标出起点。没有源码位置时三个字段均为 `null`。
+- `result.propagate(error, message)` 追加一条说明并向外传播。第二个参数必须是 `String`。
+  如果计算说明时出错，传播调用尚未发生。外层处理计算说明时的错误。
+- `error.contexts` 是只读元组，初始为空。每次追加都会产生新的错误值，保留原错误码、路径、消息和位置。
+  已缓存的错误不变。单参数传播保留已有说明。相同说明可以出现多次。
+- 每条说明的 `message` 为传入的原文。`filename`、`line`、`column` 指向这次追加说明的调用，
+  行列从 1 开始，无位置时均为 `null`。未捕获时，主错误后按追加顺序从内到外显示各条 `note`。
+
+例如两份稿件共用同一份读取结果。读取失败时，每份稿件都只看到自己的编号。
+
+```oort
+import "std/io"
+from "std/result" import attempt, propagate, Ok, Err
+
+val cached = attempt do { io.read_file("draft.txt") }
+for id in ["A", "B"] {
+    val checked = attempt do {
+        match cached {
+            Ok(text) => text
+            Err(e) => propagate(e, "核对原稿 " + id)
+        }
+    }
+    match checked {
+        Ok(text) => print(id, len(text))
+        Err(e) => print(e.code, e.contexts[0].message)
+    }
+}
+```
 
 ### 在 object 中匹配 Result 和 Option
 

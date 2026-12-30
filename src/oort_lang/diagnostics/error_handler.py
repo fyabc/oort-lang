@@ -111,6 +111,7 @@ class CompilerErrorHandler:
                     input_info,
                     severity=severity,
                     kind=error.diagnostic_name or type(error).__name__,
+                    contexts=error.contexts,
                     color=self._color,
                 ),
             )

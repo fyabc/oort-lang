@@ -1,10 +1,10 @@
 #! /usr/bin/env python
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from ..source.source_position import SourcePosition, SourceSpan
-from .base import OortException
+from .base import ErrorContext, OortException
 
 
 class RuntimeErrorKind(StrEnum):
@@ -25,6 +25,11 @@ class OperationFailure:
     operation: str
     path: str
     origin: SourceSpan | None
+    contexts: tuple[ErrorContext, ...] = ()
+
+    def with_context(self, message: str, position: SourcePosition | None) -> "OperationFailure":
+        entry = ErrorContext(message, SourceSpan.capture(position))
+        return replace(self, contexts=(*self.contexts, entry))
 
     @property
     def filename(self) -> str | None:
@@ -58,6 +63,7 @@ class OortOperationError(OortRuntimeError):
     def __init__(self, failure: OperationFailure):
         super().__init__(failure.message, failure.origin)
         self.failure = failure
+        self.contexts = failure.contexts
 
     @classmethod
     def at(

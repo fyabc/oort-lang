@@ -148,7 +148,7 @@ def test_propagated_operation_uses_only_available_bytecode_coordinates(tmp_path,
         'from "std/io" import stat as f\n'
         'from "std/result" import attempt, propagate, Err\n'
         'val r = attempt do { f("") }\n'
-        "match r { Err(e) => propagate(e) }\n"
+        'match r { Err(e) => propagate(e, "checking") }\n'
     )
     if strip_positions:
         program = replace(
@@ -162,7 +162,10 @@ def test_propagated_operation_uses_only_available_bytecode_coordinates(tmp_path,
         _run_with_stdlib(read_obc(path), tmp_path)
     error = raised.value
     assert error.failure.code == "io.invalid_path"
+    (note,) = error.failure.contexts
+    assert note.message == "checking"
     if strip_positions:
+        assert note.position is None
         assert error.position is None
         assert (error.failure.filename, error.failure.line, error.failure.column) == (
             None,
@@ -170,6 +173,8 @@ def test_propagated_operation_uses_only_available_bytecode_coordinates(tmp_path,
             None,
         )
     else:
+        assert note.position.start_line == 4
+        assert note.position.start_column == note.position.stop_column == 20
         assert (error.failure.line, error.failure.column) == (3, 22)
         assert error.position.start_column == error.position.stop_column == 21
 

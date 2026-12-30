@@ -1,6 +1,8 @@
 """Protected object calls, with independent expectations for both execution paths."""
 
 import errno
+import logging
+from dataclasses import FrozenInstanceError, replace
 from unittest.mock import patch
 
 import pytest
@@ -325,6 +327,139 @@ def test_propagation_uses_imported_source(target, tmp_path, monkeypatch, caplog)
     assert (error.failure.line, error.failure.column) == (3, 27)
     assert 'query("missing")' in caplog.text
     assert "^" * len('query("missing")') + "\n" in caplog.text
+
+
+_CACHED_ERROR = """\
+import "std/io"
+from "std/result" import attempt, propagate, Err
+val cached = attempt do { io.stat("") }
+val original = match cached { Err(e) => e }
+"""
+
+
+def test_context_is_local_to_one_use_of_a_cached_failure(target, run_source):
+    run = run_source(
+        _CACHED_ERROR
+        + """\
+def check(id) { attempt do { propagate(original, "核对 " + id) } }
+val first = check("A")
+val second = check("B")
+val outer = attempt do { match first { Err(e) => propagate(e, "核对 A") } }
+val again = attempt do { match outer { Err(e) => propagate(e) } }
+print(len(original.contexts))
+match again {
+    Err(e) if e.code == "io.invalid_path" => {
+        print(e.line, e.column, len(e.contexts), e.contexts is e.contexts)
+        for n in e.contexts { print(n.message, n.filename, n.line, n.column) }
+    }
+}
+match second { Err(e) => print(e.contexts[0].message) }
+(cached, first, second, outer, again)
+""",
+        target,
+    )
+    assert run.stdout.splitlines() == [
+        "0",
+        "3 27 2 true",
+        "核对 A <string> 5 30",
+        "核对 A <string> 8 50",
+        "核对 B",
+    ]
+    errors = [payload(r, "Err") for r in run.value]
+    original, first, second, outer, again = (e.failure for e in errors)
+    (note,) = errors[1].get("contexts")
+    assert note.get("message").host_value == "核对 A"
+    assert not original.contexts
+    assert outer is again
+    assert replace(outer, contexts=()) == original
+    assert len(first.contexts) == len(second.contexts) == 1
+    assert first.contexts[0] is outer.contexts[0]
+    with pytest.raises(FrozenInstanceError):
+        outer.contexts[0].message = "changed"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "propagate()",
+        'propagate(e, "a", "b")',
+        "propagate(e, null)",
+        "propagate(e, 42)",
+        'propagate(e.contexts[0], "forged")',
+        "e.contexts = []",
+        'e.contexts[0].message = "changed"',
+    ],
+)
+def test_context_misuse_escapes_attempt(target, body):
+    error = failure(
+        target,
+        _CACHED_ERROR
+        + 'val annotated = attempt do { propagate(original, "first") }\n'
+        + "val e = match annotated { Err(x) => x }\n"
+        + f"attempt do {{ {body} }}",
+    )
+    assert type(error) is OortTypeError
+    assert error.position.start_line == 7
+
+
+def test_context_tuple_rejects_item_assignment(target):
+    error = failure(
+        target,
+        _CACHED_ERROR
+        + 'val annotated = attempt do { propagate(original, "first") }\n'
+        + "val e = match annotated { Err(x) => x }\n"
+        + "attempt do { e.contexts[0] = null }",
+    )
+    assert type(error) is OortRuntimeError
+    assert "'Tuple' object does not support item assignment" in error.msg
+
+
+def test_failing_context_argument_preempts_propagation_in_guard(target, run_source):
+    run = run_source(
+        _CACHED_ERROR
+        + """\
+def describe() {
+    print("once")
+    io.read_file("")
+}
+val next = attempt do {
+    match cached {
+        Err(e) if propagate(e, describe()) => print("wrong body")
+        _ => print("wrong fallback")
+    }
+}
+match next { Err(e) => print(e.operation, e.line, len(e.contexts)) }
+print(original.operation, original.line, len(original.contexts))
+""",
+        target,
+    )
+    assert run.stdout == "once\nio.read_file 7 0\nio.stat 3 0\n"
+
+
+def test_uncaught_contexts_are_reported_once_in_propagation_order(
+    target, tmp_path, monkeypatch, caplog
+):
+    monkeypatch.chdir(tmp_path)
+    caplog.set_level(logging.WARNING)
+    (tmp_path / "lib.ort").write_text(
+        _CACHED_ERROR + 'def check() { propagate(original, "inner") }\n', encoding="utf-8"
+    )
+    error = failure(
+        target,
+        'import "./lib"\nfrom "std/result" import attempt, propagate as p, Err\n'
+        'match attempt(lib.check) { Err(e) => p(\n    e, "outer"\n) }',
+    )
+    assert isinstance(error, OortOperationError)
+    inner, outer = error.failure.contexts
+    assert inner.position.filename == error.position.filename
+    assert inner.position.filename.endswith("lib.ort")
+    assert (outer.position.start_line, outer.position.stop_line) == (3, 5)
+    assert caplog.text.count("error[OortRuntimeError]") == 1
+    assert caplog.messages[0].splitlines()[-2:] == [
+        f"  note: inner at {inner.position.filename}:5:15",
+        "  note: outer at <string>:3:38",
+    ]
+    assert "1 error generated." in caplog.messages
 
 
 def test_native_import_precedence_and_identity(target, tmp_path, monkeypatch, run_source):

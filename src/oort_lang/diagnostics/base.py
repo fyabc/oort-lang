@@ -1,11 +1,22 @@
 #! /usr/bin/env python
 
-from ..source.source_position import AbstractSourcePosition, SourcePosition
+from dataclasses import dataclass
+
+from ..source.source_position import AbstractSourcePosition, SourcePosition, SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
+class ErrorContext:
+    """One explicit annotation, independent of the active call stack."""
+
+    message: str
+    position: SourceSpan | None
 
 
 class OortException(Exception):
     # Internal error categories may share an existing user-facing diagnostic.
     diagnostic_name: str | None = None
+    contexts: tuple[ErrorContext, ...] = ()
 
     def __init__(self, msg: str, position: AbstractSourcePosition | None, recoverable: bool = True):
         self.msg = msg

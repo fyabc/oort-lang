@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from ..source.input_info import InputInfo
     from ..source.source_position import AbstractSourcePosition
+    from .base import ErrorContext
 
 _RESET = "\x1b[0m"
 _BOLD = "\x1b[1m"
@@ -62,6 +63,7 @@ def render_diagnostic(
     *,
     severity: str = "error",
     kind: str = "",
+    contexts: tuple[ErrorContext, ...] = (),
     color: bool = False,
 ) -> str:
     """Render one diagnostic as a standard multi-line text block."""
@@ -72,7 +74,12 @@ def render_diagnostic(
         head = f"{painted_label}: {message}"
     else:
         head = f"{_paint(str(position), _BOLD, color)}: {painted_label}: {message}"
-    return "\n".join([head, *_source_excerpt(position, input_info, color)])
+    # Explicit context belongs to the error even when INFO call traces are hidden.
+    lines = [head, *_source_excerpt(position, input_info, color)]
+    for entry in contexts:
+        text = entry.message.replace("\r", r"\r").replace("\n", r"\n").replace("\x1b", r"\x1b")
+        lines.append(render_note(text, entry.position, input_info, color=color))
+    return "\n".join(lines)
 
 
 def render_note(

@@ -56,6 +56,7 @@ def test_file_failure_survives_callback(compiler, tmp_path, caplog, call, operat
         "message": error.msg,
         "operation": operation,
         "path": path.as_posix(),
+        "contexts": (),
         "origin": {
             "filename": "<string>",
             "start_line": 4,
