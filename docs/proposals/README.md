@@ -56,6 +56,7 @@
 | [0032](0032-core-ordering-and-sorting.md) | `oort-core` 可排序契约、List 拼接/字典序与 `sorted` | Implemented（C5a–C5d） |
 | [0033](0033-generic-functions.md) | `oort-core` 泛型函数、类型实参推断与单态化 | Implemented（B6a / B6b） |
 | [0034](0034-container-contracts.md) | 两种方言共享可变容器的类型契约 | Accepted（部分实现，core 集合不变型） |
+| [0035](0035-object-error-model.md) | 异常传播、显式捕获与跨方言 Result | Accepted（错误模型，问号调用仍为候选） |
 
 ## 流程
 
@@ -117,6 +118,7 @@
 | 2026-12-25 | 核对 object → core 的单向函数调用范围，B1 与 B3 遵守同一语言契约。反向调用、类和 C FFI 仍在范围外 | [OP 0028](0028-object-core-boundary.md)（Implemented），[Spec 07](../spec/07-modules.md#跨方言函数调用) |
 | 2026-12-26 | 固定类型容器与受检视图共同保留别名，同次调用冲突在入栈前拒绝，可写集合不变型。实施后替换 OP 0028 的容器复制规则 | [OP 0034](0034-container-contracts.md)（Accepted），[OP 0028](0028-object-core-boundary.md) |
 | 2026-12-30 | 采纳声明式 DSL 词表与层内严格绑定，普通函数沿用词法解析。L0 实现 core 普通尾随 lambda，L1 设计逐方法标记与入口导入 | [OP 0002](0002-dsl-support.md)（Accepted，部分实现），[Design 05](../design/05-macro-system-design.md) |
+| 2026-12-30 | 两种方言长期共享 `try/catch`。只有显式指定 `Fault` 或相应子类才能捕获程序缺陷与契约错误。先验证 object 保护调用 | [OP 0035](0035-object-error-model.md)（Accepted，问号调用仍为候选） |
 
 ## 设计原则（所有提案必须满足）
 
