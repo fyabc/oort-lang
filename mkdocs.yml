@@ -116,6 +116,7 @@ nav:
       - OP 0037 标准库命名空间与模块来源: proposals/0037-stdlib-namespace.md
       - OP 0038 文件元数据与只读 FileInfo: proposals/0038-file-metadata.md
       - OP 0039 调用者源码位置与位置值: proposals/0039-caller-location.md
+      - OP 0040 工程依赖、包管理与源码分发: proposals/0040-package-management.md
   - 设计:
       - 设计索引: design/00-INDEX.md
       - 运行时值表示: design/01-runtime-value-representation.md

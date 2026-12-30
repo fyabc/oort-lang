@@ -31,7 +31,7 @@
 - `module_id` 使用相对入口/模块根的 POSIX 路径，例如 `lib`、`math`、
   `collections/list`；
 - artifact 不包含绝对宿主路径；
-- 后续 package manager 再升级为 `package::module`。
+- 工程模式下的 `package::module` 身份见 [OP 0040 草案](0040-package-management.md)。
 
 ### 2. 导入语法
 
