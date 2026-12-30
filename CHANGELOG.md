@@ -16,6 +16,11 @@
   `sorted(xs) do(x: Int) { -x }`。仅传回调时可写 `run do() { 42 }`。
   参数仍须显式标注，`oort-object` 的 `&block` 绑定规则保持不变。
 
+### 修复
+
+- 当 `oort-object` 读取 `oort-core` 返回的枚举值时，访问不存在的属性会在该处报告
+  `OortAttributeError`。Python 和 Rust 两种 core 后端都不再泄漏 Python 异常。
+
 ## [0.7.0] - 2026-12-30
 
 ### 新增

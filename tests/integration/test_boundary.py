@@ -113,6 +113,62 @@ print(a.area(sa), b.area(sb))
 
 
 @pytest.mark.parametrize("target", ["eval", "vm"])
+@pytest.mark.parametrize(
+    ("expression", "attribute"), [("failure()", "error"), ("shape()", "radius")]
+)
+def test_boundary_adt_missing_attribute(tmp_path, caplog, target, expression, attribute):
+    _write(
+        tmp_path,
+        "lib.ort",
+        """#lang oort-core
+enum Shape { Circle(radius: Int) }
+def shape() -> Shape { Circle(2) }
+def failure() -> Result[Int, String] { Err("negative") }
+""",
+    )
+    main = _write(
+        tmp_path,
+        "main.ort",
+        f"""#lang oort-object
+import "./lib"
+val item = lib.{expression}
+print(item.{attribute})
+""",
+    )
+
+    with pytest.raises(CompilerError):
+        get_compiler(["NOT_EXIST", "-t", target]).run_file(main)
+    assert "main.ort:4:7:" in caplog.text
+    assert "OortAttributeError" in caplog.text
+    assert f"has no attribute '{attribute}'" in caplog.text
+
+
+@pytest.mark.parametrize("target", ["eval", "vm"])
+def test_boundary_adt_type_has_metaclass(tmp_path, run_file, target):
+    _write(
+        tmp_path,
+        "lib.ort",
+        """#lang oort-core
+def make() -> Result[Int, String] { Ok(7) }
+def read(r: Result[Int, String]) -> Int { match r { Ok(n) => n, Err(e) => -1 } }
+""",
+    )
+    main = _write(
+        tmp_path,
+        "main.ort",
+        """#lang oort-object
+import "./lib"
+val r = lib.make()
+print(type(type(r)) == Type)
+print(type(r).mro()[1] == Object)
+print(lib.read(r))
+""",
+    )
+
+    assert run_file(main, target=target).stdout == "true\ntrue\n7\n"
+
+
+@pytest.mark.parametrize("target", ["eval", "vm"])
 def test_boundary_core_module_can_import_core(tmp_path, run_file, target):
     _write(
         tmp_path,

@@ -200,7 +200,7 @@ def _rust_exports(program: TypedProgram) -> dict[str, _RustFunction] | None:
     for i, proto in enumerate((*program.functions, program.main)):
         for slot, ty in enumerate(proto.types):
             if isinstance(ty, AdtType) and ty not in types:
-                types[ty] = (i, slot, OortType(adt_runtime_name(ty)))
+                types[ty] = (i, slot, OortType.create_type_object(adt_runtime_name(ty)))
     try:
         return extension.load(encode_linked_bundle(program), list(types.values()))
     except RuntimeError as exc:

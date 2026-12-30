@@ -129,7 +129,7 @@ class TypedCodeVM:
                 if index is None:
                     raise OortTypeError(f"Unknown ADT type {ir_type}.", proto.positions[0])
                 runtime_name = adt_runtime_name(ir_type)
-                self._adt_types[runtime_name] = OortType(runtime_name)
+                self._adt_types[runtime_name] = OortType.create_type_object(runtime_name)
                 self._adt_by_name[runtime_name] = index
         constructor_id = 0
         for decl_index_value, decl in enumerate(program.adt_decls):
