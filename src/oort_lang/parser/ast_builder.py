@@ -205,17 +205,10 @@ class ASTBuilder(ExpressionParsingMixin, ParameterParsingMixin, OortVisitor):
         return BlockExpr(body, statements)
 
     def visitCatchClause(self, ctx: OortParser.CatchClauseContext) -> CatchClause:
-        if ctx.condition() is not None:
-            self.error_handler.add(
-                UnsupportedSyntax(
-                    "catch guards are not supported yet.",
-                    SourcePosition.from_context(ctx.condition()),
-                ),
-                self.input_info,
-            )
+        guard = self.visit(ctx.condition()) if ctx.condition() is not None else None
         category = ctx.category.getText() if ctx.category is not None else ""
         return CatchClause(
-            ctx, ctx.identifier(0).getText(), category, self.visitTryBlock(ctx.tryBlock())
+            ctx, ctx.identifier(0).getText(), category, self.visitTryBlock(ctx.tryBlock()), guard
         )
 
     def visitThrowExpr(self, ctx: OortParser.ThrowExprContext) -> ThrowExpr:

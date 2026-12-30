@@ -86,6 +86,7 @@ class Handler:
     stop: int
     category: CatchCategory
     target: int
+    limit: int  # exclusive end of this handler, including its guard
     dst: int
 
 
@@ -133,9 +134,12 @@ class Proto:
             for offset in range(stop, index):
                 clause = code[offset]
                 target = offset + 1 + clause.sbx
-                if not index <= target < end <= len(code):
+                limit = offset + 2 + code[offset + 1].sbx if offset + 1 < index else end
+                if not index <= target < limit <= end <= len(code):
                     raise ValueError("Invalid catch target")
-                handlers.append(Handler(start, stop, CatchCategory(clause.a), target, region.a))
+                handlers.append(
+                    Handler(start, stop, CatchCategory(clause.a), target, limit, region.a)
+                )
         return tuple(handlers)
 
     @cached_property

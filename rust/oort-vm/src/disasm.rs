@@ -134,6 +134,8 @@ fn format_dynamic(proto: &Proto, pc: usize, word: u32) -> String {
         CALL => format!("CALL R{} nargs={}", f.a, f.c),
         RET => format!("RET R{}", f.a),
         THROW => format!("THROW R{}", f.a),
+        CATCH_GUARD => format!("CATCH_GUARD R{}", f.a),
+        RETHROW => "RETHROW".to_string(),
         OPEN_ITER => format!("OPEN_ITER R{} R{}", f.a, f.b),
         ITER_NEXT => format!("ITER_NEXT R{} R{} R{}", f.a, f.b, f.c),
         NEW_LIST | NEW_TUPLE | NEW_SET => {

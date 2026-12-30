@@ -67,7 +67,7 @@ from .objects import (
     OortSuperProxy,
     OortTuple,
 )
-from .stdlib.errors_module import catch_category, caught_value, throw_value
+from .stdlib.errors_module import catch_category, caught_value, check_catch_guard, throw_value
 from .suggestions import name_suggestion
 from .type_system import OortType, SlotDefinition
 
@@ -138,12 +138,16 @@ class OortVMClosure(OortVMInvokable, OortObject):
         self,
         args: list[OortObject],
         position: SourcePosition | None = None,
+        *,
+        enclosing_error: OortRuntimeError | None = None,
     ) -> OortObject:
         interpreter = self.vm.interpreter
         previous = interpreter._current_method
         interpreter._current_method = self
         try:
-            return self.vm.invoke_positional_closure(self, args, None, position)
+            return self.vm.invoke_positional_closure(
+                self, args, None, position, enclosing_error=enclosing_error
+            )
         finally:
             interpreter._current_method = previous
 
@@ -270,6 +274,8 @@ class BytecodeVM:
         args: list[OortObject],
         this: OortObject | None,
         position: SourcePosition | None,
+        *,
+        enclosing_error: OortRuntimeError | None = None,
     ) -> OortObject:
         proto = closure.proto
         signature = proto.signature
@@ -301,6 +307,7 @@ class BytecodeVM:
                 closure.env,
                 registers=registers,
                 definition_ext_env=closure.definition_ext_env,
+                enclosing_error=enclosing_error,
             )
         evaluated = [EvaluatedArg(value) for value in args]
         return self.invoke_evaluated_closure(closure, evaluated, position, this)
@@ -434,6 +441,7 @@ class BytecodeVM:
         env: Environment | None = None,
         *,
         registers: list[Any] | None = None,
+        enclosing_error: OortRuntimeError | None = None,
         definition_ext_env: Environment | None = None,
     ) -> OortObject:
         if env is None:
@@ -465,8 +473,13 @@ class BytecodeVM:
         interpreter = self.interpreter
         runtime_null = interpreter.runtime.null
         handlers: tuple[Handler, ...] = ()
+        # Keep propagation state on the invocation, never on a captured VMFrame.
+        active: list[tuple[Handler, OortRuntimeError]] = []
         pc = 0
         while pc < instructions_count:
+            # Both ordinary branches and loop jumps can leave a handler.
+            while active and not active[-1][0].target <= pc < active[-1][0].limit:
+                active.pop()
             decoded = instructions[pc]
             position = positions[pc] if pc < positions_count else _fallback_position()
             op = decoded.op
@@ -669,7 +682,12 @@ class BytecodeVM:
                             guard_positions = guard.proto.positions
                             guard_position = guard_positions[-1] if guard_positions else position
                             if not check_match_guard(
-                                guard.invoke(guard_args, guard_position), guard_position
+                                guard.invoke(
+                                    guard_args,
+                                    guard_position,
+                                    enclosing_error=active[-1][1] if active else enclosing_error,
+                                ),
+                                guard_position,
                             ):
                                 continue
                         if not 0 <= arm.function_index < len(module.functions):
@@ -685,7 +703,12 @@ class BytecodeVM:
                             env,
                         )
                         args = [bindings[name] for name in closure.proto.params]
-                        registers[a] = closure.invoke(args, position)
+                        # A match arm is a compiler helper in the same source function.
+                        registers[a] = closure.invoke(
+                            args,
+                            position,
+                            enclosing_error=active[-1][1] if active else enclosing_error,
+                        )
                         break
                     else:
                         raise match_fault(scrutinee, position)
@@ -1005,6 +1028,34 @@ class BytecodeVM:
                     except ValueError as exc:
                         raise OortTypeError(f"Invalid exception table: {exc}", position) from exc
                     pc += 1
+                elif op is Op.CATCH_GUARD:
+                    if not active:
+                        raise OortTypeError("Catch guard outside a handler.", position)
+                    if check_catch_guard(registers[a], position):
+                        pc += 1
+                        continue
+                    # Only a false guard resumes selection within this group.
+                    # A new failure at this PC goes to a surrounding region.
+                    current = active[-1][0]
+                    category = catch_category(active[-1][1])
+                    assert category is not None
+                    for candidate in handlers:
+                        if (
+                            candidate.start == current.start
+                            and candidate.target >= current.limit
+                            and candidate.category & category
+                        ):
+                            active[-1] = (candidate, active[-1][1])
+                            pc = candidate.target
+                            break
+                    else:
+                        raise active.pop()[1]
+                elif op is Op.RETHROW:
+                    if active:
+                        raise active[-1][1]
+                    if enclosing_error is not None:
+                        raise enclosing_error
+                    raise OortTypeError("Rethrow outside a handler.", position)
                 elif op is Op.THROW:
                     throw_value(registers[a], position)
                 elif op is Op.RET:
@@ -1053,6 +1104,10 @@ class BytecodeVM:
                     if handler.start <= pc < handler.stop and handler.category & category:
                         registers[handler.dst] = caught_value(error)
                         pc = handler.target
+                        # A failing guard/body may have left one or more handlers.
+                        while active and not active[-1][0].target <= pc < active[-1][0].limit:
+                            active.pop()
+                        active.append((handler, error))
                         break
                 else:
                     raise

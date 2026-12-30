@@ -202,7 +202,6 @@ try { fail() } catch (f: Fault) { f.line }
             "try {} catch (_: OperationError) {} catch (_: ApplicationError) {} catch (_: Exception) {}",
             "Unreachable catch",
         ),
-        ("try {} catch (e: Fault) if true {}", "catch guards"),
         ("try { throw } catch (e: Fault) {}", "Bare throw"),
         (
             "#lang oort-core\ndef f() -> Int { try { 1 } catch (_: Fault) { 2 } }",

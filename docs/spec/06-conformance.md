@@ -21,7 +21,7 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 | [DSL 接收者块](04-functions.md#dsl-接收者块) | 两方言支持本模块的有限声明、入口展开、错层及歧义检查。object 还支持按名导入 object 入口 |
 | 字面量 | 整数、浮点、字符串（含 `r`、三引号）、布尔、`null`、List/Tuple/Dict/Set、切片 |
 | 表达式 | 全部内建运算符、运算符重载（`def operator "<sym>"`、`"[]"`/`"[]="`）、位运算高于比较、比较非结合、`Bool` 与 `Int` 严格区分（含嵌套容器）、容器递归值相等、Dict/Set 键相等、List/Tuple 字典序与 Set 子集比较（Dict 无排序）、`and`/`or` 短路、属性与 `on_missing` fallback、下标、调用、尾随 lambda、块、`if`/`while`/`for` 表达式、行首 `.` 方法链续行 |
-| 语句 | `var`/`val`（含多目标解包）、赋值（含 `//=` 等增强赋值、元组交换）、`if`/`elif`/`else`、`while`、`for`、`return`、`break expr`、`continue`、[`throw expr`](03-statements.md#抛出错误)、[`try/catch` 表达式](03-statements.md#按类别捕获错误) |
+| 语句 | `var`/`val`（含多目标解包）、赋值（含 `//=` 等增强赋值、元组交换）、`if`/`elif`/`else`、`while`、`for`、`return`、`break expr`、`continue`、[`throw expr` 与单独的 `throw`](03-statements.md#抛出错误)、[`try/catch` 表达式和严格 Bool 守卫](03-statements.md#按类别捕获错误) |
 | 函数 | `def`、`do` lambda、闭包、递归、尾随闭包；所有显式形参列表都使用括号；lambda 支持 `$0`/`$1` 匿名参数；默认值、关键字实参、`/`、`*`、`*args`、`**kwargs`、`&block` |
 | 类 | 定义、实例化、`__init__`、方法、类方法、单/多重继承、C3 MRO、元类、`this`/`super`；开放字段袋、方法遮蔽检查、身份键哈希 |
 | 扩展 | 类外 `def C.f` 与 `def C.operator "<sym>"`；词法作用域、导入激活、调用点歧义、继承与 `super`（只查类成员） |
@@ -38,11 +38,11 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 
 | 特性 | 示例 | 诊断信息 |
 |------|------|----------|
-| 无参数抛出 | `throw` | Bare throw is not supported yet ... |
+| 在处理块之外、守卫中或跨函数重抛 | `catch (_: Fault) { do { throw } }` | Bare throw requires a catch body in the same function. |
 | 缺少或未知捕获类别 | `catch (e)`、`catch (e: Throwable)` | catch requires an explicit error category / Unknown catch category |
 | 已被覆盖的捕获类别 | `catch (_: Exception) {} catch (_: ApplicationError) {}` | Unreachable catch ... |
 | 重新赋值给处理器绑定 | `catch (e: Fault) { e = null }` | Cannot assign to catch binding ... |
-| 捕获守卫 | `catch (e: Fault) if true {}` | catch guards are not supported yet. |
+| 从捕获守卫向外跳转 | `catch (e: Fault) if return true {}` | Cannot return / Cannot jump ... in a catch guard. |
 | core 捕获 | `try {} catch (_: Fault) {}` | try/catch is not supported in oort-core yet. |
 | core 抛出 | `throw e` | throw is not supported in oort-core yet. |
 | 宏系统 | `macro m {}`、`@m(1)` | The macro system is not implemented yet. |

@@ -9,7 +9,7 @@ ifStmt
 forStmt
 whileStmt
 expression              # 表达式语句
-return / break / continue / throw expression
+return / break / continue / throw [expression]
 import ...              # 仅模块顶层，见 07-modules.md
 @[ ... ]                # 限 DSL 声明，见 04-functions.md
 ```
@@ -136,6 +136,12 @@ match attempt do { io.read_file("manifest.txt") } {
 - 未捕获的应用异常在抛出点报告，另注构造位置和原因链。操作错误和 Fault 保留原始失败位置，
   另注本次抛出点。多次抛出同一个值时，各次调用路径彼此独立，不会修改 `cause` 或 `contexts`。
 
+在 `catch` 的处理块中，可以用单独的 `throw` 继续传播正在处理的错误。它保留错误对象、原始位置、
+调用路径、上下文和原因链，不为这行 `throw` 添加新的抛出位置。`throw e` 则用给定值发起一次新的传播。
+
+无参数形式只在同一源码函数的处理块内有效。嵌套处理器结束后恢复外层错误。处理器中定义的函数或
+lambda 不能借用外层的单独 `throw`，但可保存错误值并用 `throw e` 抛出。单独一行的 `throw` 到行末结束。
+
 ## 按类别捕获错误
 
 `oort-object` 可以在 `try` 后面写一个或多个 `catch`。每个块都用花括号。正常完成时取保护块的末值，
@@ -147,13 +153,16 @@ import "std/io"
 def read_optional(path) {
     try {
         io.read_file(path)
+    } catch (e: OperationError) if e.code == "io.not_found" {
+        ""
     } catch (e: OperationError) {
-        if e.code == "io.not_found" { "" } else { throw e }
+        print("读取失败", e.code)
+        throw
     }
 }
 ```
 
-文件缺失时，上例返回空字符串。权限不足或解码失败时，`throw e` 把原操作错误交给外层处理。
+文件缺失时，上例返回空字符串。权限不足或解码失败时，第二个处理器记录错误码，再用 `throw` 原样向外传播。
 若传入整数，参数类型错误属于 Fault，会直接越过此处理器。
 
 | 类别 | 能接住的错误 |
@@ -164,16 +173,22 @@ def read_optional(path) {
 | `Fault` | 运行时确认的程序错误，例如除零、下标越界、模式未命中、进入 core 前的传参契约错误 |
 
 - 类别名由语言识别，无需导入，同名变量不影响匹配。`catch (e: Fault)` 把完整的只读错误值绑定到
-  本分支的局部名字 `e`，不能给它重新赋值。`catch (_: Fault)` 不创建绑定。
+  本分支的局部名字 `e`，守卫和处理块共享它，不能给它重新赋值。`catch (_: Fault)` 不创建绑定。
+- 类别匹配后才求值可选的 `if` 守卫，每个候选分支最多求值一次。只有 `true` 进入处理块，`false`
+  继续检查下一分支。所有守卫均为假时，原错误继续向外传播。各候选分支拿到同一个错误对象。
+- 守卫严格要求 `Bool`。返回 `1`、`null` 等其他值会在守卫位置产生新的类型错误（Fault）。
+  守卫求值失败也直接由外层处理，同组后续分支不会接手。原错误不会自动成为新错误的 `cause`。
+- 守卫不能直接使用无参数 `throw`，也不能用 `return`、`break` 或 `continue` 跳出守卫。
+  在守卫内部新建的函数、循环和嵌套处理器可以使用各自的返回、跳转和重抛。
 - 先看最内层仍在执行的保护块，再按书写顺序选第一个匹配的处理器。没有匹配时原错误继续向外传播。
   处理器自身失败也向外传播，不再尝试同组的其他处理器。已发生的副作用保留。
 - 保护块和处理器各有局部作用域。`return`、`break`、`continue` 仍指向原函数或循环。
   跳转前先计算返回值或循环结果，求值失败时仍可由当前位置的处理器接住。
   闭包只在实际调用时受当时的保护区约束。
-- 前端拒绝省略类别、未知类别及已被前面分支完全覆盖的类别。例如在 `Exception` 后面
+- 前端拒绝省略类别、未知类别及已被前面无守卫分支完全覆盖的类别。例如在无守卫的 `Exception` 后面
   不能再写 `OperationError`，仍可写 `Fault`。
 - 导入失败、损坏的字节码、宿主故障、进程退出及 core 内部失败均不交给 object 处理器。
-  目前不支持处理器守卫、无参数 `throw` 或在 `oort-core` 中使用 `try/catch` 和 `throw`。
+  `oort-core` 暂不支持 `try/catch` 和 `throw`。
 
 ## 语句列表与块
 

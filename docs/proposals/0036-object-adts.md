@@ -123,7 +123,7 @@ match step {
 
 ## 5. 跨方言和可变载荷
 
-[OP 0035 的应用异常设计](0035-object-error-model.md#25-业务问题何时成为异常)复用普通业务枚举。声明与构造枚举不会自动抛出。F3c 已支持在 object 包装 core 返回的合格枚举。不可变性限制只作用于包装操作，普通枚举仍可携带可变对象。直接匹配导入的业务枚举仍需 ADT2b。F4c 的 `catch (e: ApplicationError)` 绑定整个错误值。ADT2b 后可在块内用 `match e.detail` 处理业务模式。F4d 计划让处理器守卫与模式守卫一样严格要求 `Bool`。处理器全部未命中会继续传播原异常，只有普通 `match` 未命中才产生新 `MatchFault`。
+[OP 0035 的应用异常设计](0035-object-error-model.md#25-业务问题何时成为异常)复用普通业务枚举。声明与构造枚举不会自动抛出。F3c 已支持在 object 包装 core 返回的合格枚举。不可变性限制只作用于包装操作，普通枚举仍可携带可变对象。直接匹配导入的业务枚举仍需 ADT2b。F4c 的 `catch (e: ApplicationError)` 绑定整个错误值。ADT2b 后可在块内用 `match e.detail` 处理业务模式。F4d 已让处理器守卫与模式守卫一样严格要求 `Bool`。处理器全部未命中会继续传播原异常，只有普通 `match` 未命中才产生新 `MatchFault`。
 
 现有边界按声明来源、类型名和具体类型实参守卫，传递容器时复制。用两个 core 模块分别生成 `Draw(3)`，在 `4b5d1f2` 的 eval、VM 与 Python、Rust core 后端四种组合中，同一声明的两个值相等，跨声明不等。调用另一模块的消费函数会被拒绝。直接读取 `left.Draw` 仍报属性错误。这是实施前的基线。
 

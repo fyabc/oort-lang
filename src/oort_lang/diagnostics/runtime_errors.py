@@ -89,6 +89,8 @@ class OortRuntimeError(OortException):
     throw_site: SourceSpan | None = None
     # A thrown native value can be bound again without losing object identity.
     thrown_value: object | None = None
+    # Shared by candidate guards and outer handlers during this propagation only.
+    bound_value: object | None = None
     fault_code = "fault.runtime"
 
     def record_call(self, position: SourcePosition, callee: str | None) -> None:

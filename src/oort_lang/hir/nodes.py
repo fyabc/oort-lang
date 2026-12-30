@@ -324,6 +324,16 @@ class Return(Instruction):
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class CatchGuard(Instruction):
+    src: int
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Rethrow(Instruction):
+    """Resume the current propagation without selecting a new throw site."""
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class Throw(Instruction):
     src: int
 
@@ -440,7 +450,7 @@ def register_reads(instruction: Instruction) -> tuple[int, ...]:
             *(reg for _, reg in instruction.keywords),
             *((instruction.block,) if instruction.block is not None else ()),
         )
-    if isinstance(instruction, (Return, Throw)):
+    if isinstance(instruction, (Return, Throw, CatchGuard)):
         return (instruction.src,)
     if isinstance(instruction, OpenIterator):
         return (instruction.iterable,)

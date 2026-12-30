@@ -42,6 +42,7 @@ EXPECTED_OUTPUTS = {
     "05_stdlib/05_03_result_match.ort": "nonempty\n",
     "05_stdlib/05_04_file_info.ort": ". directory null\n",
     "05_stdlib/05_05_try_catch.ort": "<空路径> 原稿读取失败 io.invalid_path\n可预览\n",
+    "05_stdlib/05_06_catch_guards.ort": "读取失败 io.invalid_path\n请检查路径\n已读取\n",
     "06_iterators/06_00_user_iterators.ort": ("3\n2\n1\n(a, true) (b, true) (null, false)\n1\n"),
     "08_core/08_00_core_basics.ort": "6\ntrue\ntrue\n",
     "08_core/08_01_core_functions.ort": "1\n120\ntrue\n",

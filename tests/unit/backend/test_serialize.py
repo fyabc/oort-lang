@@ -310,3 +310,41 @@ def test_invalid_handler_data_cannot_be_caught(invalid):
     with pytest.raises(OortTypeError, match="Invalid exception table") as raised:
         _run(broken)
     assert raised.value.catchable is None
+
+
+@pytest.mark.parametrize("strip_positions", [False, True])
+def test_guard_and_rethrow_round_trip(tmp_path, strip_positions):
+    hir = lower_module(
+        build_ast("""\
+try {
+    try { 1 // 0 }
+    catch (e: Fault) if false { 1 }
+    catch (e: Fault) if e.code == "fault.arithmetic" { throw }
+} catch (f: Fault) { f }
+""")
+    )
+    program = compile_module(hir)
+    if strip_positions:
+        program = replace(program, main=replace(program.main, positions=()))
+    path = tmp_path / "rethrow.obc"
+    write_obc(program, path)
+    restored = read_obc(path)
+    for text in (format_module(hir), disassemble_module(restored)):
+        assert text.count("CATCH_GUARD R") == 2
+        assert "RETHROW" in text
+    value = _run_with_stdlib(restored, tmp_path)
+    assert value.get("line").host_value == (None if strip_positions else 2)
+    assert value.get("code").host_value == "fault.arithmetic"
+
+
+@pytest.mark.parametrize("opcode", ["CATCH_GUARD", "RETHROW"])
+def test_handler_instructions_require_active_state(opcode):
+    from oort_lang.bytecode.opcodes import Op, encode_abc
+
+    program = _compile("try { 1 } catch (_: Fault) { 2 }")
+    code = list(program.main.code)
+    pc = next(i for i, instr in enumerate(program.main.decoded) if instr.op is Op.TRY)
+    code[pc + 1] = encode_abc(Op[opcode], 0, 0, 0)
+    with pytest.raises(OortTypeError, match="outside a handler") as raised:
+        _run(replace(program, main=replace(program.main, code=tuple(code))))
+    assert raised.value.catchable is None

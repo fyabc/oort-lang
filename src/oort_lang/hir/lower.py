@@ -28,6 +28,7 @@ from .nodes import (
     BuildSlice,
     BuildTuple,
     Call,
+    CatchGuard,
     CatchTarget,
     DefineFunction,
     FreshLocals,
@@ -54,6 +55,7 @@ from .nodes import (
     OpenIterator,
     Pattern,
     RegisterExtension,
+    Rethrow,
     Return,
     SetAttr,
     SetItem,
@@ -931,7 +933,9 @@ class HirLowerer:
             return self._lower_assignment(node)
         if isinstance(node, nodes.ThrowExpr):
             if node.value is None:
-                self._reject(node, "bare throw")
+                self._emit(Rethrow(node.position))
+                # No fallthrough, but an enclosing expression may request a register.
+                return self._const(None, node.position)
             # An operand can itself transfer control (return, break, continue).
             # In that case the following instructions are unreachable.
             value = self._lower_stmt(node.value)
@@ -1048,6 +1052,11 @@ class HirLowerer:
                 if clause.name != "_":
                     slot = self._declare_local(clause.name, mutable=False, position=clause.position)
                     self._emit(StoreLocal(clause.position, slot, error))
+                if clause.guard is not None:
+                    guard = self._lower_expr(clause.guard)
+                    if guard is None:
+                        guard = self._const(None, clause.guard.position)
+                    self._emit(CatchGuard(clause.guard.position, guard))
                 branch(clause.body)
             finally:
                 self._pop_scope()

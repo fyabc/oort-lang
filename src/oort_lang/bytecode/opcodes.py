@@ -84,6 +84,8 @@ class Op(IntEnum):
     REGISTER_EXT = 70
     TRY = 71
     CATCH = 72
+    CATCH_GUARD = 73
+    RETHROW = 74
 
     EXTEND = 47
 
@@ -124,6 +126,8 @@ OP_FORMAT: dict[Op, str] = {
     Op.NOT: _FORMAT_ABC,
     Op.TRY: _FORMAT_ASBX,
     Op.CATCH: _FORMAT_ASBX,
+    Op.CATCH_GUARD: _FORMAT_ABC,
+    Op.RETHROW: _FORMAT_ABC,
     Op.JUMP: _FORMAT_ASBX,
     Op.JUMP_FALSE: _FORMAT_ASBX,
     Op.JUMP_TRUE: _FORMAT_ASBX,

@@ -71,7 +71,9 @@ class OperationErrorValue(OortNativeMixin):
 def operation_value(error: OortOperationError) -> OperationErrorValue:
     if type(error.thrown_value) is OperationErrorValue:
         return error.thrown_value
-    return OperationErrorValue(error.failure)
+    if type(error.bound_value) is not OperationErrorValue:
+        error.bound_value = OperationErrorValue(error.failure)
+    return error.bound_value
 
 
 def build_result_module(interpreter, module_name: str) -> OortModule:

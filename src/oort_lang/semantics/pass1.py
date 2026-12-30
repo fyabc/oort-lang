@@ -49,6 +49,9 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
         self.patterns = None if dialect.features.adt else ObjectPatterns(self._unsupported)
         self._arm_context: list[tuple[nodes.FunctionDef | None, nodes.ASTNode | None]] = []
 
+        # Guard expressions cannot jump out or borrow the pending error.
+        self._guard_context: list[tuple[nodes.FunctionDef | None, nodes.ASTNode | None]] = []
+        self._handler_context: list[nodes.FunctionDef | None] = []
         self._current_decl = OutsideDeclType.NONE
         self._current_func: nodes.FunctionDef | None = None
         self._current_class: nodes.ClassDef | None = None
@@ -209,7 +212,8 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
                 continue
             if category & covered == category:
                 self._unsupported(f"Unreachable catch for {clause.category}.", clause)
-            covered |= category
+            if clause.guard is None:
+                covered |= category
             clause.accept(self)
         return None
 
@@ -221,7 +225,20 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
                 if node.name in self.scopes[-1]:
                     self.define(node.name)
                     self.scopes[-1][node.name].is_catch_binding = True
-            node.body.accept(self)
+            if node.guard is not None:
+                self._guard_context.append((self._current_func, self._current_loop))
+                # A nested try inside this guard may still have its own handler.
+                previous_handlers, self._handler_context = self._handler_context, []
+                try:
+                    node.guard.accept(self)
+                finally:
+                    self._handler_context = previous_handlers
+                    self._guard_context.pop()
+            self._handler_context.append(self._current_func)
+            try:
+                node.body.accept(self)
+            finally:
+                self._handler_context.pop()
         finally:
             self.end_scope()
         return None
@@ -230,14 +247,16 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
         if self.dialect.features.type_checking:
             self._unsupported("throw is not supported in oort-core yet.", node)
         elif node.value is None:
-            self._unsupported(
-                "Bare throw is not supported yet. Use 'throw e' with an error value.", node
-            )
+            if not self._handler_context or self._handler_context[-1] is not self._current_func:
+                self._unsupported("Bare throw requires a catch body in the same function.", node)
         else:
             return self.visit_children(node)
         return None
 
     def visit_return_expr(self, node: nodes.ReturnExpr) -> T | None:
+        if self._guard_context and self._current_func is self._guard_context[-1][0]:
+            self._unsupported("Cannot return from an enclosing function in a catch guard.", node)
+            return None
         if self._arm_context and self._current_func is self._arm_context[-1][0]:
             self._unsupported(
                 "Cannot return from an enclosing function inside an object match arm.", node
@@ -257,6 +276,12 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
             node.value.accept(self)
 
     def visit_continue_expr(self, node: nodes.ContinueExpr) -> T | None:
+        if (
+            self._guard_context
+            and (self._current_func, self._current_loop) == self._guard_context[-1]
+        ):
+            self._unsupported("Cannot jump to an enclosing loop in a catch guard.", node)
+            return None
         if self._arm_context and self._current_loop is self._arm_context[-1][1]:
             self._unsupported("Cannot jump to an enclosing loop inside an object match arm.", node)
             return None
@@ -267,6 +292,12 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
             )
 
     def visit_break_expr(self, node: nodes.BreakExpr) -> T | None:
+        if (
+            self._guard_context
+            and (self._current_func, self._current_loop) == self._guard_context[-1]
+        ):
+            self._unsupported("Cannot jump to an enclosing loop in a catch guard.", node)
+            return None
         if self._arm_context and self._current_loop is self._arm_context[-1][1]:
             self._unsupported("Cannot jump to an enclosing loop inside an object match arm.", node)
             return None

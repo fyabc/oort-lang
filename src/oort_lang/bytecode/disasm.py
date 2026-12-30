@@ -127,6 +127,10 @@ def _format(proto: Proto, pc: int, decoded: Decoded) -> str:
         return f"{op.name} R{decoded.a} R{decoded.b}"
     if op is Op.TRY:
         return f"TRY R{decoded.a} {pc + 1 + decoded.sbx}"
+    if op is Op.CATCH_GUARD:
+        return f"CATCH_GUARD R{decoded.a}"
+    if op is Op.RETHROW:
+        return "RETHROW"
     if op is Op.CATCH:
         return f"CATCH {CatchCategory(decoded.a).name} {pc + 1 + decoded.sbx}"
     if op is Op.JUMP:

@@ -15,6 +15,7 @@ from .nodes import (
     BuildSlice,
     BuildTuple,
     Call,
+    CatchGuard,
     CatchTarget,
     DefineFunction,
     FreshLocals,
@@ -39,6 +40,7 @@ from .nodes import (
     Move,
     OpenIterator,
     RegisterExtension,
+    Rethrow,
     Return,
     SetAttr,
     SetItem,
@@ -185,6 +187,10 @@ def format_instruction(instruction: Instruction) -> str:
         if instruction.block is not None:
             args.append(f"block=R{instruction.block}")
         return f"CALL R{instruction.dst} R{instruction.callee}({', '.join(args)})"
+    if isinstance(instruction, Rethrow):
+        return "RETHROW"
+    if isinstance(instruction, CatchGuard):
+        return f"CATCH_GUARD R{instruction.src}"
     if isinstance(instruction, Throw):
         return f"THROW R{instruction.src}"
     if isinstance(instruction, Return):

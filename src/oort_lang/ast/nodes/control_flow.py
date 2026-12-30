@@ -12,13 +12,22 @@ from .expressions import BlockExpr, StmtExpr
 
 
 class CatchClause(ASTNode):
-    def __init__(self, context: ParserRuleContext, name: str, category: str, body: BlockExpr):
+    def __init__(
+        self,
+        context: ParserRuleContext,
+        name: str,
+        category: str,
+        body: BlockExpr,
+        guard: ASTNode | None = None,
+    ):
         super().__init__(context)
         self.name = name
         self.category = category
+        self.guard = guard
         self.body = body
 
     def named_children(self) -> Iterable[tuple[str, ASTNode | None]]:
+        yield "guard", self.guard
         yield "body", self.body
 
     def _accept(self, visitor: ASTVisitor):

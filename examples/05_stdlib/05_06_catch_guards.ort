@@ -1,0 +1,26 @@
+# 缺少可选原稿时跳过。其他读取失败先记录，再交给外层决定。
+import "std/io"
+import "std/os"
+
+def read_optional(path) {
+    try {
+        io.read_file(path)
+    } catch (e: OperationError) if e.code == "io.not_found" {
+        null
+    } catch (e: OperationError) {
+        print("读取失败", e.code)
+        throw
+    }
+}
+
+# 无参数时用空路径触发重抛，再读取脚本自身。
+val paths = if len(os.args) == 0 { ["", os.script] } else { os.args }
+for path in paths {
+    val text = try {
+        read_optional(path)
+    } catch (e: OperationError) if e.code == "io.invalid_path" {
+        print("请检查路径")
+        continue
+    }
+    print(if text == null { "已跳过" } else { "已读取" })
+}

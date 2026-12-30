@@ -58,6 +58,8 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
 | `Throw` | src | 抛出寄存器中的错误值，无正常后继 |
 | `TryRegion` | dst, target | 指定错误值寄存器和捕获表起点 |
 | `CatchTarget` | category, target | 指定类别和处理器入口 |
+| `CatchGuard` | src | 严格检查 Bool，为假时继续筛选 |
+| `Rethrow` | — | 继续当前错误的传播 |
 | `BuildList` / `BuildTuple` / `BuildSet` | dst, elements | 构造集合 |
 | `BuildDict` | dst, items | 构造字典（key/value 对） |
 | `BuildSlice` | dst, start, stop, step | 构造切片（None 表示缺省） |
@@ -146,10 +148,10 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
 | 一元 | 35–38 | POS, NEG, INVERT, NOT |
 | 控制流/调用/迭代 | 40–48 | JUMP, JUMP_FALSE, JUMP_TRUE, CALL, RET, OPEN_ITER, ITER_NEXT, EXTEND, THROW |
 | 复合 | 50–70 | NEW_LIST, NEW_TUPLE, NEW_SET, NEW_DICT, GET_ITEM, SET_ITEM, BUILD_SLICE, GET_ATTR, SET_ATTR, LOAD_OUTER, STORE_OUTER, MAKE_CLOSURE, BUILD_CLASS, IMPORT, BUILD_ENUM, MATCH, CALL_KW, UNPACK, FRESH, SUPER, REGISTER_EXT |
-| 错误捕获 | 71–72 | TRY, CATCH |
+| 错误捕获 | 71–74 | TRY, CATCH, CATCH_GUARD, RETHROW |
 
 `THROW=48` 按[抛出错误](03-statements.md#抛出错误)执行。动态 `.obc` 的封装布局不变，
-执行含 `THROW`、`TRY` 或 `CATCH` 的程序需要支持它们的 Python VM。Rust 动态原型只支持反汇编这三条指令。
+执行含抛出或捕获指令的程序需要支持它们的 Python VM。Rust 动态原型只支持反汇编这些指令。
 
 `EXTEND=47`（Ax）为**保留扩展前缀**，VM 中为 no-op。二元符号映射注意否定形式用
 `!` 前缀（`!in`/`!is`，而非 `not in`）。
@@ -172,6 +174,8 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
 | THROW | src | 0 | 0 |
 | TRY | 错误值寄存器 | — | sBx=指向第一条 CATCH 的相对偏移 |
 | CATCH | 类别编号 | — | sBx=指向处理器入口的相对偏移 |
+| CATCH_GUARD | 守卫结果 | 0 | 0 |
+| RETHROW | 0 | 0 | 0 |
 | OPEN_ITER | dst | iterable | 0 |
 | ITER_NEXT | value_dst | iterator | C=valid 标志寄存器；编码后紧跟 `JUMP_FALSE valid→done` |
 | NEW_LIST/TUPLE/SET | dst | base（元素窗口） | C=元素数（≤255） |
@@ -201,7 +205,13 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
 首次进入保护区时，VM 从当前函数的指令还原并缓存处理器表。保护范围从 `TRY` 的下一条指令开始，
 到第一条 `CATCH` 之前结束。失败时用当前指令的位置查表，若被调用函数向外传播，则用调用指令的位置。
 从内向外查找，匹配后把错误值写入指定寄存器并跳至处理器。处理器的指令不在本组范围内。
-因此跳出循环或函数时无需额外弹出处理器，返回的闭包也不会带走活动保护区。
+
+若有守卫，`CATCH_GUARD` 检查结果。为假时，从同组下一个匹配类别的入口继续。
+同组没有候选分支时原错误向外传播。守卫本身失败或返回非 Bool 时，新错误按当前指令位置向外查找。
+
+VM 在每次调用中单独保存处理器范围和正在传播的错误。跳转离开处理器时移除对应记录，
+`RETHROW` 继续传播最近一层仍在处理的错误。`match` 的分支和守卫由编译器生成辅助函数，
+调用这些函数时要传入当前错误。普通函数和 lambda 不继承这个状态，闭包捕获的帧也不保存它。
 详见[捕获规则](03-statements.md#按类别捕获错误)。
 
 ### 常量池与描述符

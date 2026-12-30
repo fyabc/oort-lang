@@ -15,6 +15,7 @@ from ..hir.nodes import (
     BuildSlice,
     BuildTuple,
     Call,
+    CatchGuard,
     CatchTarget,
     DefineFunction,
     FreshLocals,
@@ -40,6 +41,7 @@ from ..hir.nodes import (
     OpenIterator,
     Pattern,
     RegisterExtension,
+    Rethrow,
     Return,
     SetAttr,
     SetItem,
@@ -476,6 +478,12 @@ class _ProtoCompiler:
             return
         if isinstance(instruction, Call):
             self._emit_call(instruction, position)
+            return
+        if isinstance(instruction, Rethrow):
+            self._word(encode_abc(Op.RETHROW, 0, 0, 0), position)
+            return
+        if isinstance(instruction, CatchGuard):
+            self._word(encode_abc(Op.CATCH_GUARD, instruction.src, 0, 0), position)
             return
         if isinstance(instruction, Throw):
             self._word(encode_abc(Op.THROW, instruction.src, 0, 0), position)

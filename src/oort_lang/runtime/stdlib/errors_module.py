@@ -95,14 +95,25 @@ def catch_category(error: OortRuntimeError) -> CatchCategory | None:
     return None
 
 
+def check_catch_guard(value: OortObject, position: SourcePosition) -> bool:
+    if type(value) is not OortBool:
+        raise OortTypeError.fault(f"Catch guard must be a Bool, got {value.type.name!r}.", position)
+    return value.value
+
+
 def caught_value(error: OortRuntimeError) -> OortObject:
     """Bind only the detached value, never the active exception or traceback."""
+    # Runtime diagnostics have detached Oort positions. Do not retain the
+    # unwound Python stack while executing guards or handler code.
+    error.__traceback__ = error.__context__ = error.__cause__ = None
     if isinstance(error, OortOperationError):
         return operation_value(error)
     if isinstance(error.catchable, FaultRecord):
         if type(error.thrown_value) is FaultValue:
             return error.thrown_value
-        return FaultValue(error.catchable)
+        if type(error.bound_value) is not FaultValue:
+            error.bound_value = FaultValue(error.catchable)
+        return error.bound_value
     assert type(error.catchable) is ApplicationErrorValue
     return error.catchable
 

@@ -30,7 +30,8 @@
   `attempt` 仍只保护操作失败。
 - `oort-object` 支持 [`try/catch` 表达式](docs/spec/03-statements.md#按类别捕获错误)。`try` 和 `catch` 成为关键字。
   `Exception` 捕获操作失败和应用异常。程序错误须显式写 `catch (f: Fault)`。
-  处理器守卫与无参数 `throw` 尚未开放。
+  可用 `catch (e: OperationError) if 条件` 进一步筛选。守卫严格要求 `Bool`，只有 `false` 继续尝试同组分支。
+  在处理块中单独写 `throw` 可原样重抛，保留原来的位置和调用路径。
 - 两种方言支持声明式 DSL 接收者块。用 `@[Dsl(组名)]`、`@[Member]` 和 `@[Builder(入口, 层名)]` 登记操作后，
   可在 `@书 do { ... }` 内省略这些操作的接收者。只有尾随块时可省略空括号。
   编译器会检查错层和同名歧义。

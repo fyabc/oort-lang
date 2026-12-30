@@ -62,7 +62,7 @@ from .objects import (
     OortSuperProxy,
     OortTuple,
 )
-from .stdlib.errors_module import catch_category, caught_value, throw_value
+from .stdlib.errors_module import catch_category, caught_value, check_catch_guard, throw_value
 from .suggestions import name_suggestion, operator_suggestion
 from .type_system import OortType, Runtime, SlotDefinition
 
@@ -98,6 +98,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         module_loader: "ModuleLoader | None" = None,
     ):
         self.error_handler = error_handler
+        self._handled_error: OortRuntimeError | None = None
         self._current_method = None
         # Guards against `on_missing` re-entering itself for the same receiver.
         self._missing_hook_receivers: set[int] = set()
@@ -966,26 +967,36 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             category = catch_category(error)
             if category is None:
                 raise
-            for clause in node.handlers:
-                if category & CatchCategory[clause.category]:
-                    scope = Environment(outer=self.env, name="<catch>")
-                    if clause.name != "_":
-                        scope.define(clause.name, caught_value(error), mutable=False)
-                    break
-            else:
-                raise
+            pending = error
 
-        # Leave the Python exception context before running user code.
+        # Run user code outside Python's exception context, and share the
+        # binding across all guards without mutating the original propagation.
+        value = caught_value(pending)
         previous = self.env
-        try:
-            self.env = scope
-            return clause.body.accept(self)
-        finally:
-            self.env = previous
+        previous_error = self._handled_error
+        for clause in node.handlers:
+            if not category & CatchCategory[clause.category]:
+                continue
+            self.env = Environment(outer=previous, name="<catch>")
+            try:
+                if clause.name != "_":
+                    self.env.define(clause.name, value, mutable=False)
+                if clause.guard is not None and not check_catch_guard(
+                    clause.guard.accept(self), clause.guard.position
+                ):
+                    continue
+                self._handled_error = pending
+                return clause.body.accept(self)
+            finally:
+                self.env = previous
+                self._handled_error = previous_error
+        raise pending
 
     def visit_throw_expr(self, node: nodes.ThrowExpr) -> None:
         if node.value is None:
-            raise UnsupportedSyntax("Bare throw is not supported yet.", node.position)
+            if self._handled_error is None:
+                raise UnsupportedSyntax("Bare throw requires an active catch body.", node.position)
+            raise self._handled_error
         throw_value(node.value.accept(self), node.position)
 
     def visit_return_expr(self, node: nodes.ReturnExpr) -> None:
