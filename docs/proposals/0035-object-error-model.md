@@ -1,6 +1,6 @@
 # OP 0035: 异常传播、显式捕获与跨方言 Result
 
-- **状态**：Accepted（已实现 F0～F4d，object 支持捕获守卫和无参数重抛）
+- **状态**：Accepted（已完成 F0～F4e，object 已验证重入和错误值的生命周期）
 - **作者**：Oort 设计讨论
 - **创建日期**：2026-12-30
 - **相关提案**：[OP 0005 类型系统](0005-type-system.md)、[OP 0015 文件与进程](0015-minimal-io-and-process.md)、[OP 0028 跨方言边界](0028-object-core-boundary.md)、[OP 0034 容器契约](0034-container-contracts.md)、[OP 0036 object 的 ADT](0036-object-adts.md)
@@ -319,10 +319,11 @@ F6 计划让 core 的 `try/catch` 也能单独用于纯静态程序。处理器�
 ### 4.1 捕获 Fault 后能做什么
 
 ```oort
+var failures = []
 try {
     simulate()
 } catch (f: Fault) {
-    failures.append(f)
+    failures = failures + [f]
     throw errors.application("本轮模拟失败", f)
 }
 ```
@@ -337,7 +338,10 @@ try {
 
 - 长期保存的值只持有不可变数据。源码范围和可用的调用路径按文件、函数名和位置复制，不持有宿主异常、traceback、执行帧、寄存器、局部变量、接收者或活动处理器。
 - 每次抛出单独维护传播路径和处理器查找状态。重复抛出同一个值不能累积其他任务的传播路径，旧保护区不会重新生效。重入和嵌套捕获需要各自的活动记录。
-- 实现时优先验证同一函数内的保护区。VM 可按指令区间查表，调用期间按发起调用的指令定位。守卫和处理器位于自身保护范围之外，仍可受外层保护。不能直接降低为 `attempt do` 或沿用会截断外层跳转的隐藏分支函数。
+- VM 按指令区间查表，调用期间按发起调用的指令定位。守卫和处理器位于自身保护范围之外，仍可受外层保护。不能直接降低为 `attempt do` 或沿用会截断外层跳转的隐藏分支函数。
+- 闭包可以记住 `catch` 绑定的错误值。处理块正常返回后，本次传播也随之结束。以后调用闭包时，`throw e` 会从闭包里的抛出点开始新一轮传播。
+
+**F4e 已在 object 解释器和字节码 VM 验证**。保存 `Err` 或以文件操作错误为原因的应用异常后，宿主可以释放整个运行时，再读取原始位置和 `contexts`。因此运行时在构造错误值时就备好只读元组，追加说明时复用前面的条目。整文件读写因编码或解码失败时，进入守卫前文件已关闭。
 
 [PHP 的原因链](https://www.php.net/manual/en/exception.construct.php)允许共同的错误值充当原因。[C# 的重抛规则](https://learn.microsoft.com/en-us/dotnet/standard/exceptions/best-practices-for-exceptions)区分原样重抛与指定值抛出。Oort 在后一种情况下也保留原始诊断。[Python 的诊断快照](https://docs.python.org/3/library/traceback.html#tracebackexception-objects)和 [Dart 的 AsyncError](https://api.dart.dev/dart-async/AsyncError-class.html)提供了脱离原执行环境保存错误信息的参考。
 
@@ -391,7 +395,7 @@ val r = result.attempt() do { io.read_file(resolve_path(name)) }
    - **F4b（已实现）**。接入只读 Fault 值和显式原因，支持 `throw e`。验证错误来源、伪造拒绝、首次位置、重复传播隔离和未捕获诊断。
    - **F4c（已实现）**。实现 `try/catch` 表达式、类别筛选和嵌套展开，先验证内建错误与无载荷应用异常。
    - **F4d（已实现）**。补无参数 `throw` 和严格 Bool 守卫，验证重抛归属、不可达分支、处理器及守卫自身失败。
-   - **F4e**。专项核对跳转、闭包逃逸、接收者、重入、清理和错误值生命周期。
+   - **F4e（已验证）**。专项核对跳转、闭包逃逸、接收者、重入、清理和错误值生命周期。
    - **F4f**。用批量核对、缺图、严格出版、继续和重试对照 `attempt`。再按业务载荷需求评估 ADT2b 与 F5 的先后。
 8. **F5，跨方言传播**。用结构化记录保留类别、类型身份、位置、上下文与原因。先覆盖[边界上的三个失败点](#31-边界上的三个失败点)。反向调用开放后，再加入 object → core → object 的展开、回调失败与临时根验证。
 9. **F6，core 的词法保护区**。将抛出视为没有正常返回的路径。验证静态绑定、分支类型、编译期拒绝、两套 typed VM 的展开和跨方言最近处理器。该项可独立于反向调用推进。

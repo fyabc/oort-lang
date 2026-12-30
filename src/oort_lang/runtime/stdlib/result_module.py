@@ -38,10 +38,18 @@ class OperationErrorValue(OortNativeMixin):
 
     fields: dict[str, OortObject]
 
-    def __init__(self, failure: OperationFailure):
-        self._runtime = get_runtime()
-        super().__init__(self._runtime.operation_error_type)
-        self.context_type = self._runtime.error_context_type
+    def __init__(self, failure: OperationFailure, *, prefix: tuple[OortObject, ...] = ()):
+        runtime = get_runtime()
+        super().__init__(runtime.operation_error_type)
+        # Host code can read contexts after the originating runtime is gone.
+        # Appending a note only boxes the new entry.
+        self.contexts = OortTuple(
+            prefix
+            + tuple(
+                _ErrorContextValue(runtime.error_context_type, entry)
+                for entry in failure.contexts[len(prefix) :]
+            )
+        )
         self.failure = failure
         self.fields = {
             name: wrap_value(getattr(failure, name))
@@ -49,19 +57,7 @@ class OperationErrorValue(OortNativeMixin):
         }
         # An operation is a leaf even when wrapped by several application errors.
         self.fields["cause"] = wrap_value(None)
-
-    def get(self, name: str) -> OortObject | None:
-        # Repeated capture and propagation need not box every earlier entry.
-        if name == "contexts" and name not in self.fields:
-            # The host may inspect a returned Err after evaluation has ended.
-            with self._runtime.activate():
-                self.fields[name] = OortTuple(
-                    tuple(
-                        _ErrorContextValue(self.context_type, entry)
-                        for entry in self.failure.contexts
-                    )
-                )
-        return super().get(name)
+        self.fields["contexts"] = self.contexts
 
     def __repr__(self) -> str:
         error = self.failure
@@ -109,7 +105,9 @@ def build_result_module(interpreter, module_name: str) -> OortModule:
                 if not isinstance(message, OortString):
                     raise NativeTypeError("result.propagate() expects a String context message")
                 failure = failure.with_context(message.value, ctx.position)
-            raise OortOperationError(failure)
+            signal = OortOperationError(failure)
+            signal.bound_value = OperationErrorValue(failure, prefix=error.contexts.value)
+            raise signal
 
         env.define("attempt", OortNativeFunction(attempt, name="attempt", mode=NativeMode.CONTEXT))
         env.define(

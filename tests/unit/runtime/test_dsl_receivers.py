@@ -322,3 +322,29 @@ do() { retry(outer) }
             result = interpreter.call_value(callback, [])
             assert result.host_value == "outer/recovered/outer"
             assert capsys.readouterr().out == f"attempt {attempt} title\n"
+
+
+def test_catch_guard_recovers_outer_receiver_and_retries_inner_hook(run_source, target):
+    code = (
+        LIBRARY
+        + """
+class Proxy {
+    def __init__() { this.count = 0 }
+    def on_missing(name) {
+        this.count += 1
+        if this.count == 1 { return this.title }
+        do() { "child" }
+    }
+}
+val child = Proxy()
+@page(Page("outer")) do {
+    val name = try { section(child) do { title() } }
+    catch (e: Fault) if title() == "outer" {
+        print(title(), e.code)
+        section(child) do { title() }
+    }
+    print(title(), name, child.count)
+}
+"""
+    )
+    assert run_source(code, target).stdout == "outer fault.attribute\nouter child 2\n"

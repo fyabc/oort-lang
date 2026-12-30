@@ -375,6 +375,7 @@ match second { Err(e) => print(e.contexts[0].message) }
     assert replace(outer, contexts=()) == original
     assert len(first.contexts) == len(second.contexts) == 1
     assert first.contexts[0] is outer.contexts[0]
+    assert next(iter(errors[3].get("contexts"))) is note
     with pytest.raises(FrozenInstanceError):
         outer.contexts[0].message = "changed"
 
