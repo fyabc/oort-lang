@@ -6,7 +6,7 @@ from ..ast import nodes
 from ..ast.ast_visitor import ASTVisitor
 from ..diagnostics import OortSyntaxError
 from ..diagnostics.error_handler import CompilerErrorHandler
-from ..diagnostics.runtime_errors import OortNameError
+from ..diagnostics.runtime_errors import CatchCategory, OortNameError
 from ..diagnostics.syntax_errors import UnsupportedSyntax
 from ..parser.dialect import DEFAULT_DIALECT, DialectConfig
 from ..parser.names import anonymous_param_index
@@ -174,7 +174,15 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
             for element in lhs.elements:
                 self._check_assign_target(element)
         elif isinstance(lhs, nodes.Name):
-            self.resolve_local(lhs, lhs.id)
+            binding = self.resolve_local(lhs, lhs.id)
+            if (
+                binding.depth is not None
+                and self.scopes[-1 - binding.depth][lhs.id].is_catch_binding
+            ):
+                self.error_handler.add(
+                    OortSyntaxError(f"Cannot assign to catch binding '{lhs.id}'.", lhs.position),
+                    self.input_info,
+                )
         elif isinstance(lhs, nodes.LValue):
             lhs.accept(self)
         else:
@@ -183,11 +191,48 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
                 self.input_info,
             )
 
+    def visit_try_expr(self, node: nodes.TryExpr) -> T | None:
+        if self.dialect.features.type_checking:
+            self._unsupported("try/catch is not supported in oort-core yet.", node)
+            return None
+        node.body.accept(self)
+        covered = 0
+        for clause in node.handlers:
+            category = CatchCategory.__members__.get(clause.category)
+            if category is None:
+                message = (
+                    f"Unknown catch category '{clause.category}'."
+                    if clause.category
+                    else "catch requires an explicit error category."
+                )
+                self._unsupported(message, clause)
+                continue
+            if category & covered == category:
+                self._unsupported(f"Unreachable catch for {clause.category}.", clause)
+            covered |= category
+            clause.accept(self)
+        return None
+
+    def visit_catch_clause(self, node: nodes.CatchClause) -> T | None:
+        self.begin_scope()
+        try:
+            if node.name != "_":
+                self.declare(node.name, node.position)
+                if node.name in self.scopes[-1]:
+                    self.define(node.name)
+                    self.scopes[-1][node.name].is_catch_binding = True
+            node.body.accept(self)
+        finally:
+            self.end_scope()
+        return None
+
     def visit_throw_expr(self, node: nodes.ThrowExpr) -> T | None:
         if self.dialect.features.type_checking:
             self._unsupported("throw is not supported in oort-core yet.", node)
         elif node.value is None:
-            self._unsupported("Bare throw requires a catch handler, not supported yet.", node)
+            self._unsupported(
+                "Bare throw is not supported yet. Use 'throw e' with an error value.", node
+            )
         else:
             return self.visit_children(node)
         return None

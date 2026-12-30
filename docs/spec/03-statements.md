@@ -136,7 +136,44 @@ match attempt do { io.read_file("manifest.txt") } {
 - 未捕获的应用异常在抛出点报告，另注构造位置和原因链。操作错误和 Fault 保留原始失败位置，
   另注本次抛出点。多次抛出同一个值时，各次调用路径彼此独立，不会修改 `cause` 或 `contexts`。
 
-目前不支持单独的 `throw`、`try/catch` 或在 `oort-core` 中使用 `throw`。
+## 按类别捕获错误
+
+`oort-object` 可以在 `try` 后面写一个或多个 `catch`。每个块都用花括号。正常完成时取保护块的末值，
+发生错误时取选中处理器的末值。空块的值为 `null`。正常返回的 `Err` 和错误值原样返回。
+
+```oort
+import "std/io"
+
+def read_optional(path) {
+    try {
+        io.read_file(path)
+    } catch (e: OperationError) {
+        if e.code == "io.not_found" { "" } else { throw e }
+    }
+}
+```
+
+文件缺失时，上例返回空字符串。权限不足或解码失败时，`throw e` 把原操作错误交给外层处理。
+若传入整数，参数类型错误属于 Fault，会直接越过此处理器。
+
+| 类别 | 能接住的错误 |
+| --- | --- |
+| `OperationError` | 文件接口产生的操作失败，包括显式传播的操作错误 |
+| `ApplicationError` | [`errors.application`](08-stdlib.md#errors) 构造并抛出的应用异常，有无枚举载荷均可 |
+| `Exception` | 上述两类，按最外层错误判断，不检查 `cause` |
+| `Fault` | 运行时确认的程序错误，例如除零、下标越界、模式未命中、进入 core 前的传参契约错误 |
+
+- 类别名由语言识别，无需导入，同名变量不影响匹配。`catch (e: Fault)` 把完整的只读错误值绑定到
+  本分支的局部名字 `e`，不能给它重新赋值。`catch (_: Fault)` 不创建绑定。
+- 先看最内层仍在执行的保护块，再按书写顺序选第一个匹配的处理器。没有匹配时原错误继续向外传播。
+  处理器自身失败也向外传播，不再尝试同组的其他处理器。已发生的副作用保留。
+- 保护块和处理器各有局部作用域。`return`、`break`、`continue` 仍指向原函数或循环。
+  跳转前先计算返回值或循环结果，求值失败时仍可由当前位置的处理器接住。
+  闭包只在实际调用时受当时的保护区约束。
+- 前端拒绝省略类别、未知类别及已被前面分支完全覆盖的类别。例如在 `Exception` 后面
+  不能再写 `OperationError`，仍可写 `Fault`。
+- 导入失败、损坏的字节码、宿主故障、进程退出及 core 内部失败均不交给 object 处理器。
+  目前不支持处理器守卫、无参数 `throw` 或在 `oort-core` 中使用 `try/catch` 和 `throw`。
 
 ## 语句列表与块
 

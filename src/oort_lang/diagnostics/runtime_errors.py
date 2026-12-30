@@ -1,11 +1,20 @@
 #! /usr/bin/env python
 
 from dataclasses import dataclass, replace
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from typing import Protocol, Self
 
 from ..source.source_position import SourcePosition, SourceSpan
 from .base import ErrorContext, OortException
+
+
+class CatchCategory(IntEnum):
+    """Language names and their bit sets in dynamic CATCH instructions."""
+
+    OperationError = 1
+    ApplicationError = 2
+    Exception = OperationError | ApplicationError
+    Fault = 4
 
 
 class RuntimeErrorKind(StrEnum):

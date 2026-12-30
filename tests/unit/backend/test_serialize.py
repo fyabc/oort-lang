@@ -264,3 +264,49 @@ def test_throw_survives_hir_disasm_and_round_trip(tmp_path, strip_positions):
     else:
         assert error.position.start_line == 3
         assert error.catchable.origin.start_line == 2
+
+
+@pytest.mark.parametrize("strip_positions", [False, True])
+def test_nested_handler_tables_round_trip(tmp_path, strip_positions):
+    hir = lower_module(
+        build_ast("""\
+try {
+    try { 1 // 0 }
+    catch (_: Exception) { "wrong" }
+    catch (f: Fault) { throw f }
+} catch (e: Fault) { e }
+""")
+    )
+    dump = format_module(hir)
+    program = compile_module(hir)
+    if strip_positions:
+        program = replace(program, main=replace(program.main, positions=()))
+    path = tmp_path / "handlers.obc"
+    write_obc(program, path)
+    restored = read_obc(path)
+    assert not restored.functions  # No synthetic functions for protected blocks.
+    for text in (dump, disassemble_module(restored)):
+        assert text.count("TRY R") == 2
+        assert text.count("CATCH Fault") == 2
+        assert "CATCH Exception" in text
+    error = _run_with_stdlib(restored, tmp_path)
+    assert error.get("code").host_value == "fault.arithmetic"
+    assert error.get("line").host_value == (None if strip_positions else 2)
+
+
+@pytest.mark.parametrize("invalid", ["category", "target", "range", "register"])
+def test_invalid_handler_data_cannot_be_caught(invalid):
+    from oort_lang.bytecode.opcodes import Op, encode_asbx
+
+    program = _compile("try { try { 1 // 0 } catch (_: Fault) { 1 } } catch (_: Fault) { 2 }")
+    code = list(program.main.code)
+    op = Op.CATCH if invalid in ("target", "category") else Op.TRY
+    pc = next(i for i, instr in enumerate(program.main.decoded) if instr.op is op and i > 2)
+    original = program.main.decoded[pc]
+    a = 255 if invalid in ("category", "register") else original.a
+    offset = -1 if invalid in ("range", "target") else original.sbx
+    code[pc] = encode_asbx(op, a, offset)
+    broken = replace(program, main=replace(program.main, code=tuple(code)))
+    with pytest.raises(OortTypeError, match="Invalid exception table") as raised:
+        _run(broken)
+    assert raised.value.catchable is None

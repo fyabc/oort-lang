@@ -2,6 +2,7 @@
 
 """Disassemble bytecode protos to a stable human-readable form."""
 
+from ..diagnostics.runtime_errors import CatchCategory
 from .code import (
     BytecodeModule,
     CallSpec,
@@ -124,6 +125,10 @@ def _format(proto: Proto, pc: int, decoded: Decoded) -> str:
         return f"{op.name} R{decoded.a} R{decoded.b} R{decoded.c}"
     if op in {Op.POS, Op.NEG, Op.INVERT, Op.NOT}:
         return f"{op.name} R{decoded.a} R{decoded.b}"
+    if op is Op.TRY:
+        return f"TRY R{decoded.a} {pc + 1 + decoded.sbx}"
+    if op is Op.CATCH:
+        return f"CATCH {CatchCategory(decoded.a).name} {pc + 1 + decoded.sbx}"
     if op is Op.JUMP:
         return f"JUMP {pc + 1 + decoded.sbx}"
     if op is Op.JUMP_FALSE:

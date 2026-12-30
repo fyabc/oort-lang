@@ -47,6 +47,7 @@
 | [逐个检查文本文件](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_02_result_attempt.ort) | `result.attempt` 让批处理在读取失败后继续 |
 | [分别处理读取成功和失败](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_03_result_match.ort) | `match` 用守卫区分空文件和非空文件，报告读取失败后继续 |
 | [查询文件信息](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_04_file_info.ort) | `io.stat` 查看种类和字节数，跳过缺失路径，其他操作错误按原位置传播 |
+| [逐份读取原稿](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_05_try_catch.ort) | 用 `try/catch` 包装读取错误，报告原因后继续下一份 |
 
 ## `oort-core` 薄探针
 

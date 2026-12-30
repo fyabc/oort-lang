@@ -15,6 +15,7 @@ from .nodes import (
     BuildSlice,
     BuildTuple,
     Call,
+    CatchTarget,
     DefineFunction,
     FreshLocals,
     GetAttr,
@@ -47,6 +48,7 @@ from .nodes import (
     StoreOuter,
     SuperProxy,
     Throw,
+    TryRegion,
     TupleItem,
     UnOp,
     Unpack,
@@ -118,6 +120,10 @@ def format_instruction(instruction: Instruction) -> str:
         return f"BINOP R{instruction.dst} {instruction.op} R{instruction.lhs} R{instruction.rhs}"
     if isinstance(instruction, UnOp):
         return f"UNOP R{instruction.dst} {instruction.op} R{instruction.operand}"
+    if isinstance(instruction, TryRegion):
+        return f"TRY R{instruction.dst} {instruction.target}"
+    if isinstance(instruction, CatchTarget):
+        return f"CATCH {instruction.category.name} {instruction.target}"
     if isinstance(instruction, Jump):
         return f"JMP {instruction.target}"
     if isinstance(instruction, JumpIfFalse):

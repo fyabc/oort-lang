@@ -10,6 +10,7 @@ from ..ast.ast_visitor import ASTVisitor
 from ..diagnostics import OortException, OortSyntaxError, UnsupportedSyntax
 from ..diagnostics.error_handler import CompilerErrorHandler
 from ..diagnostics.runtime_errors import (
+    CatchCategory,
     OortAttributeError,
     OortHostError,
     OortImportError,
@@ -61,7 +62,7 @@ from .objects import (
     OortSuperProxy,
     OortTuple,
 )
-from .stdlib.errors_module import throw_value
+from .stdlib.errors_module import catch_category, caught_value, throw_value
 from .suggestions import name_suggestion, operator_suggestion
 from .type_system import OortType, Runtime, SlotDefinition
 
@@ -958,9 +959,33 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         else:
             return node.rhs.accept(self)
 
+    def visit_try_expr(self, node: nodes.TryExpr) -> OortObject:
+        try:
+            return node.body.accept(self)
+        except OortRuntimeError as error:
+            category = catch_category(error)
+            if category is None:
+                raise
+            for clause in node.handlers:
+                if category & CatchCategory[clause.category]:
+                    scope = Environment(outer=self.env, name="<catch>")
+                    if clause.name != "_":
+                        scope.define(clause.name, caught_value(error), mutable=False)
+                    break
+            else:
+                raise
+
+        # Leave the Python exception context before running user code.
+        previous = self.env
+        try:
+            self.env = scope
+            return clause.body.accept(self)
+        finally:
+            self.env = previous
+
     def visit_throw_expr(self, node: nodes.ThrowExpr) -> None:
         if node.value is None:
-            raise UnsupportedSyntax("Bare throw requires a catch handler.", node.position)
+            raise UnsupportedSyntax("Bare throw is not supported yet.", node.position)
         throw_value(node.value.accept(self), node.position)
 
     def visit_return_expr(self, node: nodes.ReturnExpr) -> None:

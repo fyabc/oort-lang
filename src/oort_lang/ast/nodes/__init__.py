@@ -23,11 +23,13 @@ from .compiler_attr import CompilerAttribute
 from .control_flow import (
     AwaitExpr,
     BreakExpr,
+    CatchClause,
     ContinueExpr,
     ForExpr,
     IfExpr,
     ReturnExpr,
     ThrowExpr,
+    TryExpr,
     WhileExpr,
     YieldExpr,
 )

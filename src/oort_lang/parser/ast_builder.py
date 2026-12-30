@@ -193,6 +193,31 @@ class ASTBuilder(ExpressionParsingMixin, ParameterParsingMixin, OortVisitor):
         value_ctx = ctx.expression()
         return YieldExpr(ctx, None if value_ctx is None else self.visit(value_ctx))
 
+    def visitTryStmt(self, ctx: OortParser.TryStmtContext) -> TryExpr:
+        return TryExpr(
+            ctx,
+            self.visitTryBlock(ctx.tryBlock()),
+            [self.visitCatchClause(clause) for clause in ctx.catchClause()],
+        )
+
+    def visitTryBlock(self, ctx: OortParser.TryBlockContext) -> BlockExpr:
+        body, statements = self._get_ctx_with_stmt_list(ctx)
+        return BlockExpr(body, statements)
+
+    def visitCatchClause(self, ctx: OortParser.CatchClauseContext) -> CatchClause:
+        if ctx.condition() is not None:
+            self.error_handler.add(
+                UnsupportedSyntax(
+                    "catch guards are not supported yet.",
+                    SourcePosition.from_context(ctx.condition()),
+                ),
+                self.input_info,
+            )
+        category = ctx.category.getText() if ctx.category is not None else ""
+        return CatchClause(
+            ctx, ctx.identifier(0).getText(), category, self.visitTryBlock(ctx.tryBlock())
+        )
+
     def visitThrowExpr(self, ctx: OortParser.ThrowExprContext) -> ThrowExpr:
         value_ctx = ctx.expression()
         return ThrowExpr(ctx, None if value_ctx is None else self.visit(value_ctx))

@@ -115,6 +115,7 @@ atomExpr
     | functionDef                                                       # FuncDefExpr
     | lambdaDef                                                         # LambdaDefExpr
     | macroDef                                                          # MacroDefExpr
+    | tryStmt                                                           # TryExpr
     | ifStmt                                                            # IfExpr
     | forStmt                                                           # ForExpr
     | whileStmt                                                         # WhileExpr
@@ -337,6 +338,18 @@ macroCallName
 /*
     Control flow statements.
 */
+tryStmt
+    : TRY tryBlock (term? catchClause)+
+    ;
+
+tryBlock
+    : LBC statementList? RBC
+    ;
+
+catchClause
+    : CATCH LPA binding=identifier (COLON category=identifier)? RPA (IF condition)? tryBlock
+    ;
+
 ifStmt
     : IF condition blockBody (term? ELIF condition blockBody)* (term? ELSE elseBlock=elseBody)?
     ;
@@ -564,6 +577,8 @@ BREAK: 'break';
 CONTINUE: 'continue';
 RETURN: 'return';
 THROW: 'throw';
+TRY: 'try';
+CATCH: 'catch';
 
 MACRO: 'macro';
 

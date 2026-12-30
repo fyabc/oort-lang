@@ -8,6 +8,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING
 
+from .adt import OPERATION_ERROR_NAME
 from .call_args import ArgumentBindingError
 from .context import activate_runtime
 from .functions import (
@@ -337,6 +338,9 @@ class Runtime:
         self.host: HostBridge = PythonHost()
         with self.activate():
             self.types: TypeSystem = TypeSystem(self)
+            # catch and std/result must share identity even when no module was imported.
+            self.operation_error_type = OortType.create_type_object(OPERATION_ERROR_NAME)
+            self.error_context_type = OortType.create_type_object("<result>::ErrorContext")
             self.fault_type = OortType.create_type_object("<errors>::Fault")
             self.null: OortNull = OortNull()
             self.true: OortBool = OortBool(True)

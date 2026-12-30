@@ -15,6 +15,7 @@ from ..hir.nodes import (
     BuildSlice,
     BuildTuple,
     Call,
+    CatchTarget,
     DefineFunction,
     FreshLocals,
     GetAttr,
@@ -47,6 +48,7 @@ from ..hir.nodes import (
     StoreOuter,
     SuperProxy,
     Throw,
+    TryRegion,
     UnOp,
     Unpack,
 )
@@ -365,6 +367,12 @@ class _ProtoCompiler:
                 encode_abc(opcode, instruction.dst, instruction.operand, 0),
                 position,
             )
+            return
+        if isinstance(instruction, TryRegion):
+            self._emit_jump(Op.TRY, instruction.dst, instruction.target, position)
+            return
+        if isinstance(instruction, CatchTarget):
+            self._emit_jump(Op.CATCH, instruction.category, instruction.target, position)
             return
         if isinstance(instruction, Jump):
             self._emit_jump(Op.JUMP, 0, instruction.target, position)

@@ -18,6 +18,7 @@ class ScopeEntry:
 
     index: int  # Slot index.
     is_ready: bool  # Whether the name is ready (distinguish declaration from definition).
+    is_catch_binding: bool = False
 
 
 class ScopeLayout(UserDict[str, ScopeEntry]):

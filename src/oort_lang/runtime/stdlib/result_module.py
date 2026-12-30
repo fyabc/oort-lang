@@ -2,7 +2,7 @@
 
 from ...diagnostics.base import ErrorContext
 from ...diagnostics.runtime_errors import OortOperationError, OperationFailure
-from ..adt import ATTEMPT_RESULT_NAME, OPERATION_ERROR_NAME
+from ..adt import ATTEMPT_RESULT_NAME
 from ..context import get_runtime
 from ..functions import OortNativeFunction
 from ..native import NativeContext, NativeMode, NativeTypeError
@@ -38,10 +38,10 @@ class OperationErrorValue(OortNativeMixin):
 
     fields: dict[str, OortObject]
 
-    def __init__(self, error_type: OortType, context_type: OortType, failure: OperationFailure):
-        super().__init__(error_type)
+    def __init__(self, failure: OperationFailure):
         self._runtime = get_runtime()
-        self.context_type = context_type
+        super().__init__(self._runtime.operation_error_type)
+        self.context_type = self._runtime.error_context_type
         self.failure = failure
         self.fields = {
             name: wrap_value(getattr(failure, name))
@@ -68,11 +68,16 @@ class OperationErrorValue(OortNativeMixin):
         return f"OperationError({error.code!r}, {error.operation!r}, {error.path!r})"
 
 
+def operation_value(error: OortOperationError) -> OperationErrorValue:
+    if type(error.thrown_value) is OperationErrorValue:
+        return error.thrown_value
+    return OperationErrorValue(error.failure)
+
+
 def build_result_module(interpreter, module_name: str) -> OortModule:
     with interpreter.runtime.activate():
         env = interpreter.create_module_env(module_name)
-        error_type = OortType.create_type_object(OPERATION_ERROR_NAME)
-        context_type = OortType.create_type_object("<result>::ErrorContext")
+        error_type = interpreter.runtime.operation_error_type
         result_type = OortType.create_type_object(ATTEMPT_RESULT_NAME)
 
         def attempt(ctx: NativeContext, *args: OortObject) -> OortADT:
@@ -83,16 +88,8 @@ def build_result_module(interpreter, module_name: str) -> OortModule:
             except OortOperationError as exc:
                 if not isinstance(exc.catchable, OperationFailure):
                     raise
-                if (
-                    type(exc.thrown_value) is OperationErrorValue
-                    and exc.thrown_value.type is error_type
-                ):
-                    return OortADT(result_type, "Err", (exc.thrown_value,))
-                failure = exc.catchable
-            else:
-                return OortADT(result_type, "Ok", (value,))
-            error = OperationErrorValue(error_type, context_type, failure)
-            return OortADT(result_type, "Err", (error,))
+                return OortADT(result_type, "Err", (operation_value(exc),))
+            return OortADT(result_type, "Ok", (value,))
 
         def propagate(ctx: NativeContext, *args: OortObject) -> None:
             if len(args) not in (1, 2):
@@ -102,7 +99,7 @@ def build_result_module(interpreter, module_name: str) -> OortModule:
             error = args[0]
             if not isinstance(error, OperationErrorValue) or error.type is not error_type:
                 raise NativeTypeError(
-                    "result.propagate() expects an operation error from result.attempt()"
+                    "result.propagate() expects an operation error from result.attempt() or catch"
                 )
             failure = error.failure
             if len(args) == 2:

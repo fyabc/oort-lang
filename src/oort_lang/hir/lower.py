@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from typing import NoReturn
 
 from ..ast import nodes
+from ..diagnostics.runtime_errors import CatchCategory
 from ..diagnostics.syntax_errors import UnsupportedSyntax
 from ..runtime.call_protocol import ParamKind, ParamSpec, SignatureSpec
 from ..source.module_name import import_binding_name
@@ -27,6 +28,7 @@ from .nodes import (
     BuildSlice,
     BuildTuple,
     Call,
+    CatchTarget,
     DefineFunction,
     FreshLocals,
     GetAttr,
@@ -60,6 +62,7 @@ from .nodes import (
     StoreOuter,
     SuperProxy,
     Throw,
+    TryRegion,
     UnOp,
     Unpack,
     validate_module,
@@ -912,6 +915,8 @@ class HirLowerer:
             dst = self._alloc(node.position)
             self._emit(BinOp(SourcePosition.from_token(node.op), dst, node.op.text, lhs, rhs))
             return dst
+        if isinstance(node, nodes.TryExpr):
+            return self._lower_try(node)
         if isinstance(node, nodes.IfExpr):
             return self._lower_if(node)
         if isinstance(node, nodes.WhileExpr):
@@ -1015,6 +1020,39 @@ class HirLowerer:
         self._emit(Move(node.position, dst, rhs))
         self._emit(Label(node.position, end))
         return dst
+
+    def _lower_try(self, node: nodes.TryExpr) -> int:
+        # Inline both paths. A function or loop jump leaves exactly the regions
+        # whose instruction ranges it exits, with no dynamic stack to repair.
+        result = self._const(None, node.position)
+        error = self._alloc(node.position)
+        table = self._new_label("catches")
+        end = self._new_label("endtry")
+
+        def branch(body: nodes.BlockExpr) -> None:
+            value = self._lower_block(body)
+            if value is not None:
+                self._emit(Move(body.position, result, value))
+            self._emit(Jump(body.position, end))
+
+        self._emit(TryRegion(node.position, error, table))
+        branch(node.body)
+        self._emit(Label(node.position, table))
+        targets = [(clause, self._new_label("handler")) for clause in node.handlers]
+        for clause, label in targets:
+            self._emit(CatchTarget(clause.position, CatchCategory[clause.category], label))
+        for clause, label in targets:
+            self._emit(Label(clause.position, label))
+            self._push_scope()
+            try:
+                if clause.name != "_":
+                    slot = self._declare_local(clause.name, mutable=False, position=clause.position)
+                    self._emit(StoreLocal(clause.position, slot, error))
+                branch(clause.body)
+            finally:
+                self._pop_scope()
+        self._emit(Label(node.position, end))
+        return result
 
     def _lower_if(self, node: nodes.IfExpr) -> int:
         result = self._const(None, node.position)

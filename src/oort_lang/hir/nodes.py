@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from ..runtime.call_protocol import SignatureSpec
 
 if TYPE_CHECKING:
+    from ..diagnostics.runtime_errors import CatchCategory
     from ..source.source_position import SourcePosition
 
 
@@ -186,6 +187,18 @@ class UnOp(Instruction):
     dst: int
     op: str
     operand: int
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TryRegion(Instruction):
+    dst: int
+    target: str  # first CatchTarget, immediately after the protected interval
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class CatchTarget(Instruction):
+    category: CatchCategory
+    target: str
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -443,6 +456,7 @@ def register_writes(instruction: Instruction) -> tuple[int, ...]:
     if isinstance(
         instruction,
         (
+            TryRegion,
             LoadConst,
             LoadLocal,
             LoadGlobal,
@@ -490,7 +504,7 @@ def validate_module(module: HirModule) -> None:
                 if instruction.name in labels:
                     raise ValueError(f"{function.name}: duplicate label {instruction.name}")
                 labels.add(instruction.name)
-            elif isinstance(instruction, (Jump, JumpIfFalse, JumpIfTrue)):
+            elif isinstance(instruction, (Jump, JumpIfFalse, JumpIfTrue, TryRegion, CatchTarget)):
                 targets.append(instruction.target)
             elif isinstance(instruction, IteratorNext):
                 targets.append(instruction.done)

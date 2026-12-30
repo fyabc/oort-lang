@@ -5,9 +5,10 @@
 import dataclasses
 from functools import cached_property
 
+from ..diagnostics.runtime_errors import CatchCategory
 from ..runtime.call_protocol import ParamKind, SignatureSpec
 from ..source.source_position import SourcePosition
-from .opcodes import Decoded, decode
+from .opcodes import Decoded, Op, decode
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -80,6 +81,15 @@ class ImportSpec:
 
 
 @dataclasses.dataclass(frozen=True)
+class Handler:
+    start: int
+    stop: int
+    category: CatchCategory
+    target: int
+    dst: int
+
+
+@dataclasses.dataclass(frozen=True)
 class Proto:
     name: str
     params: tuple[str, ...]
@@ -100,6 +110,33 @@ class Proto:
     @cached_property
     def decoded(self) -> tuple[Decoded, ...]:
         return tuple(decode(word) for word in self.code)
+
+    @cached_property
+    def handlers(self) -> tuple[Handler, ...]:
+        """Recover the lexical ranges once, in innermost then source order."""
+        code = self.decoded
+        handlers = []
+        for pc in reversed(range(len(code))):
+            region = code[pc]
+            if region.op is not Op.TRY:
+                continue
+            start = pc + 1
+            stop = start + region.sbx
+            if not (start < stop < len(code) and region.a < self.local_count):
+                raise ValueError("Invalid TRY range or register")
+            if code[stop - 1].op is not Op.JUMP or code[stop].op is not Op.CATCH:
+                raise ValueError("Invalid catch table")
+            end = stop + code[stop - 1].sbx
+            index = stop
+            while index < len(code) and code[index].op is Op.CATCH:
+                index += 1
+            for offset in range(stop, index):
+                clause = code[offset]
+                target = offset + 1 + clause.sbx
+                if not index <= target < end <= len(code):
+                    raise ValueError("Invalid catch target")
+                handlers.append(Handler(start, stop, CatchCategory(clause.a), target, region.a))
+        return tuple(handlers)
 
     @cached_property
     def is_simple_positional(self) -> bool:

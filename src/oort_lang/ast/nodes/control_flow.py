@@ -11,6 +11,38 @@ from .declarations import SingleDeclTarget
 from .expressions import BlockExpr, StmtExpr
 
 
+class CatchClause(ASTNode):
+    def __init__(self, context: ParserRuleContext, name: str, category: str, body: BlockExpr):
+        super().__init__(context)
+        self.name = name
+        self.category = category
+        self.body = body
+
+    def named_children(self) -> Iterable[tuple[str, ASTNode | None]]:
+        yield "body", self.body
+
+    def _accept(self, visitor: ASTVisitor):
+        return visitor.visit_catch_clause(self)
+
+    def str_attrs(self) -> str:
+        return f"{self.name}: {self.category}"
+
+
+class TryExpr(StmtExpr):
+    def __init__(self, context: ParserRuleContext, body: BlockExpr, handlers: list[CatchClause]):
+        super().__init__(context)
+        self.body = body
+        self.handlers = handlers
+
+    def named_children(self) -> Iterable[tuple[str, ASTNode | None]]:
+        yield "body", self.body
+        for index, handler in enumerate(self.handlers):
+            yield f"handler {index}", handler
+
+    def _accept(self, visitor: ASTVisitor):
+        return visitor.visit_try_expr(self)
+
+
 class IfExpr(StmtExpr):
     def __init__(
         self,

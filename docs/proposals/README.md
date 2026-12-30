@@ -56,7 +56,7 @@
 | [0032](0032-core-ordering-and-sorting.md) | `oort-core` 可排序契约、List 拼接/字典序与 `sorted` | Implemented（C5a–C5d） |
 | [0033](0033-generic-functions.md) | `oort-core` 泛型函数、类型实参推断与单态化 | Implemented（B6a / B6b） |
 | [0034](0034-container-contracts.md) | 两种方言共享可变容器的类型契约 | Accepted（部分实现，core 集合不变型） |
-| [0035](0035-object-error-model.md) | 异常传播、显式捕获与跨方言 Result | Accepted（部分实现，F0～F4b） |
+| [0035](0035-object-error-model.md) | 异常传播、显式捕获与跨方言 Result | Accepted（部分实现，F0～F4c） |
 | [0036](0036-object-adts.md) | object 的代数数据类型与模式匹配 | Accepted（部分实现，ADT1 预置模式与 ADT2a 守卫） |
 | [0037](0037-stdlib-namespace.md) | 标准库命名空间与模块来源 | Implemented |
 | [0038](0038-file-metadata.md) | 文件元数据与只读 FileInfo | Implemented |

@@ -41,6 +41,8 @@ pub(crate) const RET: u32 = 44;
 pub(crate) const OPEN_ITER: u32 = 45;
 pub(crate) const ITER_NEXT: u32 = 46;
 pub(crate) const THROW: u32 = 48;
+pub(crate) const TRY: u32 = 71;
+pub(crate) const CATCH: u32 = 72;
 pub(crate) const NEW_LIST: u32 = 50;
 pub(crate) const NEW_TUPLE: u32 = 51;
 pub(crate) const NEW_SET: u32 = 52;
@@ -106,6 +108,8 @@ pub(crate) fn name(op: u32) -> Option<&'static str> {
         CALL => "CALL",
         RET => "RET",
         THROW => "THROW",
+        TRY => "TRY",
+        CATCH => "CATCH",
         OPEN_ITER => "OPEN_ITER",
         ITER_NEXT => "ITER_NEXT",
         NEW_LIST => "NEW_LIST",

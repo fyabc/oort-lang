@@ -118,7 +118,17 @@ fn format_dynamic(proto: &Proto, pc: usize, word: u32) -> String {
         }
         POS | NEG | INVERT | NOT => format!("{name} R{} R{}", f.a, f.b),
         JUMP => format!("JUMP {}", pc as i64 + 1 + f.sbx as i64),
-        JUMP_FALSE | JUMP_TRUE => {
+        CATCH => {
+            let category = match f.a {
+                1 => "OperationError",
+                2 => "ApplicationError",
+                3 => "Exception",
+                4 => "Fault",
+                _ => "<invalid>",
+            };
+            format!("CATCH {category} {}", pc as i64 + 1 + f.sbx as i64)
+        }
+        TRY | JUMP_FALSE | JUMP_TRUE => {
             format!("{name} R{} {}", f.a, pc as i64 + 1 + f.sbx as i64)
         }
         CALL => format!("CALL R{} nargs={}", f.a, f.c),

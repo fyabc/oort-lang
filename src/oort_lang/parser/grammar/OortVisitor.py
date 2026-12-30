@@ -169,6 +169,11 @@ class OortVisitor(ParseTreeVisitor):
         return self.visitChildren(ctx)
 
 
+    # Visit a parse tree produced by OortParser#TryExpr.
+    def visitTryExpr(self, ctx:OortParser.TryExprContext):
+        return self.visitChildren(ctx)
+
+
     # Visit a parse tree produced by OortParser#BlockExpr.
     def visitBlockExpr(self, ctx:OortParser.BlockExprContext):
         return self.visitChildren(ctx)
@@ -441,6 +446,21 @@ class OortVisitor(ParseTreeVisitor):
 
     # Visit a parse tree produced by OortParser#macroCallName.
     def visitMacroCallName(self, ctx:OortParser.MacroCallNameContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by OortParser#tryStmt.
+    def visitTryStmt(self, ctx:OortParser.TryStmtContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by OortParser#tryBlock.
+    def visitTryBlock(self, ctx:OortParser.TryBlockContext):
+        return self.visitChildren(ctx)
+
+
+    # Visit a parse tree produced by OortParser#catchClause.
+    def visitCatchClause(self, ctx:OortParser.CatchClauseContext):
         return self.visitChildren(ctx)
 
 

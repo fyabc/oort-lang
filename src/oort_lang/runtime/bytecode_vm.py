@@ -9,7 +9,7 @@ instead of silently skipping it.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..bytecode import (
     BytecodeModule,
@@ -67,9 +67,12 @@ from .objects import (
     OortSuperProxy,
     OortTuple,
 )
-from .stdlib.errors_module import throw_value
+from .stdlib.errors_module import catch_category, caught_value, throw_value
 from .suggestions import name_suggestion
 from .type_system import OortType, SlotDefinition
+
+if TYPE_CHECKING:
+    from ..bytecode import Handler
 
 _BINARY_SYMBOLS = {opcode: symbol for symbol, opcode in BINARY_OPCODES.items()}
 _UNARY_SYMBOLS = {opcode: symbol for symbol, opcode in UNARY_OPCODES.items()}
@@ -461,6 +464,7 @@ class BytecodeVM:
         uses_cells = proto.uses_cells
         interpreter = self.interpreter
         runtime_null = interpreter.runtime.null
+        handlers: tuple[Handler, ...] = ()
         pc = 0
         while pc < instructions_count:
             decoded = instructions[pc]
@@ -470,567 +474,588 @@ class BytecodeVM:
             b = decoded.b
             c = decoded.c
 
-            if op is Op.LOAD_K:
-                registers[a] = self._wrap_constant(constants[decoded.bx])
-                pc += 1
-            elif op is Op.LOAD_L:
-                value = registers[b]
-                # Inlined `_read_slot`: the cell protocol is per-proto.
-                registers[a] = value.value if uses_cells else value
-                pc += 1
-            elif op is Op.STORE_L:
-                value = registers[b]
-                # Inlined `_write_slot` (same cell protocol as LOAD_L).
-                if uses_cells:
-                    registers[a].value = value
-                else:
-                    registers[a] = value
-                pc += 1
-            elif op is Op.LOAD_G:
-                # Constants holding global names are always str, and the
-                # per-env cache makes the common path a single dict lookup.
-                name = str(constants[decoded.bx])
-                cached = global_cache.get(name)
-                if cached is not None:
-                    registers[a] = cached
-                else:
-                    entry = env.get(name)
-                    if entry is None:
-                        raise OortNameError.fault(
-                            f"Name {name!r} is not defined{name_suggestion(name)}",
-                            position,
-                        )
-                    registers[a] = entry.value
-                    global_cache[name] = entry.value
-                pc += 1
-            elif op is Op.STORE_G:
-                # Fast path: mutating the existing entry avoids the Entry
-                # allocation and duplicate check of `define`. The lowering
-                # statically rejects immutable-global assignment, so a store
-                # always targets a mutable module binding either way.
-                name = str(constants[decoded.bx])
-                value = registers[a]
-                entry = global_values.get(name)
-                if entry is not None:
-                    entry.value = value
-                else:
-                    env.define(name, value, mutable=True)
-                global_cache[name] = value
-                pc += 1
-            elif op is Op.IMPORT:
-                spec = constants[decoded.bx]
-                if not isinstance(spec, ImportSpec):
-                    raise OortTypeError("Invalid import descriptor in bytecode.", position)
-                loader = self.interpreter.module_loader
-                if loader is None:
-                    raise OortImportError(
-                        "Module imports are not available in this context.",
-                        position,
-                    )
-                if spec.is_from:
-                    imported_module, values = loader.import_names(
-                        spec.module_path,
-                        [name for name, _ in spec.names],
-                        position,
-                    )
-                    for source, alias in spec.names:
-                        self._define_import(
-                            env,
-                            alias or source,
-                            values[source],
-                            position,
-                        )
-                    env.add_imported_extension_scope(imported_module.env)
-                else:
-                    imported = loader.import_module(spec.module_path, position)
-                    name = spec.alias or loader.binding_name(spec.module_path, position)
-                    self._define_import(env, name, imported, position)
-                    env.add_imported_extension_scope(imported.env)
-                pc += 1
-            elif op is Op.LOAD_OUTER:
-                outer = frame
-                for _ in range(b):
-                    if outer.parent is None:
-                        raise OortTypeError(
-                            "Invalid closure depth in bytecode.",
-                            position,
-                        )
-                    outer = outer.parent
-                value = outer.registers[c]
-                registers[a] = value.value if isinstance(value, _Cell) else value
-                pc += 1
-            elif op is Op.STORE_OUTER:
-                outer = frame
-                for _ in range(a):
-                    if outer.parent is None:
-                        raise OortTypeError(
-                            "Invalid closure depth in bytecode.",
-                            position,
-                        )
-                    outer = outer.parent
-                target = outer.registers[b]
-                value = registers[c]
-                assert isinstance(value, OortObject)
-                if isinstance(target, _Cell):
-                    target.value = value
-                else:
-                    outer.registers[b] = value
-                pc += 1
-            elif op is Op.MAKE_CLOSURE:
-                proto_index = decoded.bx
-                if not 0 <= proto_index < len(module.functions):
-                    raise OortTypeError(
-                        f"Invalid bytecode function index {proto_index}.",
-                        position,
-                    )
-                captured = (
-                    VMFrame(
-                        list(registers[: proto.local_count]),
-                        frame.parent,
-                        frame.ext_env,
-                    )
-                    if proto.uses_cells
-                    else frame
-                )
-                registers[a] = OortVMClosure(
-                    self,
-                    module,
-                    module.functions[proto_index],
-                    captured,
-                    env,
-                    frame.ext_env,
-                )
-                pc += 1
-            elif op is Op.BUILD_ENUM:
-                spec = constants[decoded.bx]
-                if not isinstance(spec, EnumSpec):
-                    raise OortTypeError("Invalid enum descriptor in bytecode.", position)
-                enum_type = OortType.create_type_object(
-                    spec.name,
-                    bases=[self.interpreter.runtime.types.object_type],
-                )
-                enum_type.adt_variants = dict(spec.constructors)
-                for constructor, arity in spec.constructors:
-                    constructor_value: OortObject
-                    if arity == 0:
-                        constructor_value = OortADT(enum_type, constructor)
+            try:
+                if op is Op.LOAD_K:
+                    registers[a] = self._wrap_constant(constants[decoded.bx])
+                    pc += 1
+                elif op is Op.LOAD_L:
+                    value = registers[b]
+                    # Inlined `_read_slot`: the cell protocol is per-proto.
+                    registers[a] = value.value if uses_cells else value
+                    pc += 1
+                elif op is Op.STORE_L:
+                    value = registers[b]
+                    # Inlined `_write_slot` (same cell protocol as LOAD_L).
+                    if uses_cells:
+                        registers[a].value = value
                     else:
-
-                        def construct(
-                            *values: OortObject,
-                            _name: str = constructor,
-                            _arity: int = arity,
-                            _type: OortType = enum_type,
-                        ) -> OortADT:
-                            if len(values) != _arity:
-                                raise NativeTypeError(
-                                    f"Constructor {_name!r} expects {_arity} "
-                                    f"argument(s), got {len(values)}"
-                                )
-                            return OortADT(_type, _name, values)
-
-                        constructor_value = OortNativeFunction(
-                            construct,
-                            name=constructor,
-                            mode=NativeMode.VALUE,
-                        )
-                    self._define_enum_constructor(env, constructor, constructor_value, position)
-                registers[a] = enum_type
-                pc += 1
-            elif op is Op.MATCH:
-                spec = constants[decoded.bx]
-                if not isinstance(spec, MatchSpec):
-                    raise OortTypeError("Invalid match descriptor in bytecode.", position)
-                scrutinee = registers[proto.scratch_base]
-                for arm in spec.arms:
-                    bindings: dict[str, OortObject] = {}
-                    if not self._match_pattern(arm.pattern, scrutinee, bindings, position):
-                        continue
-                    if arm.guard_index is not None:
-                        if not 0 <= arm.guard_index < len(module.functions):
-                            raise OortTypeError(
-                                f"Invalid bytecode match guard index {arm.guard_index}.",
+                        registers[a] = value
+                    pc += 1
+                elif op is Op.LOAD_G:
+                    # Constants holding global names are always str, and the
+                    # per-env cache makes the common path a single dict lookup.
+                    name = str(constants[decoded.bx])
+                    cached = global_cache.get(name)
+                    if cached is not None:
+                        registers[a] = cached
+                    else:
+                        entry = env.get(name)
+                        if entry is None:
+                            raise OortNameError.fault(
+                                f"Name {name!r} is not defined{name_suggestion(name)}",
                                 position,
                             )
-                        guard = OortVMClosure(
+                        registers[a] = entry.value
+                        global_cache[name] = entry.value
+                    pc += 1
+                elif op is Op.STORE_G:
+                    # Fast path: mutating the existing entry avoids the Entry
+                    # allocation and duplicate check of `define`. The lowering
+                    # statically rejects immutable-global assignment, so a store
+                    # always targets a mutable module binding either way.
+                    name = str(constants[decoded.bx])
+                    value = registers[a]
+                    entry = global_values.get(name)
+                    if entry is not None:
+                        entry.value = value
+                    else:
+                        env.define(name, value, mutable=True)
+                    global_cache[name] = value
+                    pc += 1
+                elif op is Op.IMPORT:
+                    spec = constants[decoded.bx]
+                    if not isinstance(spec, ImportSpec):
+                        raise OortTypeError("Invalid import descriptor in bytecode.", position)
+                    loader = self.interpreter.module_loader
+                    if loader is None:
+                        raise OortImportError(
+                            "Module imports are not available in this context.",
+                            position,
+                        )
+                    if spec.is_from:
+                        imported_module, values = loader.import_names(
+                            spec.module_path,
+                            [name for name, _ in spec.names],
+                            position,
+                        )
+                        for source, alias in spec.names:
+                            self._define_import(
+                                env,
+                                alias or source,
+                                values[source],
+                                position,
+                            )
+                        env.add_imported_extension_scope(imported_module.env)
+                    else:
+                        imported = loader.import_module(spec.module_path, position)
+                        name = spec.alias or loader.binding_name(spec.module_path, position)
+                        self._define_import(env, name, imported, position)
+                        env.add_imported_extension_scope(imported.env)
+                    pc += 1
+                elif op is Op.LOAD_OUTER:
+                    outer = frame
+                    for _ in range(b):
+                        if outer.parent is None:
+                            raise OortTypeError(
+                                "Invalid closure depth in bytecode.",
+                                position,
+                            )
+                        outer = outer.parent
+                    value = outer.registers[c]
+                    registers[a] = value.value if isinstance(value, _Cell) else value
+                    pc += 1
+                elif op is Op.STORE_OUTER:
+                    outer = frame
+                    for _ in range(a):
+                        if outer.parent is None:
+                            raise OortTypeError(
+                                "Invalid closure depth in bytecode.",
+                                position,
+                            )
+                        outer = outer.parent
+                    target = outer.registers[b]
+                    value = registers[c]
+                    assert isinstance(value, OortObject)
+                    if isinstance(target, _Cell):
+                        target.value = value
+                    else:
+                        outer.registers[b] = value
+                    pc += 1
+                elif op is Op.MAKE_CLOSURE:
+                    proto_index = decoded.bx
+                    if not 0 <= proto_index < len(module.functions):
+                        raise OortTypeError(
+                            f"Invalid bytecode function index {proto_index}.",
+                            position,
+                        )
+                    captured = (
+                        VMFrame(
+                            list(registers[: proto.local_count]),
+                            frame.parent,
+                            frame.ext_env,
+                        )
+                        if proto.uses_cells
+                        else frame
+                    )
+                    registers[a] = OortVMClosure(
+                        self,
+                        module,
+                        module.functions[proto_index],
+                        captured,
+                        env,
+                        frame.ext_env,
+                    )
+                    pc += 1
+                elif op is Op.BUILD_ENUM:
+                    spec = constants[decoded.bx]
+                    if not isinstance(spec, EnumSpec):
+                        raise OortTypeError("Invalid enum descriptor in bytecode.", position)
+                    enum_type = OortType.create_type_object(
+                        spec.name,
+                        bases=[self.interpreter.runtime.types.object_type],
+                    )
+                    enum_type.adt_variants = dict(spec.constructors)
+                    for constructor, arity in spec.constructors:
+                        constructor_value: OortObject
+                        if arity == 0:
+                            constructor_value = OortADT(enum_type, constructor)
+                        else:
+
+                            def construct(
+                                *values: OortObject,
+                                _name: str = constructor,
+                                _arity: int = arity,
+                                _type: OortType = enum_type,
+                            ) -> OortADT:
+                                if len(values) != _arity:
+                                    raise NativeTypeError(
+                                        f"Constructor {_name!r} expects {_arity} "
+                                        f"argument(s), got {len(values)}"
+                                    )
+                                return OortADT(_type, _name, values)
+
+                            constructor_value = OortNativeFunction(
+                                construct,
+                                name=constructor,
+                                mode=NativeMode.VALUE,
+                            )
+                        self._define_enum_constructor(env, constructor, constructor_value, position)
+                    registers[a] = enum_type
+                    pc += 1
+                elif op is Op.MATCH:
+                    spec = constants[decoded.bx]
+                    if not isinstance(spec, MatchSpec):
+                        raise OortTypeError("Invalid match descriptor in bytecode.", position)
+                    scrutinee = registers[proto.scratch_base]
+                    for arm in spec.arms:
+                        bindings: dict[str, OortObject] = {}
+                        if not self._match_pattern(arm.pattern, scrutinee, bindings, position):
+                            continue
+                        if arm.guard_index is not None:
+                            if not 0 <= arm.guard_index < len(module.functions):
+                                raise OortTypeError(
+                                    f"Invalid bytecode match guard index {arm.guard_index}.",
+                                    position,
+                                )
+                            guard = OortVMClosure(
+                                self,
+                                module,
+                                module.functions[arm.guard_index],
+                                frame,
+                                env,
+                            )
+                            guard_args = [bindings[name] for name in guard.proto.params]
+                            # The synthetic RET covers the whole guard expression.
+                            guard_positions = guard.proto.positions
+                            guard_position = guard_positions[-1] if guard_positions else position
+                            if not check_match_guard(
+                                guard.invoke(guard_args, guard_position), guard_position
+                            ):
+                                continue
+                        if not 0 <= arm.function_index < len(module.functions):
+                            raise OortTypeError(
+                                f"Invalid bytecode match arm index {arm.function_index}.",
+                                position,
+                            )
+                        closure = OortVMClosure(
                             self,
                             module,
-                            module.functions[arm.guard_index],
+                            module.functions[arm.function_index],
                             frame,
                             env,
                         )
-                        guard_args = [bindings[name] for name in guard.proto.params]
-                        # The synthetic RET covers the whole guard expression.
-                        guard_positions = guard.proto.positions
-                        guard_position = guard_positions[-1] if guard_positions else position
-                        if not check_match_guard(
-                            guard.invoke(guard_args, guard_position), guard_position
-                        ):
-                            continue
-                    if not 0 <= arm.function_index < len(module.functions):
-                        raise OortTypeError(
-                            f"Invalid bytecode match arm index {arm.function_index}.",
-                            position,
-                        )
-                    closure = OortVMClosure(
-                        self,
-                        module,
-                        module.functions[arm.function_index],
-                        frame,
-                        env,
-                    )
-                    args = [bindings[name] for name in closure.proto.params]
-                    registers[a] = closure.invoke(args, position)
-                    break
-                else:
-                    raise match_fault(scrutinee, position)
-                pc += 1
-            elif op is Op.BUILD_CLASS:
-                spec = constants[decoded.bx]
-                if not isinstance(spec, ClassSpec):
-                    raise OortTypeError("Invalid class descriptor in bytecode.", position)
-                bases: list[OortType] = []
-                for index in range(spec.base_count):
-                    base = registers[proto.scratch_base + index]
-                    if not isinstance(base, OortType):
-                        raise OortTypeError.fault(
-                            f"{base.type.name!r} object is not a class",
-                            position,
-                        )
-                    bases.append(base)
-                metaclass = None
-                if spec.has_metaclass:
-                    candidate = registers[proto.scratch_base + spec.base_count]
-                    if not isinstance(candidate, OortType):
-                        raise OortTypeError.fault(
-                            f"{candidate.type.name!r} object is not a class",
-                            position,
-                        )
-                    metaclass = candidate
-                try:
-                    cls = OortType.create_type_object(
-                        spec.name,
-                        bases=bases,
-                        metaclass=metaclass,
-                    )
-                except NativeTypeError as exc:
-                    raise OortTypeError.fault(str(exc), position) from exc
-                for method_name, method_index in spec.methods:
-                    if not 0 <= method_index < len(module.functions):
-                        raise OortTypeError(
-                            f"Invalid bytecode method index {method_index}.",
-                            position,
-                        )
-                    method = OortVMClosure(
-                        self,
-                        module,
-                        module.functions[method_index],
-                        frame,
-                        env,
-                        frame.ext_env,
-                    )
-                    method.defining_type = cls
-                    cls.set(method_name, method)
-                for method_name, method_index in spec.class_methods:
-                    if not 0 <= method_index < len(module.functions):
-                        raise OortTypeError(
-                            f"Invalid bytecode class method index {method_index}.",
-                            position,
-                        )
-                    method = OortVMClosure(
-                        self,
-                        module,
-                        module.functions[method_index],
-                        frame,
-                        env,
-                        frame.ext_env,
-                    )
-                    method.defining_type = cls
-                    cls.set_class_field(method_name, method)
-                for symbol, operand_count, method_index in spec.operators:
-                    if not 0 <= method_index < len(module.functions):
-                        raise OortTypeError(
-                            f"Invalid bytecode operator index {method_index}.",
-                            position,
-                        )
-                    method = OortVMClosure(
-                        self,
-                        module,
-                        module.functions[method_index],
-                        frame,
-                        env,
-                        frame.ext_env,
-                    )
-                    method.defining_type = cls
-                    cls.set_operator(symbol, operand_count, method)
-                for slot_name, mutable, initializer_index in spec.slots:
-                    initializer_closure = None
-                    if initializer_index is not None:
-                        if not 0 <= initializer_index < len(module.functions):
-                            raise OortTypeError(
-                                f"Invalid bytecode slot initializer index {initializer_index}.",
+                        args = [bindings[name] for name in closure.proto.params]
+                        registers[a] = closure.invoke(args, position)
+                        break
+                    else:
+                        raise match_fault(scrutinee, position)
+                    pc += 1
+                elif op is Op.BUILD_CLASS:
+                    spec = constants[decoded.bx]
+                    if not isinstance(spec, ClassSpec):
+                        raise OortTypeError("Invalid class descriptor in bytecode.", position)
+                    bases: list[OortType] = []
+                    for index in range(spec.base_count):
+                        base = registers[proto.scratch_base + index]
+                        if not isinstance(base, OortType):
+                            raise OortTypeError.fault(
+                                f"{base.type.name!r} object is not a class",
                                 position,
                             )
-                        initializer_closure = OortVMClosure(
+                        bases.append(base)
+                    metaclass = None
+                    if spec.has_metaclass:
+                        candidate = registers[proto.scratch_base + spec.base_count]
+                        if not isinstance(candidate, OortType):
+                            raise OortTypeError.fault(
+                                f"{candidate.type.name!r} object is not a class",
+                                position,
+                            )
+                        metaclass = candidate
+                    try:
+                        cls = OortType.create_type_object(
+                            spec.name,
+                            bases=bases,
+                            metaclass=metaclass,
+                        )
+                    except NativeTypeError as exc:
+                        raise OortTypeError.fault(str(exc), position) from exc
+                    for method_name, method_index in spec.methods:
+                        if not 0 <= method_index < len(module.functions):
+                            raise OortTypeError(
+                                f"Invalid bytecode method index {method_index}.",
+                                position,
+                            )
+                        method = OortVMClosure(
                             self,
                             module,
-                            module.functions[initializer_index],
+                            module.functions[method_index],
                             frame,
                             env,
                             frame.ext_env,
                         )
-                    cls.slots[slot_name] = SlotDefinition(
-                        name=slot_name,
-                        mutable=mutable,
-                        initializer=None,
-                        closure=env,
-                        position=position,
-                        initializer_callable=initializer_closure,
-                    )
-                cls.static_layout = bool(spec.slots)
-                registers[a] = cls
-                pc += 1
-            elif op is Op.DEF_FUN:
-                proto_index = decoded.bx
-                if not 0 <= proto_index < len(module.functions):
-                    raise OortTypeError(f"Invalid bytecode function index {proto_index}.", position)
-                function = OortVMClosure(
-                    self,
-                    module,
-                    module.functions[proto_index],
-                    None,
-                    env,
-                    frame.ext_env,
-                )
-                env.define(function.proto.name, function, mutable=False)
-                self._cache_for(env)[function.proto.name] = function
-                pc += 1
-            elif op is Op.MOVE:
-                registers[a] = registers[b]
-                pc += 1
-            elif op in _BINARY_SYMBOLS:
-                registers[a] = self._binary(
-                    op,
-                    registers[b],
-                    registers[c],
-                    position,
-                    frame.ext_env,
-                )
-                pc += 1
-            elif op in _UNARY_SYMBOLS:
-                registers[a] = self._unary(op, registers[b], position, frame.ext_env)
-                pc += 1
-            elif op is Op.JUMP:
-                pc = pc + 1 + decoded.sbx
-            elif op is Op.JUMP_FALSE:
-                if interpreter.is_truthy(registers[a]):
-                    pc += 1
-                else:
-                    pc = pc + 1 + decoded.sbx
-            elif op is Op.JUMP_TRUE:
-                if interpreter.is_truthy(registers[a]):
-                    pc = pc + 1 + decoded.sbx
-                else:
-                    pc += 1
-            elif op is Op.NEW_LIST:
-                registers[a] = OortList([registers[b + index] for index in range(c)])
-                pc += 1
-            elif op is Op.NEW_TUPLE:
-                registers[a] = OortTuple(tuple(registers[b + index] for index in range(c)))
-                pc += 1
-            elif op is Op.NEW_SET:
-                registers[a] = OortSet({registers[b + index] for index in range(c)})
-                pc += 1
-            elif op is Op.NEW_DICT:
-                mapping: dict[OortObject, OortObject] = {}
-                for index in range(c):
-                    mapping[registers[b + 2 * index]] = registers[b + 2 * index + 1]
-                registers[a] = OortDict(mapping)
-                pc += 1
-            elif op is Op.BUILD_SLICE:
-                registers[a] = OortSlice(
-                    registers[b] if c & 1 else None,
-                    registers[b + 1] if c & 2 else None,
-                    registers[b + 2] if c & 4 else None,
-                )
-                pc += 1
-            elif op is Op.SUPER:
-                receiver = registers[b]
-                assert isinstance(receiver, OortObject)
-                defining_type = getattr(self.interpreter._current_method, "defining_type", None)
-                if defining_type is None or not (
-                    isinstance(receiver, OortObject) and defining_type in receiver.type.mro()
-                ):
-                    defining_type = receiver.type
-                registers[a] = OortSuperProxy(defining_type, receiver)
-                pc += 1
-            elif op is Op.REGISTER_EXT:
-                spec = constants[decoded.bx]
-                if not isinstance(spec, ExtensionSpec):
-                    raise OortTypeError("Invalid extension descriptor in bytecode.", position)
-                if not 0 <= spec.function_index < len(module.functions):
-                    raise OortTypeError(
-                        f"Invalid bytecode extension index {spec.function_index}.",
-                        position,
-                    )
-                receiver = registers[a]
-                if not isinstance(receiver, OortType):
-                    raise OortTypeError.fault(
-                        f"Extension receiver {spec.receiver_name!r} is not a type.",
-                        position,
-                    )
-                extension = OortVMClosure(
-                    self,
-                    module,
-                    module.functions[spec.function_index],
-                    frame,
-                    env,
-                    frame.ext_env,
-                )
-                extension.defining_type = receiver
-                if spec.symbol is not None:
-                    result = frame.ext_env.register_extension_operator(
-                        receiver,
-                        spec.symbol,
-                        spec.operand_count,
-                        extension,
-                    )
-                    duplicate = (
-                        f"Extension operator {spec.symbol!r} for {receiver.name!r} "
-                        "is already defined in this scope."
-                    )
-                else:
-                    result = frame.ext_env.register_extension(
-                        receiver,
-                        spec.name,
-                        extension,
-                    )
-                    duplicate = (
-                        f"Extension method {receiver.name!r}.{spec.name} "
-                        "is already defined in this scope."
-                    )
-                if result == DefineResult.REDEFINED:
-                    raise OortSyntaxError(duplicate, position)
-                pc += 1
-            elif op is Op.GET_ATTR:
-                name = str(constants[decoded.bx])
-                registers[a] = self.interpreter.get_attribute(
-                    registers[a],
-                    name,
-                    position,
-                    env=frame.ext_env,
-                )
-                pc += 1
-            elif op is Op.SET_ATTR:
-                name = str(constants[decoded.bx])
-                self.interpreter.set_attribute(registers[a], name, registers[a + 1], position)
-                pc += 1
-            elif op is Op.GET_ITEM:
-                registers[a] = self.interpreter.get_item(
-                    registers[b],
-                    registers[c],
-                    position,
-                    env=frame.ext_env,
-                )
-                pc += 1
-            elif op is Op.SET_ITEM:
-                self.interpreter.set_item(
-                    registers[a],
-                    registers[b],
-                    registers[c],
-                    position,
-                    env=frame.ext_env,
-                )
-                pc += 1
-            elif op is Op.CALL:
-                callee = registers[a]
-                positional_values = registers[a + 1 : a + 1 + c]
-                try:
-                    registers[a] = self._call_positional(
-                        callee,
-                        positional_values,
-                        position,
-                    )
-                except OortRuntimeError as error:
-                    error.record_call(position, getattr(callee, "name", None))
-                    raise
-                pc += 1
-            elif op is Op.CALL_KW:
-                spec = constants[decoded.bx]
-                if not isinstance(spec, CallSpec):
-                    raise OortTypeError("Invalid call descriptor in bytecode.", position)
-                call_base = a
-                callee = registers[call_base]
-                evaluated_args = [
-                    EvaluatedArg(registers[call_base + 1 + index])
-                    for index in range(spec.positional_count)
-                ]
-                kw_base = call_base + 1 + spec.positional_count
-                evaluated_args.extend(
-                    EvaluatedArg(
-                        registers[kw_base + index],
-                        ArgKind.KEYWORD,
-                        keyword,
-                    )
-                    for index, keyword in enumerate(spec.keywords)
-                )
-                if spec.has_block:
-                    evaluated_args.append(
-                        EvaluatedArg(
-                            registers[kw_base + len(spec.keywords)],
-                            ArgKind.BLOCK,
+                        method.defining_type = cls
+                        cls.set(method_name, method)
+                    for method_name, method_index in spec.class_methods:
+                        if not 0 <= method_index < len(module.functions):
+                            raise OortTypeError(
+                                f"Invalid bytecode class method index {method_index}.",
+                                position,
+                            )
+                        method = OortVMClosure(
+                            self,
+                            module,
+                            module.functions[method_index],
+                            frame,
+                            env,
+                            frame.ext_env,
                         )
+                        method.defining_type = cls
+                        cls.set_class_field(method_name, method)
+                    for symbol, operand_count, method_index in spec.operators:
+                        if not 0 <= method_index < len(module.functions):
+                            raise OortTypeError(
+                                f"Invalid bytecode operator index {method_index}.",
+                                position,
+                            )
+                        method = OortVMClosure(
+                            self,
+                            module,
+                            module.functions[method_index],
+                            frame,
+                            env,
+                            frame.ext_env,
+                        )
+                        method.defining_type = cls
+                        cls.set_operator(symbol, operand_count, method)
+                    for slot_name, mutable, initializer_index in spec.slots:
+                        initializer_closure = None
+                        if initializer_index is not None:
+                            if not 0 <= initializer_index < len(module.functions):
+                                raise OortTypeError(
+                                    f"Invalid bytecode slot initializer index {initializer_index}.",
+                                    position,
+                                )
+                            initializer_closure = OortVMClosure(
+                                self,
+                                module,
+                                module.functions[initializer_index],
+                                frame,
+                                env,
+                                frame.ext_env,
+                            )
+                        cls.slots[slot_name] = SlotDefinition(
+                            name=slot_name,
+                            mutable=mutable,
+                            initializer=None,
+                            closure=env,
+                            position=position,
+                            initializer_callable=initializer_closure,
+                        )
+                    cls.static_layout = bool(spec.slots)
+                    registers[a] = cls
+                    pc += 1
+                elif op is Op.DEF_FUN:
+                    proto_index = decoded.bx
+                    if not 0 <= proto_index < len(module.functions):
+                        raise OortTypeError(
+                            f"Invalid bytecode function index {proto_index}.", position
+                        )
+                    function = OortVMClosure(
+                        self,
+                        module,
+                        module.functions[proto_index],
+                        None,
+                        env,
+                        frame.ext_env,
                     )
-                try:
-                    registers[call_base] = self._call(
-                        callee,
-                        evaluated_args,
+                    env.define(function.proto.name, function, mutable=False)
+                    self._cache_for(env)[function.proto.name] = function
+                    pc += 1
+                elif op is Op.MOVE:
+                    registers[a] = registers[b]
+                    pc += 1
+                elif op in _BINARY_SYMBOLS:
+                    registers[a] = self._binary(
+                        op,
+                        registers[b],
+                        registers[c],
                         position,
+                        frame.ext_env,
                     )
-                except OortRuntimeError as error:
-                    error.record_call(position, getattr(callee, "name", None))
+                    pc += 1
+                elif op in _UNARY_SYMBOLS:
+                    registers[a] = self._unary(op, registers[b], position, frame.ext_env)
+                    pc += 1
+                elif op is Op.JUMP:
+                    pc = pc + 1 + decoded.sbx
+                elif op is Op.JUMP_FALSE:
+                    if interpreter.is_truthy(registers[a]):
+                        pc += 1
+                    else:
+                        pc = pc + 1 + decoded.sbx
+                elif op is Op.JUMP_TRUE:
+                    if interpreter.is_truthy(registers[a]):
+                        pc = pc + 1 + decoded.sbx
+                    else:
+                        pc += 1
+                elif op is Op.NEW_LIST:
+                    registers[a] = OortList([registers[b + index] for index in range(c)])
+                    pc += 1
+                elif op is Op.NEW_TUPLE:
+                    registers[a] = OortTuple(tuple(registers[b + index] for index in range(c)))
+                    pc += 1
+                elif op is Op.NEW_SET:
+                    registers[a] = OortSet({registers[b + index] for index in range(c)})
+                    pc += 1
+                elif op is Op.NEW_DICT:
+                    mapping: dict[OortObject, OortObject] = {}
+                    for index in range(c):
+                        mapping[registers[b + 2 * index]] = registers[b + 2 * index + 1]
+                    registers[a] = OortDict(mapping)
+                    pc += 1
+                elif op is Op.BUILD_SLICE:
+                    registers[a] = OortSlice(
+                        registers[b] if c & 1 else None,
+                        registers[b + 1] if c & 2 else None,
+                        registers[b + 2] if c & 4 else None,
+                    )
+                    pc += 1
+                elif op is Op.SUPER:
+                    receiver = registers[b]
+                    assert isinstance(receiver, OortObject)
+                    defining_type = getattr(self.interpreter._current_method, "defining_type", None)
+                    if defining_type is None or not (
+                        isinstance(receiver, OortObject) and defining_type in receiver.type.mro()
+                    ):
+                        defining_type = receiver.type
+                    registers[a] = OortSuperProxy(defining_type, receiver)
+                    pc += 1
+                elif op is Op.REGISTER_EXT:
+                    spec = constants[decoded.bx]
+                    if not isinstance(spec, ExtensionSpec):
+                        raise OortTypeError("Invalid extension descriptor in bytecode.", position)
+                    if not 0 <= spec.function_index < len(module.functions):
+                        raise OortTypeError(
+                            f"Invalid bytecode extension index {spec.function_index}.",
+                            position,
+                        )
+                    receiver = registers[a]
+                    if not isinstance(receiver, OortType):
+                        raise OortTypeError.fault(
+                            f"Extension receiver {spec.receiver_name!r} is not a type.",
+                            position,
+                        )
+                    extension = OortVMClosure(
+                        self,
+                        module,
+                        module.functions[spec.function_index],
+                        frame,
+                        env,
+                        frame.ext_env,
+                    )
+                    extension.defining_type = receiver
+                    if spec.symbol is not None:
+                        result = frame.ext_env.register_extension_operator(
+                            receiver,
+                            spec.symbol,
+                            spec.operand_count,
+                            extension,
+                        )
+                        duplicate = (
+                            f"Extension operator {spec.symbol!r} for {receiver.name!r} "
+                            "is already defined in this scope."
+                        )
+                    else:
+                        result = frame.ext_env.register_extension(
+                            receiver,
+                            spec.name,
+                            extension,
+                        )
+                        duplicate = (
+                            f"Extension method {receiver.name!r}.{spec.name} "
+                            "is already defined in this scope."
+                        )
+                    if result == DefineResult.REDEFINED:
+                        raise OortSyntaxError(duplicate, position)
+                    pc += 1
+                elif op is Op.GET_ATTR:
+                    name = str(constants[decoded.bx])
+                    registers[a] = self.interpreter.get_attribute(
+                        registers[a],
+                        name,
+                        position,
+                        env=frame.ext_env,
+                    )
+                    pc += 1
+                elif op is Op.SET_ATTR:
+                    name = str(constants[decoded.bx])
+                    self.interpreter.set_attribute(registers[a], name, registers[a + 1], position)
+                    pc += 1
+                elif op is Op.GET_ITEM:
+                    registers[a] = self.interpreter.get_item(
+                        registers[b],
+                        registers[c],
+                        position,
+                        env=frame.ext_env,
+                    )
+                    pc += 1
+                elif op is Op.SET_ITEM:
+                    self.interpreter.set_item(
+                        registers[a],
+                        registers[b],
+                        registers[c],
+                        position,
+                        env=frame.ext_env,
+                    )
+                    pc += 1
+                elif op is Op.CALL:
+                    callee = registers[a]
+                    positional_values = registers[a + 1 : a + 1 + c]
+                    try:
+                        registers[a] = self._call_positional(
+                            callee,
+                            positional_values,
+                            position,
+                        )
+                    except OortRuntimeError as error:
+                        error.record_call(position, getattr(callee, "name", None))
+                        raise
+                    pc += 1
+                elif op is Op.CALL_KW:
+                    spec = constants[decoded.bx]
+                    if not isinstance(spec, CallSpec):
+                        raise OortTypeError("Invalid call descriptor in bytecode.", position)
+                    call_base = a
+                    callee = registers[call_base]
+                    evaluated_args = [
+                        EvaluatedArg(registers[call_base + 1 + index])
+                        for index in range(spec.positional_count)
+                    ]
+                    kw_base = call_base + 1 + spec.positional_count
+                    evaluated_args.extend(
+                        EvaluatedArg(
+                            registers[kw_base + index],
+                            ArgKind.KEYWORD,
+                            keyword,
+                        )
+                        for index, keyword in enumerate(spec.keywords)
+                    )
+                    if spec.has_block:
+                        evaluated_args.append(
+                            EvaluatedArg(
+                                registers[kw_base + len(spec.keywords)],
+                                ArgKind.BLOCK,
+                            )
+                        )
+                    try:
+                        registers[call_base] = self._call(
+                            callee,
+                            evaluated_args,
+                            position,
+                        )
+                    except OortRuntimeError as error:
+                        error.record_call(position, getattr(callee, "name", None))
+                        raise
+                    pc += 1
+                elif op is Op.TRY:
+                    # Decode and check the table before entering its protected range.
+                    try:
+                        handlers = proto.handlers
+                    except ValueError as exc:
+                        raise OortTypeError(f"Invalid exception table: {exc}", position) from exc
+                    pc += 1
+                elif op is Op.THROW:
+                    throw_value(registers[a], position)
+                elif op is Op.RET:
+                    return registers[a]
+                elif op is Op.OPEN_ITER:
+                    registers[a] = interpreter.open_iterator(registers[b], position)
+                    pc += 1
+                elif op is Op.ITER_NEXT:
+                    value, valid = interpreter.iterator_next(registers[b], position)
+                    registers[a] = runtime_null if value is None else value
+                    registers[c] = OortBool.get_bool_value(valid)
+                    pc += 1
+                elif op is Op.UNPACK:
+                    item = registers[a]
+                    if not isinstance(item, (OortTuple, OortList)):
+                        raise OortTypeError.fault(
+                            "Cannot unpack a non-tuple value in for loop",
+                            position,
+                        )
+                    values = list(item.value)
+                    if len(values) != c:
+                        raise OortTypeError.fault(
+                            f"Cannot unpack {len(values)} value(s) into {c} loop variable(s)",
+                            position,
+                        )
+                    for index, element in enumerate(values):
+                        self._write_slot(proto, registers, b + index, element)
+                    pc += 1
+                elif op is Op.FRESH:
+                    slots = constants[decoded.bx]
+                    if not isinstance(slots, tuple):
+                        raise OortTypeError("Invalid fresh-locals descriptor.", position)
+                    if proto.uses_cells:
+                        for slot in slots:
+                            registers[slot] = _Cell(self.interpreter.runtime.null)
+                    pc += 1
+                elif op is Op.EXTEND:
+                    pc += 1
+                else:
+                    raise OortTypeError(f"Bytecode VM does not support opcode {op.name}.", position)
+            except OortRuntimeError as error:
+                category = catch_category(error)
+                if category is None:
                     raise
-                pc += 1
-            elif op is Op.THROW:
-                throw_value(registers[a], position)
-            elif op is Op.RET:
-                return registers[a]
-            elif op is Op.OPEN_ITER:
-                registers[a] = interpreter.open_iterator(registers[b], position)
-                pc += 1
-            elif op is Op.ITER_NEXT:
-                value, valid = interpreter.iterator_next(registers[b], position)
-                registers[a] = runtime_null if value is None else value
-                registers[c] = OortBool.get_bool_value(valid)
-                pc += 1
-            elif op is Op.UNPACK:
-                item = registers[a]
-                if not isinstance(item, (OortTuple, OortList)):
-                    raise OortTypeError.fault(
-                        "Cannot unpack a non-tuple value in for loop",
-                        position,
-                    )
-                values = list(item.value)
-                if len(values) != c:
-                    raise OortTypeError.fault(
-                        f"Cannot unpack {len(values)} value(s) into {c} loop variable(s)",
-                        position,
-                    )
-                for index, element in enumerate(values):
-                    self._write_slot(proto, registers, b + index, element)
-                pc += 1
-            elif op is Op.FRESH:
-                slots = constants[decoded.bx]
-                if not isinstance(slots, tuple):
-                    raise OortTypeError("Invalid fresh-locals descriptor.", position)
-                if proto.uses_cells:
-                    for slot in slots:
-                        registers[slot] = _Cell(self.interpreter.runtime.null)
-                pc += 1
-            elif op is Op.EXTEND:
-                pc += 1
-            else:
-                raise OortTypeError(f"Bytecode VM does not support opcode {op.name}.", position)
+                for handler in handlers:
+                    if handler.start <= pc < handler.stop and handler.category & category:
+                        registers[handler.dst] = caught_value(error)
+                        pc = handler.target
+                        break
+                else:
+                    raise
         return self.interpreter.runtime.null
 
     def _match_pattern(

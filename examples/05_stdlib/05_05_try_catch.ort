@@ -1,0 +1,24 @@
+# 不传参数时，先用空路径模拟一次失败，再读取本脚本。
+import "std/io"
+import "std/os"
+from "std/errors" import application
+
+def read_draft(path) {
+    try {
+        io.read_file(path)
+    } catch (e: OperationError) {
+        throw application("原稿读取失败", e)
+    }
+}
+
+val paths = if len(os.args) == 0 { ["", os.script] } else { os.args }
+for path in paths {
+    val text = try {
+        read_draft(path)
+    } catch (e: ApplicationError) {
+        val source = if e.cause.path == "" { "<空路径>" } else { e.cause.path }
+        print(source, e.message, e.cause.code)
+        continue
+    }
+    print(if len(text) == 0 { "空稿" } else { "可预览" })
+}

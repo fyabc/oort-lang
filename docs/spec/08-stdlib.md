@@ -165,7 +165,7 @@ for path in ["draft.txt", "notes.txt"] {
   参数类型错误、除零、导入失败、宿主资源耗尽和 `os.exit` 都会穿过保护范围。
 - 可以保存、打印或传递结果。库已固定结果的两个类型实参，调用者无需标注。
   不能把它直接传给要求 `Result[Int, String]` 等具体类型的 core 函数。
-- `result.propagate(error)` 只接受从 `attempt` 的失败分支取出的
+- `result.propagate(error)` 接受从 `attempt` 的失败分支或 [`catch` 处理器](03-statements.md#按类别捕获错误)取得的
   操作错误，向当前调用栈的外层传播。传入整个 `Err` 或字符串会报类型错误。
   上例可将 `print(err.code, err.path)` 换成 `result.propagate(err)`，让调用方处理失败。
 - 操作错误是只读快照。`filename`、`line` 和 `column` 指向首次失败的调用，行列从 1 开始。
@@ -279,7 +279,7 @@ Fault 由运行时产生，没有公开的构造函数。其只读字段 `code` 
 `filename`、`line`、`column` 指向最初出错的位置，行列从 1 开始，缺失时为 `null`。
 `contexts` 是空元组。错误码包括 `fault.arithmetic`、`fault.index`、`fault.type`、
 `fault.name`、`fault.attribute`、`fault.match`、`fault.contract` 和通用的 `fault.runtime`。
-脚本尚不能通过 `catch` 取得 Fault，`attempt` 也不会把它装进 `Err`。
+通过 `catch (f: Fault)` 取得的值可以保存、再次抛出或用作显式原因。`attempt` 不会把它装进 `Err`。
 
 ## `os`
 

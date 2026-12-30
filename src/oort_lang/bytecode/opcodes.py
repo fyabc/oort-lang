@@ -82,6 +82,8 @@ class Op(IntEnum):
     FRESH = 68
     SUPER = 69
     REGISTER_EXT = 70
+    TRY = 71
+    CATCH = 72
 
     EXTEND = 47
 
@@ -120,6 +122,8 @@ OP_FORMAT: dict[Op, str] = {
     Op.NEG: _FORMAT_ABC,
     Op.INVERT: _FORMAT_ABC,
     Op.NOT: _FORMAT_ABC,
+    Op.TRY: _FORMAT_ASBX,
+    Op.CATCH: _FORMAT_ASBX,
     Op.JUMP: _FORMAT_ASBX,
     Op.JUMP_FALSE: _FORMAT_ASBX,
     Op.JUMP_TRUE: _FORMAT_ASBX,

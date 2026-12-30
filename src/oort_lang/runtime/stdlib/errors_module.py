@@ -4,11 +4,13 @@ from typing import Never
 
 from ...diagnostics.base import ErrorContext
 from ...diagnostics.runtime_errors import (
+    CatchCategory,
     FaultRecord,
     OortApplicationError,
     OortOperationError,
     OortRuntimeError,
     OortTypeError,
+    OperationFailure,
     RuntimeErrorKind,
 )
 from ...source.source_position import SourcePosition, SourceSpan
@@ -29,7 +31,7 @@ from ..objects import (
     wrap_value,
 )
 from ..type_system import OortType
-from .result_module import OperationErrorValue
+from .result_module import OperationErrorValue, operation_value
 
 
 class FaultValue(OortNativeMixin):
@@ -80,6 +82,29 @@ class ApplicationErrorValue(OortNativeMixin):
 
     def __repr__(self) -> str:
         return f"ApplicationError({self.get('message')!r})"
+
+
+def catch_category(error: OortRuntimeError) -> CatchCategory | None:
+    """Only checked records can enter a handler. Never inspect the cause chain."""
+    if isinstance(error.catchable, FaultRecord):
+        return CatchCategory.Fault
+    if isinstance(error, OortOperationError) and isinstance(error.catchable, OperationFailure):
+        return CatchCategory.OperationError
+    if isinstance(error, OortApplicationError) and type(error.catchable) is ApplicationErrorValue:
+        return CatchCategory.ApplicationError
+    return None
+
+
+def caught_value(error: OortRuntimeError) -> OortObject:
+    """Bind only the detached value, never the active exception or traceback."""
+    if isinstance(error, OortOperationError):
+        return operation_value(error)
+    if isinstance(error.catchable, FaultRecord):
+        if type(error.thrown_value) is FaultValue:
+            return error.thrown_value
+        return FaultValue(error.catchable)
+    assert type(error.catchable) is ApplicationErrorValue
+    return error.catchable
 
 
 def _cause_notes(cause: OortObject | None) -> list[ErrorContext]:

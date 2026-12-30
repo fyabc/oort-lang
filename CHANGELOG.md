@@ -27,7 +27,10 @@
   构造不会中断执行。
 - `oort-object` 支持 [`throw e`](docs/spec/03-statements.md#抛出错误)。`throw` 成为关键字，同名标识符需改名。
   可抛出操作错误、应用异常和运行时提供的只读 Fault。重复抛出保留原始位置，各次调用路径独立。
-  `attempt` 仍只保护操作失败。`try/catch` 与无参数 `throw` 尚未开放。
+  `attempt` 仍只保护操作失败。
+- `oort-object` 支持 [`try/catch` 表达式](docs/spec/03-statements.md#按类别捕获错误)。`try` 和 `catch` 成为关键字。
+  `Exception` 捕获操作失败和应用异常。程序错误须显式写 `catch (f: Fault)`。
+  处理器守卫与无参数 `throw` 尚未开放。
 - 两种方言支持声明式 DSL 接收者块。用 `@[Dsl(组名)]`、`@[Member]` 和 `@[Builder(入口, 层名)]` 登记操作后，
   可在 `@书 do { ... }` 内省略这些操作的接收者。只有尾随块时可省略空括号。
   编译器会检查错层和同名歧义。

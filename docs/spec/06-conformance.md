@@ -21,14 +21,14 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 | [DSL 接收者块](04-functions.md#dsl-接收者块) | 两方言支持本模块的有限声明、入口展开、错层及歧义检查。object 还支持按名导入 object 入口 |
 | 字面量 | 整数、浮点、字符串（含 `r`、三引号）、布尔、`null`、List/Tuple/Dict/Set、切片 |
 | 表达式 | 全部内建运算符、运算符重载（`def operator "<sym>"`、`"[]"`/`"[]="`）、位运算高于比较、比较非结合、`Bool` 与 `Int` 严格区分（含嵌套容器）、容器递归值相等、Dict/Set 键相等、List/Tuple 字典序与 Set 子集比较（Dict 无排序）、`and`/`or` 短路、属性与 `on_missing` fallback、下标、调用、尾随 lambda、块、`if`/`while`/`for` 表达式、行首 `.` 方法链续行 |
-| 语句 | `var`/`val`（含多目标解包）、赋值（含 `//=` 等增强赋值、元组交换）、`if`/`elif`/`else`、`while`、`for`、`return`、`break expr`、`continue`、[`throw expr`](03-statements.md#抛出错误) |
+| 语句 | `var`/`val`（含多目标解包）、赋值（含 `//=` 等增强赋值、元组交换）、`if`/`elif`/`else`、`while`、`for`、`return`、`break expr`、`continue`、[`throw expr`](03-statements.md#抛出错误)、[`try/catch` 表达式](03-statements.md#按类别捕获错误) |
 | 函数 | `def`、`do` lambda、闭包、递归、尾随闭包；所有显式形参列表都使用括号；lambda 支持 `$0`/`$1` 匿名参数；默认值、关键字实参、`/`、`*`、`*args`、`**kwargs`、`&block` |
 | 类 | 定义、实例化、`__init__`、方法、类方法、单/多重继承、C3 MRO、元类、`this`/`super`；开放字段袋、方法遮蔽检查、身份键哈希 |
 | 扩展 | 类外 `def C.f` 与 `def C.operator "<sym>"`；词法作用域、导入激活、调用点歧义、继承与 `super`（只查类成员） |
 | 迭代 | `__iter__` 返回 `(value, valid)` 迭代器；流式 `for`；内置 List/Tuple/Set/Dict/String 的原生 `__iter__`，`Iterator` 类型与手动迭代 |
 | 模块 | `.ort` 文件模块；`import "m" [as x]`、`from "m" import a, b as c`；相对/裸名解析、`-I` 搜索路径、规范路径缓存、急切初始化与循环诊断；模块命名空间只读、导入名可再导出；`std/errors` / `std/io` / `std/math` / `std/option` / `std/os` / `std/result` / `std/string` 内置原生模块 |
 | 内建 | `print`、`clock`、`type`、`len`、`range`、`str`、`repr`、`int`、`float`、`bool`；集合助手 `map`、`filter`、`zip`、`enumerate`、`sorted` |
-| 标准库 | 原生模块 [`std/errors`](08-stdlib.md#errors)（构造应用异常值与只读原因链，尚无 `try/catch`）、[`std/io`](08-stdlib.md#io)（UTF-8 整文件读写、`stat` 与只读 `FileInfo`）、`std/math`（常量/数学函数）、`std/os`（参数、脚本路径、退出码）、`std/option`（预置模式）、`std/result`（保护调用与预置模式）与 `std/string`（切分/连接/大小写/查找/替换/`ord`/`chr`）；仅 `std/` 访问标准库，裸名按文件查找 |
+| 标准库 | 原生模块 [`std/errors`](08-stdlib.md#errors)（构造应用异常值与只读原因链）、[`std/io`](08-stdlib.md#io)（UTF-8 整文件读写、`stat` 与只读 `FileInfo`）、`std/math`（常量/数学函数）、`std/os`（参数、脚本路径、退出码）、`std/option`（预置模式）、`std/result`（保护调用与预置模式）与 `std/string`（切分/连接/大小写/查找/替换/`ord`/`chr`）；仅 `std/` 访问标准库，裸名按文件查找 |
 | object 匹配 | [`match`](08-stdlib.md#在-object-中匹配-result-和-option) 读取预置 `Result` 与 `Option`，支持限定名、按名导入、别名、按位置嵌套解包、`_` 和严格要求 `Bool` 的守卫。无分支命中抛出 `MatchFault` |
 
 ## 可解析但被拒绝
@@ -38,7 +38,12 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 
 | 特性 | 示例 | 诊断信息 |
 |------|------|----------|
-| 无参数抛出 | `throw` | Bare throw requires a catch handler ... |
+| 无参数抛出 | `throw` | Bare throw is not supported yet ... |
+| 缺少或未知捕获类别 | `catch (e)`、`catch (e: Throwable)` | catch requires an explicit error category / Unknown catch category |
+| 已被覆盖的捕获类别 | `catch (_: Exception) {} catch (_: ApplicationError) {}` | Unreachable catch ... |
+| 重新赋值给处理器绑定 | `catch (e: Fault) { e = null }` | Cannot assign to catch binding ... |
+| 捕获守卫 | `catch (e: Fault) if true {}` | catch guards are not supported yet. |
+| core 捕获 | `try {} catch (_: Fault) {}` | try/catch is not supported in oort-core yet. |
 | core 抛出 | `throw e` | throw is not supported in oort-core yet. |
 | 宏系统 | `macro m {}`、`@m(1)` | The macro system is not implemented yet. |
 | 生成器 | `yield expr` | Generators (`yield`) are not implemented yet. |
