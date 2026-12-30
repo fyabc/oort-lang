@@ -116,7 +116,7 @@
 | 2026-12-25 | B7/B8 静态类与接口接入 typed 后端，增加步长切片、List 切片赋值和稳定键排序。单模块 v14 / artifact v15 / bundle v7 | [design 15](../design/15-typed-ir.md) |
 | 2026-12-25 | 核对 object → core 的单向函数调用范围，B1 与 B3 遵守同一语言契约。反向调用、类和 C FFI 仍在范围外 | [OP 0028](0028-object-core-boundary.md)（Implemented），[Spec 07](../spec/07-modules.md#跨方言函数调用) |
 | 2026-12-26 | 固定类型容器与受检视图共同保留别名，同次调用冲突在入栈前拒绝，可写集合不变型。实施后替换 OP 0028 的容器复制规则 | [OP 0034](0034-container-contracts.md)（Accepted），[OP 0028](0028-object-core-boundary.md) |
-| 2026-12-30 | 采纳声明式 DSL 词表与层内严格绑定，普通函数沿用词法解析。先让 core 尾随 lambda 与末位位置实参等价 | [OP 0002](0002-dsl-support.md)（Accepted，部分实现），[Design 05](../design/05-macro-system-design.md) |
+| 2026-12-30 | 采纳声明式 DSL 词表与层内严格绑定，普通函数沿用词法解析。L0 实现 core 普通尾随 lambda，L1 设计逐方法标记与入口导入 | [OP 0002](0002-dsl-support.md)（Accepted，部分实现），[Design 05](../design/05-macro-system-design.md) |
 
 ## 设计原则（所有提案必须满足）
 
