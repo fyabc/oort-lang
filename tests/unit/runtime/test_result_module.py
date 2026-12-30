@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from oort_lang.diagnostics.runtime_errors import (
+    FaultRecord,
     MatchFault,
     OortHostError,
     OortOperationError,
@@ -501,9 +502,11 @@ def divide(n: Int) -> Int { 12 // n }
     assert business.type.name == f"{CORE_PRELUDE_ORIGIN}::Result[Int, String]"
     guard = failure(target, imports + "result.attempt do { lib.consume(result.attempt do { 1 }) }")
     assert isinstance(guard, OortTypeError)
+    assert isinstance(guard.catchable, FaultRecord)
     assert "Boundary guard failed" in guard.msg
     arithmetic = failure(target, imports + "result.attempt do { lib.divide(0) }")
     assert type(arithmetic) is OortRuntimeError
+    assert arithmetic.catchable is None
     assert arithmetic.position.filename.endswith("lib.ort")
 
 
@@ -522,6 +525,7 @@ def test_match_fault_escapes_attempt(target, tmp_path, monkeypatch, body, actual
     source = 'import "std/io"\nimport "std/result"\nresult.attempt do {\n    ' + body + "\n}"
     error = failure(target, source)
     assert type(error) is MatchFault
+    assert isinstance(error.catchable, FaultRecord)
     assert error.position.start_line == 4 and error.position.start_column == 4
     assert actual in error.msg
 

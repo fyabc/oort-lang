@@ -11,7 +11,7 @@ import pytest
 from oort_lang.bytecode import compile_module
 from oort_lang.bytecode.serialize import ObcError, read_obc, write_obc
 from oort_lang.diagnostics.error_handler import CompilerErrorHandler
-from oort_lang.diagnostics.runtime_errors import OortOperationError
+from oort_lang.diagnostics.runtime_errors import OortOperationError, OortTypeError
 from oort_lang.hir import lower_module
 from oort_lang.runtime.bytecode_vm import BytecodeVM
 from oort_lang.runtime.interpreter import ASTInterpreter
@@ -225,3 +225,11 @@ def test_dynamic_big_int_arithmetic_after_round_trip(tmp_path):
     path = tmp_path / "big.obc"
     write_obc(program, path)
     assert _run(read_obc(path))[0] == "3074457345618258602 -9223372036854775809\n"
+
+
+def test_bad_bytecode_is_not_a_catchable_argument_error():
+    program = _compile('import "std/io"')
+    broken = replace(program, main=replace(program.main, constants=(None,)))
+    with pytest.raises(OortTypeError, match="Invalid import descriptor") as raised:
+        _run(broken)
+    assert raised.value.catchable is None

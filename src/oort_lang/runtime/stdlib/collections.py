@@ -6,7 +6,7 @@ from functools import cmp_to_key
 
 from ..environment import Environment
 from ..functions import OortNativeFunction
-from ..native import NativeContext, NativeMode
+from ..native import NativeContext, NativeMode, NativeTypeError
 from ..objects import OortInt, OortList, OortNull, OortTuple
 
 
@@ -36,7 +36,7 @@ def _enumerate(ctx: NativeContext, iterable, start=None):
     elif isinstance(start, OortInt):
         first = start.host_value
     else:
-        raise TypeError("enumerate() start must be an Int")
+        raise NativeTypeError("enumerate() start must be an Int")
 
     items = ctx.iterate(iterable)
     return OortList([OortTuple((OortInt(first + index), item)) for index, item in enumerate(items)])

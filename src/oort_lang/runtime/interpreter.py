@@ -43,7 +43,7 @@ from .functions import (
     OortNativeMethod,
     OortVMInvokable,
 )
-from .native import NativeMode
+from .native import NativeMode, NativeTypeError, NativeValueError, rejects_arity
 from .objects import (
     OortADT,
     OortBool,
@@ -169,22 +169,24 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         """Call `__iter__` and return the callable iterator."""
         error_position = position or self._builtin_position()
         if isinstance(value, OortType):
-            raise OortTypeError(f"Class {value.name!r} is not iterable", error_position)
+            raise OortTypeError.fault(f"Class {value.name!r} is not iterable", error_position)
         if isinstance(value, OortModule):
-            raise OortTypeError(f"Module {value.module_name!r} is not iterable", error_position)
+            raise OortTypeError.fault(
+                f"Module {value.module_name!r} is not iterable", error_position
+            )
 
         method = value.get("__iter__")
         if method is None:
-            raise OortTypeError(f"Type {value.type.name!r} is not iterable", error_position)
+            raise OortTypeError.fault(f"Type {value.type.name!r} is not iterable", error_position)
         if not isinstance(method, OortCallableMixin):
-            raise OortTypeError(
+            raise OortTypeError.fault(
                 f"Type {value.type.name!r} has a non-callable '__iter__'",
                 error_position,
             )
 
         iterator = self.call_value(method, [], error_position)
         if not isinstance(iterator, OortCallableMixin):
-            raise OortTypeError(
+            raise OortTypeError.fault(
                 f"__iter__() must return a callable iterator, got {iterator.type.name!r}",
                 error_position,
             )
@@ -198,12 +200,12 @@ class ASTInterpreter(ASTVisitor[OortObject]):
 
         step = self.call_value(iterator, [], error_position)
         if not isinstance(step, OortTuple):
-            raise OortTypeError(
+            raise OortTypeError.fault(
                 f"Iterator must return a Tuple, got {step.type.name!r}",
                 error_position,
             )
         if len(step.value) != 2:
-            raise OortTypeError(
+            raise OortTypeError.fault(
                 "Iterator must return a 2-element Tuple (value, valid), "
                 f"got {len(step.value)} element(s)",
                 error_position,
@@ -211,7 +213,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
 
         value, valid = step.value
         if not isinstance(valid, OortBool):
-            raise OortTypeError(
+            raise OortTypeError.fault(
                 f"Iterator 'valid' flag must be a Bool, got {valid.type.name!r}",
                 error_position,
             )
@@ -240,9 +242,17 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                 return func(self, args, position)
             except OortException:
                 raise
-            except ArgumentBindingError as e:
-                raise OortTypeError(str(e), error_position) from e
+            except (ArgumentBindingError, NativeTypeError) as e:
+                raise OortTypeError.fault(str(e), error_position) from e
+            except NativeValueError as e:
+                raise OortRuntimeError.fault(str(e), error_position) from e
+            # The same host exception classes can also come from implementation bugs.
             except TypeError as e:
+                if isinstance(func, (OortNativeFunction, OortNativeMethod)):
+                    count = len(args) + isinstance(func, OortNativeMethod)
+                    count += func.mode is NativeMode.CONTEXT
+                    if rejects_arity(func.value, count):
+                        raise OortTypeError.fault(str(e), error_position) from e
                 raise OortTypeError(str(e), error_position) from e
             except (ArithmeticError, ValueError, LookupError) as e:
                 raise OortRuntimeError(str(e), error_position) from e
@@ -255,16 +265,16 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             except OortException:
                 raise
             except ArgumentBindingError as e:
-                raise OortTypeError(str(e), error_position) from e
+                raise OortTypeError.fault(str(e), error_position) from e
 
-        raise OortTypeError(f"{func.type.name} object is not callable", error_position)
+        raise OortTypeError.fault(f"{func.type.name} object is not callable", error_position)
 
     def apply_operator(self, symbol: str, lhs: OortObject, rhs: OortObject, position=None):
         """Apply a binary Oort operator to already-evaluated operands."""
         error_position = position or self._builtin_position()
         method = self._find_operator(lhs, symbol, 2, error_position)
         if method is None:
-            raise OortTypeError(
+            raise OortTypeError.fault(
                 f"Type {lhs.type.name!r} does not support operator {symbol!r}"
                 f"{operator_suggestion(symbol)}",
                 error_position,
@@ -447,12 +457,12 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             if isinstance(init_value, (OortTuple, OortList)):
                 values = list(init_value.value)
             else:
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     "Multiple declaration targets require a tuple or list initializer",
                     node.init_value.position,
                 )
             if len(values) != len(targets):
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Cannot unpack {len(values)} value(s) into {len(targets)} target(s)",
                     node.init_value.position,
                 )
@@ -470,7 +480,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         if isinstance(lhs, nodes.Name):
             entry = self.lookup_variable(lhs.id, lhs)
             if entry is None:
-                raise OortNameError(
+                raise OortNameError.fault(
                     f"Name {lhs.id!r} is not defined{name_suggestion(lhs.id)}",
                     lhs.position,
                 )
@@ -506,9 +516,11 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             if isinstance(rhs, (OortTuple, OortList)):
                 values = list(rhs.value)
             else:
-                raise OortTypeError("Cannot unpack a non-tuple value in assignment", lhs.position)
+                raise OortTypeError.fault(
+                    "Cannot unpack a non-tuple value in assignment", lhs.position
+                )
             if len(values) != len(lhs.elements):
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Cannot unpack {len(values)} value(s) into "
                     f"{len(lhs.elements)} assignment target(s)",
                     lhs.position,
@@ -525,7 +537,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             else:
                 assign_result = self.env.assign_at(lhs.id, rhs, binding.depth)
             if assign_result == AssignResult.NOT_FOUND:
-                raise OortNameError(
+                raise OortNameError.fault(
                     f"Name {lhs.id!r} is not defined{name_suggestion(lhs.id)}",
                     lhs.position,
                 )
@@ -550,9 +562,9 @@ class ASTInterpreter(ASTVisitor[OortObject]):
     ) -> None:
         """Assign an attribute on an already-evaluated receiver."""
         if value.is_native:
-            raise OortTypeError(f"Cannot set attribute {name!r} to native object", position)
+            raise OortTypeError.fault(f"Cannot set attribute {name!r} to native object", position)
         if not isinstance(value, OortInstance):
-            raise OortTypeError(
+            raise OortTypeError.fault(
                 f"Cannot set attribute {name!r} on {value.type.name!r} object",
                 position,
             )
@@ -572,12 +584,12 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             # Writing through a class object must not replace methods or
             # class methods inherited from the class/metaclass MRO.
             if find_callable_class_member(name, value) is not None:
-                raise OortAttributeError(
+                raise OortAttributeError.fault(
                     f"Cannot shadow method {name!r} with a class attribute",
                     position,
                 )
         elif find_callable_class_member(name, value.type) is not None:
-            raise OortAttributeError(
+            raise OortAttributeError.fault(
                 f"Cannot shadow method {name!r} with an instance field",
                 position,
             )
@@ -585,7 +597,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         if value.type.static_layout and not isinstance(value, OortType):
             slot = value.type.find_slot(name)
             if slot is None:
-                raise OortAttributeError(
+                raise OortAttributeError.fault(
                     f"Class {value.type.name!r} has no slot {name!r}",
                     position,
                 )
@@ -593,7 +605,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                 current_method = self._current_method
                 is_initializer = getattr(current_method, "is_initializer", False)
                 if not (is_initializer and name not in value.fields):
-                    raise OortAttributeError(
+                    raise OortAttributeError.fault(
                         f"Cannot assign to read-only slot {name!r}",
                         position,
                     )
@@ -614,7 +626,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
 
         # `super` searches class members only; extensions are never a fallback.
         if isinstance(value, OortSuperProxy):
-            raise OortAttributeError(
+            raise OortAttributeError.fault(
                 f"Type {value.receiver.type.name!r} has no super attribute {name!r}",
                 position,
             )
@@ -626,11 +638,11 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         ):
             slot = value.type.find_slot(name)
             if slot is not None and name not in value.fields:
-                raise OortAttributeError(f"Slot {name!r} is not initialized", position)
+                raise OortAttributeError.fault(f"Slot {name!r} is not initialized", position)
 
         lookup = (env or self.env).lookup_extension(value.type, name)
         if lookup.ambiguous:
-            raise OortAttributeError(self._ambiguous_extension_message(lookup), position)
+            raise OortAttributeError.fault(self._ambiguous_extension_message(lookup), position)
         if lookup.match is not None:
             return _bind_extension_method(value, lookup.match.func, lookup.match.target)
 
@@ -649,7 +661,9 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                     finally:
                         self._missing_hook_receivers.discard(receiver_id)
 
-        raise OortAttributeError(f"{value.type.name!r} object has no attribute {name!r}", position)
+        raise OortAttributeError.fault(
+            f"{value.type.name!r} object has no attribute {name!r}", position
+        )
 
     def visit_attribute(self, node: nodes.Attribute) -> OortObject:
         value = node.value.accept(self)
@@ -694,7 +708,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         if isinstance(value, OortInstance) and not isinstance(value, OortType):
             method = self._find_operator(value, "[]", 2, position, env=env)
             if method is None:
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Type {value.type.name!r} does not support subscripting "
                     '(define `operator "[]"`).',
                     position,
@@ -706,7 +720,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         except OortException:
             raise
         except (TypeError, ValueError, LookupError, OverflowError) as e:
-            raise OortRuntimeError(str(e), position) from e
+            raise OortRuntimeError.fault(str(e), position) from e
         except Exception as e:
             raise OortHostError(str(e), position) from e
 
@@ -723,7 +737,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         if isinstance(value, OortInstance) and not isinstance(value, OortType):
             method = self._find_operator(value, "[]=", 3, position, env=env)
             if method is None:
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Type {value.type.name!r} does not support subscript "
                     'assignment (define `operator "[]="`).',
                     position,
@@ -736,7 +750,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         except OortException:
             raise
         except (TypeError, ValueError, LookupError, OverflowError) as e:
-            raise OortRuntimeError(str(e), position) from e
+            raise OortRuntimeError.fault(str(e), position) from e
         except Exception as e:
             raise OortHostError(str(e), position) from e
 
@@ -769,7 +783,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                     options.setdefault("key", self.runtime.null)
                 values = [options[k] for k in ("items", "key", "reverse") if k in options]
             elif any(arg.keyword is not None for arg in evaluated):
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Built-in function {func.name!r} does not accept keyword arguments",
                     node.position,
                 )
@@ -780,10 +794,12 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             try:
                 return func(self, evaluated)
             except ArgumentBindingError as e:
-                raise OortTypeError(str(e), node.position) from e
+                raise OortTypeError.fault(str(e), node.position) from e
         else:
             assert isinstance(func, OortObject)
-            raise OortTypeError(f"{func.type.name} object is not callable", node.func.position)
+            raise OortTypeError.fault(
+                f"{func.type.name} object is not callable", node.func.position
+            )
 
     def _find_operator(
         self,
@@ -801,7 +817,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
 
         lookup = (env or self.env).lookup_extension_operator(receiver.type, symbol, operand_count)
         if lookup.ambiguous:
-            raise OortTypeError(
+            raise OortTypeError.fault(
                 self._ambiguous_extension_message(lookup, "operator", symbol),
                 position,
             )
@@ -818,11 +834,15 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         except OortException:
             raise
         except TypeError as e:
-            raise OortTypeError(
+            if not isinstance(method, OortNativeMethod):
+                raise OortHostError(str(e), position) from e
+            raise OortTypeError.fault(
                 f"Operator {symbol!r} is not supported for these operands: {e}", position
             ) from e
-        except (ArithmeticError, ValueError, LookupError) as e:
-            raise OortRuntimeError(str(e), position) from e
+        except (ArithmeticError, ValueError) as e:
+            if not isinstance(method, OortNativeMethod):
+                raise OortHostError(str(e), position) from e
+            raise OortRuntimeError.fault(str(e), position) from e
         except Exception as e:
             raise OortHostError(str(e), position) from e
         return result
@@ -854,7 +874,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                     result = self._invoke_operator(method, [lhs], "in", position)
                     return OortBool.get_bool_value(not _is_truthy(result))
             if method is None:
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Type {rhs.type.name!r} does not support operator {op_text!r}"
                     f"{operator_suggestion(op_text)}",
                     position,
@@ -874,7 +894,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                 result = self._invoke_operator(method, [rhs], "==", position)
                 return OortBool.get_bool_value(not _is_truthy(result))
         if method is None:
-            raise OortTypeError(
+            raise OortTypeError.fault(
                 f"Type {lhs.type.name!r} does not support operator {op_text!r}"
                 f"{operator_suggestion(op_text)}",
                 position,
@@ -904,7 +924,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
 
         method = self._find_operator(operand, op_text, 1, position, env=env)
         if method is None:
-            raise OortTypeError(
+            raise OortTypeError.fault(
                 f"Type {operand.type.name!r} does not support operator {op_text!r}"
                 f"{operator_suggestion(op_text)}",
                 position,
@@ -994,7 +1014,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         ]
         if missing:
             names = ", ".join(slot.name for slot in missing)
-            raise OortTypeError(
+            raise OortTypeError.fault(
                 f"Class {class_type.name!r} did not initialize slot(s): {names}.",
                 missing[0].position,
             )
@@ -1012,18 +1032,20 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                 continue
             base = base_node.accept(self)
             if not isinstance(base, OortType):
-                raise OortTypeError(f"{base.type.name!r} object is not a class", base_node.position)
+                raise OortTypeError.fault(
+                    f"{base.type.name!r} object is not a class", base_node.position
+                )
             bases.append(base)
 
         metaclass: OortType | None = None
         if node.meta is not None:
             metaclass_value = node.meta.accept(self)
             if not isinstance(metaclass_value, OortType):
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"{metaclass_value.type.name!r} object is not a class", node.meta.position
                 )
             if not metaclass_value.is_metaclass:
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"{metaclass_value.type.name!r} object is not a metaclass", node.meta.position
                 )
             metaclass = metaclass_value
@@ -1031,8 +1053,8 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         # Define class name (visible in class body).
         try:
             cls = OortType.create_type_object(node.name, bases=bases, metaclass=metaclass)
-        except TypeError as e:
-            raise OortTypeError(f"{e}", node.name_position)
+        except NativeTypeError as e:
+            raise OortTypeError.fault(str(e), node.name_position) from e
 
         self.env.define(node.name, cls, mutable=False)
 
@@ -1055,7 +1077,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                     if self._is_reserved_method_name(stmt.name) and (
                         stmt.is_class_method or stmt.name not in ("__init__", "__iter__")
                     ):
-                        raise OortTypeError(
+                        raise OortTypeError.fault(
                             f"Special method {stmt.name!r} is not supported.",
                             stmt.name_position,
                         )
@@ -1109,7 +1131,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                     _arity: int = arity,
                 ) -> OortADT:
                     if len(values) != _arity:
-                        raise TypeError(
+                        raise NativeTypeError(
                             f"Constructor {_name!r} expects {_arity} argument(s), got {len(values)}"
                         )
                     return OortADT(enum_type, _name, values)
@@ -1170,7 +1192,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             if not isinstance(value, OortTuple):
                 return False
             if len(value.value) != len(pattern.patterns):
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Tuple pattern has {len(pattern.patterns)} element(s), "
                     f"got {len(value.value)}.",
                     pattern.position,
@@ -1191,7 +1213,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                 arity = value.type.adt_variants.get(pattern.name)
                 if arity is not None:
                     if arity != 0:
-                        raise OortTypeError(
+                        raise OortTypeError.fault(
                             f"Constructor {pattern.name!r} expects {arity} argument(s).",
                             pattern.position,
                         )
@@ -1218,13 +1240,13 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             assert receiver_name is not None
             entry = self.env.get(receiver_name)
             if entry is None:
-                raise OortNameError(
+                raise OortNameError.fault(
                     f"Extension receiver {receiver_name!r} is not defined.",
                     node.name_position,
                 )
             receiver = entry.value
             if not isinstance(receiver, OortType):
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Extension receiver {receiver_name!r} is not a type.",
                     node.name_position,
                 )
@@ -1301,9 +1323,11 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                     if isinstance(item, (OortTuple, OortList)):
                         values = list(item.value)
                     else:
-                        raise OortTypeError("Cannot unpack a non-tuple value in for loop", position)
+                        raise OortTypeError.fault(
+                            "Cannot unpack a non-tuple value in for loop", position
+                        )
                     if len(values) != len(node.vars):
-                        raise OortTypeError(
+                        raise OortTypeError.fault(
                             f"Cannot unpack {len(values)} value(s) into {len(node.vars)} "
                             f"loop variable(s)",
                             position,
@@ -1370,7 +1394,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         if node.ctx == nodes.LValueContext.LOAD:
             entry = self.lookup_variable(node.id, node)
             if entry is None:
-                raise OortNameError(
+                raise OortNameError.fault(
                     f"Name {node.id!r} is not defined{name_suggestion(node.id)}", node.position
                 )
             return entry.value

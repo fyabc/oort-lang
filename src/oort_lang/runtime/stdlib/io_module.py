@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ...diagnostics.runtime_errors import OortHostError, OortOperationError, OortRuntimeError
 from ..functions import OortNativeFunction
-from ..native import NativeContext, NativeMode
+from ..native import NativeContext, NativeMode, NativeTypeError
 from ..objects import OortModule, OortNativeMixin, OortString, wrap_value
 from ..type_system import OortType
 
@@ -28,7 +28,7 @@ class _FileInfo(OortNativeMixin):
 
 def _path(ctx: NativeContext, operation: str, value) -> str:
     if not isinstance(value, OortString):
-        raise TypeError("io functions expect a String path")
+        raise NativeTypeError("io functions expect a String path")
     path = value.value
     if not path or "\0" in path:
         raise OortOperationError.at(
@@ -63,7 +63,7 @@ def _file_error(
 
 def _read_file(ctx: NativeContext, *args):
     if len(args) != 1:
-        raise TypeError(f"io.read_file() expects 1 argument, got {len(args)}")
+        raise NativeTypeError(f"io.read_file() expects 1 argument, got {len(args)}")
     name = _path(ctx, "io.read_file", args[0])
     try:
         return Path(name).read_text(encoding="utf-8")
@@ -73,10 +73,10 @@ def _read_file(ctx: NativeContext, *args):
 
 def _write_file(ctx: NativeContext, *args):
     if len(args) != 2:
-        raise TypeError(f"io.write_file() expects 2 arguments, got {len(args)}")
+        raise NativeTypeError(f"io.write_file() expects 2 arguments, got {len(args)}")
     path, text = args
     if not isinstance(text, OortString):
-        raise TypeError("io.write_file() expects a String text")
+        raise NativeTypeError("io.write_file() expects a String text")
     name = _path(ctx, "io.write_file", path)
     try:
         Path(name).write_text(text.value, encoding="utf-8")
@@ -97,7 +97,7 @@ def build_io_module(interpreter, module_name: str) -> OortModule:
 
         def file_stat(ctx: NativeContext, *args) -> _FileInfo:
             if len(args) != 1:
-                raise TypeError(f"io.stat() expects 1 argument, got {len(args)}")
+                raise NativeTypeError(f"io.stat() expects 1 argument, got {len(args)}")
             path = _path(ctx, "io.stat", args[0])
             try:
                 # Path(path) would silently discard a trailing separator.

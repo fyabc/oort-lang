@@ -51,7 +51,7 @@ from .functions import (
     OortNativeMethod,
     OortVMInvokable,
 )
-from .native import NativeMode
+from .native import NativeMode, NativeTypeError
 from .objects import (
     OortADT,
     OortBool,
@@ -268,7 +268,7 @@ class BytecodeVM:
         params = signature.params
         if len(args) == len(params) and proto.is_simple_positional:
             if signature.has_this and this is None:
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Method {proto.name!r} requires a receiver.",
                     position or (proto.positions[0] if proto.positions else _fallback_position()),
                 )
@@ -335,7 +335,7 @@ class BytecodeVM:
             )
         ):
             if signature.has_this and this is None:
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Method {closure.proto.name!r} requires a receiver.",
                     error_position,
                 )
@@ -350,13 +350,13 @@ class BytecodeVM:
         try:
             plan = bind_arguments(signature, args, closure.proto.name)
         except ArgumentBindingError as exc:
-            raise OortTypeError(str(exc), error_position) from exc
+            raise OortTypeError.fault(str(exc), error_position) from exc
 
         values: dict[int, OortObject] = {}
         by_name: dict[str, OortObject] = {}
         if signature.has_this:
             if this is None:
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Method {closure.proto.name!r} requires a receiver.",
                     error_position,
                 )
@@ -491,7 +491,7 @@ class BytecodeVM:
                 else:
                     entry = env.get(name)
                     if entry is None:
-                        raise OortNameError(
+                        raise OortNameError.fault(
                             f"Name {name!r} is not defined{name_suggestion(name)}",
                             position,
                         )
@@ -618,7 +618,7 @@ class BytecodeVM:
                             _type: OortType = enum_type,
                         ) -> OortADT:
                             if len(values) != _arity:
-                                raise TypeError(
+                                raise NativeTypeError(
                                     f"Constructor {_name!r} expects {_arity} "
                                     f"argument(s), got {len(values)}"
                                 )
@@ -688,7 +688,7 @@ class BytecodeVM:
                 for index in range(spec.base_count):
                     base = registers[proto.scratch_base + index]
                     if not isinstance(base, OortType):
-                        raise OortTypeError(
+                        raise OortTypeError.fault(
                             f"{base.type.name!r} object is not a class",
                             position,
                         )
@@ -697,7 +697,7 @@ class BytecodeVM:
                 if spec.has_metaclass:
                     candidate = registers[proto.scratch_base + spec.base_count]
                     if not isinstance(candidate, OortType):
-                        raise OortTypeError(
+                        raise OortTypeError.fault(
                             f"{candidate.type.name!r} object is not a class",
                             position,
                         )
@@ -708,8 +708,8 @@ class BytecodeVM:
                         bases=bases,
                         metaclass=metaclass,
                     )
-                except TypeError as exc:
-                    raise OortTypeError(str(exc), position) from exc
+                except NativeTypeError as exc:
+                    raise OortTypeError.fault(str(exc), position) from exc
                 for method_name, method_index in spec.methods:
                     if not 0 <= method_index < len(module.functions):
                         raise OortTypeError(
@@ -870,7 +870,7 @@ class BytecodeVM:
                     )
                 receiver = registers[a]
                 if not isinstance(receiver, OortType):
-                    raise OortTypeError(
+                    raise OortTypeError.fault(
                         f"Extension receiver {spec.receiver_name!r} is not a type.",
                         position,
                     )
@@ -991,13 +991,13 @@ class BytecodeVM:
             elif op is Op.UNPACK:
                 item = registers[a]
                 if not isinstance(item, (OortTuple, OortList)):
-                    raise OortTypeError(
+                    raise OortTypeError.fault(
                         "Cannot unpack a non-tuple value in for loop",
                         position,
                     )
                 values = list(item.value)
                 if len(values) != c:
-                    raise OortTypeError(
+                    raise OortTypeError.fault(
                         f"Cannot unpack {len(values)} value(s) into {c} loop variable(s)",
                         position,
                     )
@@ -1039,7 +1039,7 @@ class BytecodeVM:
             if not isinstance(value, OortTuple):
                 return False
             if len(value.value) != len(pattern.args):
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Tuple pattern has {len(pattern.args)} element(s), got {len(value.value)}.",
                     position,
                 )
@@ -1059,7 +1059,7 @@ class BytecodeVM:
                 arity = value.type.adt_variants.get(pattern.name)
                 if arity is not None:
                     if arity != 0:
-                        raise OortTypeError(
+                        raise OortTypeError.fault(
                             f"Constructor {pattern.name!r} expects {arity} argument(s).",
                             position,
                         )
@@ -1125,17 +1125,17 @@ class BytecodeVM:
                 try:
                     return OortFloat(lv / rv)
                 except ZeroDivisionError as exc:
-                    raise OortRuntimeError(str(exc), position) from exc
+                    raise OortRuntimeError.fault(str(exc), position) from exc
             if op is Op.FLOORDIV:
                 try:
                     return OortInt(lv // rv)
                 except ZeroDivisionError as exc:
-                    raise OortRuntimeError(str(exc), position) from exc
+                    raise OortRuntimeError.fault(str(exc), position) from exc
             if op is Op.MOD:
                 try:
                     return OortInt(lv % rv)
                 except ZeroDivisionError as exc:
-                    raise OortRuntimeError(str(exc), position) from exc
+                    raise OortRuntimeError.fault(str(exc), position) from exc
             if op is Op.EQ:
                 return OortBool.get_bool_value(lv == rv)
             if op is Op.NE:
@@ -1196,7 +1196,7 @@ class BytecodeVM:
         has_keyword = any(arg.kind is ArgKind.KEYWORD for arg in args)
         if has_keyword:
             if isinstance(callee, (OortNativeFunction, OortNativeMethod)):
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"Built-in function {callee.name!r} does not accept keyword arguments",
                     position,
                 )
@@ -1205,8 +1205,8 @@ class BytecodeVM:
                 try:
                     return callee(self.interpreter, args)
                 except ArgumentBindingError as e:
-                    raise OortTypeError(str(e), position) from e
-            raise OortTypeError(f"{callee.type.name} object is not callable", position)
+                    raise OortTypeError.fault(str(e), position) from e
+            raise OortTypeError.fault(f"{callee.type.name} object is not callable", position)
 
         values = [arg.value for arg in args if arg.kind is not ArgKind.BLOCK]
         values.extend(arg.value for arg in args if arg.kind is ArgKind.BLOCK)
@@ -1235,7 +1235,7 @@ class BytecodeVM:
         init_func = cls.get("__init__")
         if init_func is None:
             if args:
-                raise OortTypeError(
+                raise OortTypeError.fault(
                     f"{cls.name}() takes 0 arguments but {len(args)} were given",
                     position,
                 )

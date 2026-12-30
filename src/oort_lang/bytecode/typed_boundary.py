@@ -25,7 +25,7 @@ from ..hir.typed import (
 )
 from ..runtime.adt import copy_boundary_value
 from ..runtime.functions import OortNativeFunction
-from ..runtime.native import NativeMode
+from ..runtime.native import NativeMode, NativeTypeError, NativeValueError
 from ..runtime.objects import (
     OortADT,
     OortBool,
@@ -143,7 +143,7 @@ def _guard(
     """Recursively check one dynamic value against a typed core type."""
 
     def fail() -> OortTypeError:
-        return OortTypeError(
+        return OortTypeError.fault(
             f"Boundary guard failed for {label}: expected {expected}, got {_value_kind(value)}.",
             position,
         )
@@ -272,7 +272,7 @@ class TypedBoundaryFunction(OortNativeFunction):
     def _invoke(self, context: NativeContext, *arguments: OortObject) -> OortObject:
         position = _position(context.position)
         if len(arguments) != len(self.expected):
-            raise OortTypeError(
+            raise OortTypeError.fault(
                 f"Core function '{self.proto.name}' expects {len(self.expected)} "
                 f"arguments, got {len(arguments)}.",
                 position,
@@ -280,6 +280,20 @@ class TypedBoundaryFunction(OortNativeFunction):
         for index, (ty, arg) in enumerate(zip(self.expected, arguments, strict=True)):
             _guard(ty, arg, f"'{self.proto.name}' argument {index}", position, self.origins)
 
+        # Until F5, only argument guards are classified on the caller's side.
+        try:
+            return self._invoke_core(arguments, position)
+        except OortRuntimeError as error:
+            error.catchable = None
+            raise
+        except NativeTypeError as exc:
+            raise OortTypeError(str(exc), position) from exc
+        except NativeValueError as exc:
+            raise OortRuntimeError(str(exc), position) from exc
+
+    def _invoke_core(
+        self, arguments: tuple[OortObject, ...], position: SourcePosition
+    ) -> OortObject:
         # Native exports are callables. Only the Python fallback has a VM to invoke.
         if not callable(self.callee):
             copied = [copy_boundary_value(arg, _BOUNDARY_POSITION) for arg in arguments]

@@ -3,14 +3,15 @@
 """Minimal process module: program arguments, script path and exit code."""
 
 from ..functions import OortNativeFunction
+from ..native import NativeTypeError, NativeValueError
 from ..objects import OortList, OortModule, OortString
 
 
 def _exit(code):
     if isinstance(code, bool) or not isinstance(code, int):
-        raise TypeError("os.exit() expects an Int exit code")
+        raise NativeTypeError("os.exit() expects an Int exit code")
     if not 0 <= code <= 255:
-        raise ValueError("os.exit() expects a status between 0 and 255")
+        raise NativeValueError("os.exit() expects a status between 0 and 255")
     raise SystemExit(code)
 
 

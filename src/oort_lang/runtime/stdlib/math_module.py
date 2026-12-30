@@ -6,12 +6,13 @@ import math as _math
 from collections.abc import Callable
 
 from ..functions import OortNativeFunction
+from ..native import NativeTypeError, checked_scalar
 from ..objects import OortFloat, OortModule
 
 
 def _number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError("math functions expect Int or Float values")
+        raise NativeTypeError("math functions expect Int or Float values")
     return value
 
 
@@ -69,19 +70,19 @@ def _atan2(y, x):
 
 
 _FUNCTIONS: dict[str, Callable] = {
-    "sqrt": _sqrt,
-    "pow": _pow,
-    "fabs": _fabs,
-    "floor": _floor,
-    "ceil": _ceil,
-    "trunc": _trunc,
-    "exp": _exp,
-    "log": _log,
-    "log10": _log10,
-    "sin": _sin,
-    "cos": _cos,
-    "tan": _tan,
-    "atan2": _atan2,
+    "sqrt": checked_scalar(_sqrt),
+    "pow": checked_scalar(_pow),
+    "fabs": checked_scalar(_fabs),
+    "floor": checked_scalar(_floor),
+    "ceil": checked_scalar(_ceil),
+    "trunc": checked_scalar(_trunc),
+    "exp": checked_scalar(_exp),
+    "log": checked_scalar(_log),
+    "log10": checked_scalar(_log10),
+    "sin": checked_scalar(_sin),
+    "cos": checked_scalar(_cos),
+    "tan": checked_scalar(_tan),
+    "atan2": checked_scalar(_atan2),
 }
 
 

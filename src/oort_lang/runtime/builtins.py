@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 from .environment import Environment
 from .functions import OortIterator, OortNativeFunction
-from .native import NativeMode
+from .native import NativeMode, NativeTypeError, checked_scalar
 from .objects import (
     OortDict,
     OortList,
@@ -34,7 +34,7 @@ def _len(value):
     """Length without projecting the whole container to the host."""
     if isinstance(value, (OortList, OortTuple, OortDict, OortSet, OortString)):
         return len(value)
-    raise TypeError(f"Type {value.type.name!r} has no len()")
+    raise NativeTypeError(f"Type {value.type.name!r} has no len()")
 
 
 def _iter(value):
@@ -147,14 +147,14 @@ def setup_builtins(runtime: Runtime, env: Environment):
     _define_native_function(env, "clock", time.perf_counter)
     _define_native_function(env, "type", lambda obj: obj.type, mode=NativeMode.VALUE)
     _define_native_function(env, "len", _len, mode=NativeMode.VALUE)
-    _define_native_function(env, "range", range)
+    _define_native_function(env, "range", checked_scalar(range))
     # Keep Oort objects wrapped so their own `__str__` / `__repr__` decide
     # the display syntax (containers use Oort literal delimiters).
     _define_native_function(env, "str", str, mode=NativeMode.VALUE)
     _define_native_function(env, "repr", repr, mode=NativeMode.VALUE)
-    _define_native_function(env, "int", int)
-    _define_native_function(env, "float", float)
-    _define_native_function(env, "bool", bool)
+    _define_native_function(env, "int", checked_scalar(int))
+    _define_native_function(env, "float", checked_scalar(float))
+    _define_native_function(env, "bool", checked_scalar(bool))
 
     # === Collection helpers (eager, CONTEXT mode)
     define_collection_builtins(env)

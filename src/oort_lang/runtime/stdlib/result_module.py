@@ -5,7 +5,7 @@ from ...diagnostics.runtime_errors import OortOperationError, OperationFailure
 from ..adt import ATTEMPT_RESULT_NAME, OPERATION_ERROR_NAME
 from ..context import get_runtime
 from ..functions import OortNativeFunction
-from ..native import NativeContext, NativeMode
+from ..native import NativeContext, NativeMode, NativeTypeError
 from ..objects import (
     OortADT,
     OortModule,
@@ -77,11 +77,13 @@ def build_result_module(interpreter, module_name: str) -> OortModule:
 
         def attempt(ctx: NativeContext, *args: OortObject) -> OortADT:
             if len(args) != 1:
-                raise TypeError(f"result.attempt() expects 1 callback, got {len(args)}")
+                raise NativeTypeError(f"result.attempt() expects 1 callback, got {len(args)}")
             try:
                 value = ctx.call(args[0], ())
             except OortOperationError as exc:
-                failure = exc.failure
+                if not isinstance(exc.catchable, OperationFailure):
+                    raise
+                failure = exc.catchable
             else:
                 return OortADT(result_type, "Ok", (value,))
             error = OperationErrorValue(error_type, context_type, failure)
@@ -89,17 +91,19 @@ def build_result_module(interpreter, module_name: str) -> OortModule:
 
         def propagate(ctx: NativeContext, *args: OortObject) -> None:
             if len(args) not in (1, 2):
-                raise TypeError(f"result.propagate() expects 1 or 2 arguments, got {len(args)}")
+                raise NativeTypeError(
+                    f"result.propagate() expects 1 or 2 arguments, got {len(args)}"
+                )
             error = args[0]
             if not isinstance(error, OperationErrorValue) or error.type is not error_type:
-                raise TypeError(
+                raise NativeTypeError(
                     "result.propagate() expects an operation error from result.attempt()"
                 )
             failure = error.failure
             if len(args) == 2:
                 message = args[1]
                 if not isinstance(message, OortString):
-                    raise TypeError("result.propagate() expects a String context message")
+                    raise NativeTypeError("result.propagate() expects a String context message")
                 failure = failure.with_context(message.value, ctx.position)
             raise OortOperationError(failure)
 

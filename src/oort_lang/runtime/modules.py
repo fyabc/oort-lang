@@ -10,7 +10,7 @@ from enum import Enum, auto
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from ..diagnostics.runtime_errors import OortImportError
+from ..diagnostics.runtime_errors import OortImportError, OortRuntimeError
 from ..parser.dialect import DEFAULT_DIALECT_NAME
 from ..source.module_name import import_binding_name
 from .stdlib import STANDARD_MODULES, StandardModule
@@ -204,7 +204,15 @@ class ModuleLoader:
             self._frames.pop()
 
     def import_module(self, spec: str, position: SourcePosition) -> OortModule:
-        """Resolve, load and return a module, executing it at most once."""
+        """An error escaping initialization is never recoverable by the importer."""
+        try:
+            return self._load_module(spec, position)
+        except OortRuntimeError as error:
+            # Preserve the original diagnostic, including the failing module's location.
+            error.catchable = None
+            raise
+
+    def _load_module(self, spec: str, position: SourcePosition) -> OortModule:
         importer_frame = self._frames[-1] if self._frames else None
         importer_dir = importer_frame.directory if importer_frame else self.entry_dir
         importer_dialect = importer_frame.dialect_name if importer_frame else DEFAULT_DIALECT_NAME

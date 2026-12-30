@@ -12,6 +12,8 @@
   查询跟随符号链接，可用 `result.attempt` 处理失败。见 [OP 0038](docs/proposals/0038-file-metadata.md)。
 - `oort-object` 的解释器和字节码 VM 在内部区分文件操作失败、程序错误、导入失败和宿主故障。
   文件操作失败保留原路径及查询或读写位置，未捕获时沿用原诊断。
+  [OP 0035](docs/proposals/0035-object-error-model.md#12-为什么不能直接捕获现有的运行期错误) 进一步区分诊断与可捕获记录，
+  坏字节码和未确认来源的宿主错误不会交给脚本。尚未开放 `throw` 和 `try/catch`。
 - `oort-object` 新增 `result.attempt do { ... }`，将正常返回值或文件操作失败装入 `Ok` 或 `Err`。
   使用 `from "std/result" import attempt` 可避免占用变量名 `result`。
 - `oort-object` 可用 `match` 解包 `std/result` 和 `std/option` 的预置分支。

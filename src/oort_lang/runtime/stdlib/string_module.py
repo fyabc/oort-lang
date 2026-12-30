@@ -5,12 +5,13 @@
 from collections.abc import Callable
 
 from ..functions import OortNativeFunction
+from ..native import NativeTypeError, NativeValueError
 from ..objects import OortModule
 
 
 def _text(value):
     if not isinstance(value, str):
-        raise TypeError("string functions expect String values")
+        raise NativeTypeError("string functions expect String values")
     return value
 
 
@@ -20,14 +21,17 @@ def _optional_text(value):
 
 def _join(parts, sep=""):
     if not isinstance(parts, (list, tuple)):
-        raise TypeError("string.join() expects a List or Tuple of strings")
+        raise NativeTypeError("string.join() expects a List or Tuple of strings")
     if any(not isinstance(part, str) for part in parts):
-        raise TypeError("string.join() expects a List or Tuple of strings")
+        raise NativeTypeError("string.join() expects a List or Tuple of strings")
     return _text(sep).join(parts)
 
 
 def _split(text, sep=None):
-    return _text(text).split(_optional_text(sep))
+    value = _text(text)
+    if sep == "":
+        raise NativeValueError("empty separator")
+    return value.split(_optional_text(sep))
 
 
 def _upper(text):
@@ -69,15 +73,15 @@ def _replace(text, old, new):
 def _ord(text):
     value = _text(text)
     if len(value) != 1:
-        raise ValueError("string.ord() expects exactly one character")
+        raise NativeValueError("string.ord() expects exactly one character")
     return ord(value)
 
 
 def _chr(code):
     if isinstance(code, bool) or not isinstance(code, int):
-        raise TypeError("string.chr() expects an Int code point")
+        raise NativeTypeError("string.chr() expects an Int code point")
     if not 0 <= code <= 0x10FFFF or 0xD800 <= code <= 0xDFFF:
-        raise ValueError("string.chr() expects a Unicode scalar value")
+        raise NativeValueError("string.chr() expects a Unicode scalar value")
     return chr(code)
 
 

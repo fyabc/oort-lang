@@ -21,7 +21,7 @@ from .functions import (
     OortVMInvokable,
 )
 from .host import HostBridge, PythonHost
-from .native import NativeMode
+from .native import NativeMode, NativeTypeError
 
 if TYPE_CHECKING:
     from ..ast import nodes
@@ -128,7 +128,7 @@ class OortType(OortInstance, OortCallableMixin):
             if base_metatype.is_subclass_of(winner):
                 winner = base_metatype
                 continue
-            raise TypeError(
+            raise NativeTypeError(
                 "Metaclass conflict: the metaclass of a derived class must be a (non-strict) "
                 "subclass of the metaclasses of all its bases."
             )
@@ -232,7 +232,7 @@ class OortType(OortInstance, OortCallableMixin):
                             s.pop(0)
                     break
             else:
-                raise TypeError(
+                raise NativeTypeError(
                     "Cannot create a consistent method resolution order (MRO) for bases."
                 )
 

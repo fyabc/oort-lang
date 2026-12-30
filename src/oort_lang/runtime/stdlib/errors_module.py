@@ -2,7 +2,7 @@
 
 from ...source.source_position import SourceSpan
 from ..functions import OortNativeFunction
-from ..native import NativeContext, NativeMode
+from ..native import NativeContext, NativeMode, NativeTypeError
 from ..objects import (
     OortADT,
     OortBool,
@@ -55,12 +55,14 @@ def _check_detail(detail: OortADT) -> None:
         value = pending.pop()
         if type(value) is OortADT:
             if value.type.detail_problem is not None:
-                raise TypeError(f"errors.application() invalid detail: {value.type.detail_problem}")
+                raise NativeTypeError(
+                    f"errors.application() invalid detail: {value.type.detail_problem}"
+                )
             pending.extend(value.values)
         elif type(value) is OortTuple:
             pending.extend(value.value)
         elif type(value) not in (OortInt, OortFloat, OortBool, OortString, OortNull):
-            raise TypeError("errors.application() expects recursively immutable enum fields")
+            raise NativeTypeError("errors.application() expects recursively immutable enum fields")
 
 
 def build_errors_module(interpreter, module_name: str) -> OortModule:
@@ -73,7 +75,7 @@ def build_errors_module(interpreter, module_name: str) -> OortModule:
             detail = args[0] if args and type(args[0]) is OortADT else None
             rest = args[1:] if detail is not None else args
             if len(rest) not in (1, 2) or not isinstance(rest[0], OortString):
-                raise TypeError(
+                raise NativeTypeError(
                     "errors.application() expects an optional enum detail, "
                     "a String message and an optional error cause"
                 )
@@ -82,7 +84,7 @@ def build_errors_module(interpreter, module_name: str) -> OortModule:
                 OperationErrorValue,
                 ApplicationErrorValue,
             ):
-                raise TypeError(
+                raise NativeTypeError(
                     "errors.application() cause must be an operation or application error"
                 )
             error_type = plain_type

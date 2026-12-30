@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from typing import Self
 
 from ..source.source_position import SourcePosition, SourceSpan
 from .base import ErrorContext, OortException
@@ -10,6 +11,7 @@ from .base import ErrorContext, OortException
 class RuntimeErrorKind(StrEnum):
     """Origin of a runtime diagnostic, independent of parser recovery."""
 
+    UNCLASSIFIED = "unclassified"
     FAULT = "fault"
     OPERATION = "operation"
     HOST = "host"
@@ -44,10 +46,28 @@ class OperationFailure:
         return self.origin.start_column + 1 if self.origin else None
 
 
-class OortRuntimeError(OortException):
-    """Oort runtime error."""
+@dataclass(frozen=True, slots=True)
+class FaultRecord:
+    """Detached facts about a checked program failure, independent of its propagation."""
 
-    kind = RuntimeErrorKind.FAULT
+    diagnostic: str
+    message: str
+    origin: SourceSpan | None
+
+
+class OortRuntimeError(OortException):
+    """A diagnostic alone never authorizes a language handler to catch it."""
+
+    kind = RuntimeErrorKind.UNCLASSIFIED
+    catchable: FaultRecord | OperationFailure | None = None
+
+    @classmethod
+    def fault(cls, msg: str, position: SourcePosition | None) -> Self:
+        """Opt in at a checked object-language failure site."""
+        error = cls(msg, position)
+        error.kind = RuntimeErrorKind.FAULT
+        error.catchable = FaultRecord(cls.__name__, msg, SourceSpan.capture(position))
+        return error
 
 
 class MatchFault(OortRuntimeError):
@@ -63,6 +83,7 @@ class OortOperationError(OortRuntimeError):
     def __init__(self, failure: OperationFailure):
         super().__init__(failure.message, failure.origin)
         self.failure = failure
+        self.catchable = failure
         self.contexts = failure.contexts
 
     @classmethod

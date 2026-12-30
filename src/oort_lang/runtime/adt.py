@@ -24,7 +24,7 @@ ATTEMPT_RESULT_NAME = f"{CORE_PRELUDE_ORIGIN}::Result[<object>::Dynamic, {OPERAT
 def check_match_guard(value: OortObject, position: SourcePosition) -> bool:
     """Match guards require Bool even where ordinary conditions allow truthiness."""
     if not isinstance(value, OortBool):
-        raise OortTypeError(f"Match guard must be a Bool, got {value.type.name!r}.", position)
+        raise OortTypeError.fault(f"Match guard must be a Bool, got {value.type.name!r}.", position)
     return value.value
 
 
@@ -33,7 +33,7 @@ def match_fault(value: OortObject, position: SourcePosition) -> MatchFault:
     actual = value.type.name
     if type(value) is OortADT:
         actual += f" (variant {value.variant})"
-    return MatchFault(f"No match arm matched {actual}.", position)
+    return MatchFault.fault(f"No match arm matched {actual}.", position)
 
 
 def constructor_fields(
@@ -49,7 +49,7 @@ def constructor_fields(
     if owner and not value.type.name.startswith(owner + "["):
         return None
     if arity != len(value.values):
-        raise OortTypeError(
+        raise OortTypeError.fault(
             f"Constructor {variant!r} expects {len(value.values)} argument(s), got {arity}.",
             position,
         )
