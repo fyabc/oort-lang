@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from ..ast import nodes
 from ..diagnostics.syntax_errors import UnsupportedSyntax
 from ..semantics.core.prelude import CORE_PRELUDE_ORIGIN
+from ..source.module_name import import_binding_name
 from ..source.source_position import SourcePosition
 from .lower import exported_function_name, is_internal_function_name
 from .typed import (
@@ -83,10 +84,8 @@ def _module_id(path: Path | None, root_dir: Path | None) -> str:
 def _binding_name(stmt: nodes.ImportStmt) -> str:
     if stmt.alias:
         return stmt.alias
-    name = stmt.module_path.replace("\\", "/").rsplit("/", 1)[-1]
-    if name.lower().endswith(".ort"):
-        name = name[:-4]
-    if not name.isidentifier():
+    name = import_binding_name(stmt.module_path)
+    if name is None:
         raise UnsupportedSyntax("Cannot derive a binding name for typed import.", stmt.position)
     return name
 

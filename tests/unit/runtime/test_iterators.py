@@ -245,8 +245,8 @@ print(sorted(Countdown(3)))
             "Class 'C' is not iterable",
         ),
         (
-            'import "math"\nfor x in math {}\n',
-            "Module 'math' is not iterable",
+            'import "std/math"\nfor x in math {}\n',
+            "Module 'std/math' is not iterable",
         ),
         (
             "class C {}\nvar c = C()\nc.__iter__ = 1\nfor x in c {}\n",

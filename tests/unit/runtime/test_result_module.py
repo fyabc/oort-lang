@@ -1,6 +1,7 @@
 """Protected object calls, with independent expectations for both execution paths."""
 
 import errno
+from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
@@ -49,7 +50,7 @@ def payload(value, variant):
 def test_attempt_calls_once_and_preserves_success_values(target, run_source):
     run = run_source(
         """\
-from "result" import attempt
+from "std/result" import attempt
 val log = [0]
 def work() {
     log[0] = log[0] + 1
@@ -80,8 +81,8 @@ def test_process_next_file_and_retry(target, tmp_path, monkeypatch, run_source):
     (tmp_path / "good.txt").write_text("正文", encoding="utf-8")
     run = run_source(
         """\
-import "result"
-import "io"
+import "std/result"
+import "std/io"
 val results = map(["./missing.txt", "bad.txt", "good.txt"]) do(path) {
     result.attempt() do {
         print(path)
@@ -115,8 +116,8 @@ def test_failed_write_preserves_prior_effects(target, tmp_path, monkeypatch, run
     monkeypatch.chdir(tmp_path)
     value = run_source(
         """\
-import "result"
-import "io"
+import "std/result"
+import "std/io"
 val n = [0]
 val r = result.attempt do {
     n[0] = n[0] + 1
@@ -145,8 +146,8 @@ def test_failure_unwinds_nested_map_and_caller_can_resume(
     monkeypatch.chdir(tmp_path)
     run = run_source(
         """\
-import "result"
-import "io"
+import "std/result"
+import "std/io"
 val failed = result.attempt do {
     map(["missing", "unreached"]) do(path) {
         print(path)
@@ -169,8 +170,8 @@ def test_inner_attempt_handles_its_own_failure(target, run_source, tmp_path, mon
     monkeypatch.chdir(tmp_path)
     outer = run_source(
         """\
-import "result"
-import "io"
+import "std/result"
+import "std/io"
 result.attempt do {
     result.attempt do { io.read_file("missing") }
 }
@@ -200,7 +201,7 @@ def test_only_marked_operations_inside_the_callback_are_caught(
     target, tmp_path, monkeypatch, body, kind
 ):
     monkeypatch.chdir(tmp_path)
-    error = failure(target, 'import "result"\nimport "io"\n' + body)
+    error = failure(target, 'import "std/result"\nimport "std/io"\n' + body)
     assert type(error) is kind
     assert error.position.start_line == 3
 
@@ -210,8 +211,8 @@ def test_escaped_closure_is_not_protected(target, tmp_path, monkeypatch):
     error = failure(
         target,
         """\
-import "result"
-import "io"
+import "std/result"
+import "std/io"
 val saved = [null]
 result.attempt do {
     saved[0] = do { io.read_file("late") }
@@ -227,12 +228,14 @@ saved[0]()
 def test_attempt_does_not_swallow_exit_or_host_failure(target):
     compiler = get_compiler(["NOT_EXIST", "-t", target])
     with pytest.raises(SystemExit) as exited:
-        compiler.run_string('import "result"\nimport "os"\nresult.attempt do { os.exit(3) }')
+        compiler.run_string(
+            'import "std/result"\nimport "std/os"\nresult.attempt do { os.exit(3) }'
+        )
     assert exited.value.code == 3
     with patch.object(io_module, "Path") as path:
         path.return_value.read_text.side_effect = OSError(errno.ENOMEM, "no memory")
         error = failure(
-            target, 'import "result"\nimport "io"\nresult.attempt do { io.read_file("a") }'
+            target, 'import "std/result"\nimport "std/io"\nresult.attempt do { io.read_file("a") }'
         )
     assert isinstance(error, OortHostError)
 
@@ -241,10 +244,10 @@ def test_attempt_does_not_swallow_exit_or_host_failure(target):
 def expose_payload(monkeypatch):
     # ADT1 will expose pattern bindings. Until then, use a test-only native
     # extractor to exercise real object code with a genuine operation error.
-    factory = stdlib.build_result_module
+    descriptor = stdlib.STANDARD_MODULES["std/result"]
 
-    def build(interpreter):
-        module = factory(interpreter)
+    def build(interpreter, name):
+        module = descriptor.build(interpreter, name)
         with interpreter.runtime.activate():
             module.env.define(
                 "test_payload",
@@ -252,7 +255,7 @@ def expose_payload(monkeypatch):
             )
         return module
 
-    monkeypatch.setattr(stdlib, "build_result_module", build)
+    monkeypatch.setitem(stdlib.STANDARD_MODULES, descriptor.name, replace(descriptor, build=build))
 
 
 def test_propagate_preserves_original_failure(
@@ -260,8 +263,8 @@ def test_propagate_preserves_original_failure(
 ):
     monkeypatch.chdir(tmp_path)
     source = """\
-import "result"
-import "io"
+import "std/result"
+import "std/io"
 val failed = result.attempt do { io.read_file("missing") }
 val err = result.test_payload(failed)
 """
@@ -284,8 +287,8 @@ def test_native_import_precedence_and_identity(target, tmp_path, monkeypatch, ru
     (tmp_path / "result.ort").write_text('val marker = "local"\n', encoding="utf-8")
     run = run_source(
         """\
-import "result" as a
-import "result" as b
+import "std/result" as a
+import "std/result" as b
 import "./result" as local
 print(a is b, local.marker)
 a.attempt do { 7 }
@@ -293,7 +296,7 @@ a.attempt do { 7 }
         target,
     )
     assert run.stdout == "true local\n"
-    other = run_source('import "result"\nresult.attempt do { 7 }', target).value
+    other = run_source('import "std/result"\nresult.attempt do { 7 }', target).value
     assert run.value.type is not other.type
 
 
@@ -310,7 +313,7 @@ def divide(n: Int) -> Int { 12 // n }
 """,
         encoding="utf-8",
     )
-    imports = 'import "result"\nimport "./lib"\n'
+    imports = 'import "std/result"\nimport "./lib"\n'
     value = run_source(imports + "result.attempt do { lib.bad() }", target).value
     business = payload(value, "Ok")
     assert business.variant == "Err"

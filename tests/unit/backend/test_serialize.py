@@ -13,7 +13,7 @@ from oort_lang.diagnostics.error_handler import CompilerErrorHandler
 from oort_lang.hir import lower_module
 from oort_lang.runtime.bytecode_vm import BytecodeVM
 from oort_lang.runtime.interpreter import ASTInterpreter
-from tests.helpers import build_ast
+from tests.helpers import build_ast, get_compiler
 
 _PROGRAMS = [
     "print(1 + 2 * 3)\n",
@@ -111,6 +111,20 @@ def test_round_trip_execution(source, tmp_path):
     write_obc(program, path)
     restored = read_obc(path)
     assert _run(restored) == _run(program)
+
+
+def test_standard_imports_keep_full_path_and_bind_leaf_after_round_trip(tmp_path):
+    program = _compile('import "std/math"\nfrom "std/math" import sqrt\nmath.floor(sqrt(10))\n')
+    path = tmp_path / "stdlib.obc"
+    write_obc(program, path)
+    restored = read_obc(path)
+    assert _structural(restored) == _structural(program)
+    compiler = get_compiler("NOT_EXIST -t vm")
+    interpreter = ASTInterpreter(compiler.error_handler)
+    vm = BytecodeVM(interpreter)
+    interpreter.module_loader = compiler.make_vm_module_loader(interpreter, vm, tmp_path)
+    with interpreter.runtime.activate():
+        assert vm.run(restored).host_value == 3
 
 
 def test_bad_magic_is_rejected(tmp_path):

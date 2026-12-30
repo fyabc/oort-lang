@@ -14,9 +14,9 @@ def _exit(code):
     raise SystemExit(code)
 
 
-def build_os_module(interpreter) -> OortModule:
+def build_os_module(interpreter, module_name: str) -> OortModule:
     with interpreter.runtime.activate():
-        env = interpreter.create_module_env("os")
+        env = interpreter.create_module_env(module_name)
         env.define(
             "args",
             OortList([OortString(arg) for arg in interpreter.script_args]),
@@ -28,4 +28,4 @@ def build_os_module(interpreter) -> OortModule:
         )
         env.define("script", script)
         env.define("exit", OortNativeFunction(_exit, name="exit"))
-        return interpreter.new_module("os", env)
+        return interpreter.new_module(module_name, env)

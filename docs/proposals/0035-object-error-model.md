@@ -19,8 +19,8 @@
 
 ```oort
 #lang oort-object
-import "io"
-import "result"
+import "std/io"
+import "std/result"
 
 def preview(paths) {
     for path in paths {
@@ -84,8 +84,8 @@ try {
 
 ```oort
 #lang oort-object
-import "io"
-import "os"
+import "std/io"
+import "std/os"
 val x = map([1]) do(n) {
     io.read_file(os.args[0])
 }
@@ -152,7 +152,7 @@ object 端的建议写法如下。
 
 ```oort
 #lang oort-object
-import "result"
+import "std/result"
 from "./numbers" import check
 
 val r = check(-1)
@@ -235,7 +235,7 @@ val r = result.attempt() do { io.read_file(resolve_path(name)) }
 
 ## 6. 兼容性与实现顺序
 
-已有 I/O 函数的返回类型和未捕获时的处理方式不变。已有 core 函数无需修改签名。`import "result"` 现在优先加载标准库，原来用这个名字导入本地文件的程序需改用 `import "./result"`。
+已有 I/O 函数的返回类型和未捕获时的处理方式不变。按 [OP 0037](0037-stdlib-namespace.md) 从 `std/result` 导入保护调用。可以用 `from "std/result" import attempt` 避免占用变量名 `result`。是否拆出 `std/errors` 留到 F3 评审。
 
 以下是建议的验证顺序。先验证 A 的小范围用法，再逐步实现 C。
 

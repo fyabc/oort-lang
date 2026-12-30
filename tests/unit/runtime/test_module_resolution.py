@@ -5,7 +5,7 @@
 import pytest
 
 from oort_lang.diagnostics.runtime_errors import OortImportError
-from oort_lang.runtime.modules import derive_binding_name, resolve_module_path
+from oort_lang.runtime.modules import derive_binding_name, resolve_module
 from oort_lang.source.source_position import SourcePosition
 
 
@@ -16,13 +16,39 @@ def _pos() -> SourcePosition:
 def _resolve(tmp_path, spec: str, *, importer_dir=None, search_paths=()):
     entry_dir = tmp_path / "project"
     entry_dir.mkdir(exist_ok=True)
-    return resolve_module_path(
+    return resolve_module(
         spec,
         importer_dir=entry_dir / "nested" if importer_dir is None else importer_dir,
         entry_dir=entry_dir,
         search_paths=[tmp_path / "extra", *search_paths],
         position=_pos(),
+        dialect_name="oort-object",
     )
+
+
+@pytest.mark.parametrize(
+    "spec", ["std/", "std//io", "std/./io", "std/../io", "std/IO", "std/io.ort", r"std\io"]
+)
+def test_malformed_standard_import_never_normalizes_to_file(tmp_path, spec):
+    with pytest.raises(OortImportError, match="Invalid standard library path"):
+        _resolve(tmp_path, spec)
+
+
+def test_standard_namespace_excludes_search_roots(tmp_path):
+    extra = tmp_path / "extra" / "std" / "encoding"
+    extra.mkdir(parents=True)
+    (extra / "json.ort").write_text("val ok = true", encoding="utf-8")
+    with pytest.raises(OortImportError, match="Unknown standard library module"):
+        _resolve(tmp_path, "std/encoding/json")
+    assert _resolve(tmp_path, "std/math").name == "std/math"
+
+
+@pytest.mark.parametrize("spec", ["std", "stdlib/io", "pkg/test"])
+def test_only_the_std_prefix_is_reserved(tmp_path, spec):
+    file = tmp_path / "project" / (spec + ".ort")
+    file.parent.mkdir(parents=True)
+    file.write_text("val ok = true", encoding="utf-8")
+    assert _resolve(tmp_path, spec) == file.resolve()
 
 
 def test_bare_name_uses_entry_dir_and_optional_suffix(tmp_path):
@@ -126,6 +152,8 @@ def test_missing_module_lists_searched_paths(tmp_path):
     "spec, expected",
     [
         ("math", "math"),
+        ("std/math", "math"),
+        ("std/encoding/json", "json"),
         ("math.ort", "math"),
         ("./sub/util.ort", "util"),
         (".\\sub\\util", "util"),

@@ -98,9 +98,9 @@ _FUNCTIONS: dict[str, Callable] = {
 }
 
 
-def build_string_module(interpreter) -> OortModule:
+def build_string_module(interpreter, module_name: str) -> OortModule:
     with interpreter.runtime.activate():
-        env = interpreter.create_module_env("string")
+        env = interpreter.create_module_env(module_name)
         for name, func in _FUNCTIONS.items():
             env.define(name, OortNativeFunction(func, name=name))
-        return interpreter.new_module("string", env)
+        return interpreter.new_module(module_name, env)

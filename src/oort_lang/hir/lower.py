@@ -10,12 +10,12 @@ visitor's default traversal).
 
 import dataclasses
 from collections.abc import Iterable
-from pathlib import PurePosixPath
 from typing import NoReturn
 
 from ..ast import nodes
 from ..diagnostics.syntax_errors import UnsupportedSyntax
 from ..runtime.call_protocol import ParamKind, ParamSpec, SignatureSpec
+from ..source.module_name import import_binding_name
 from ..source.source_position import SourcePosition
 from .nodes import (
     BinOp,
@@ -213,7 +213,7 @@ class HirLowerer:
     def _lower_import(self, node: nodes.ImportStmt | nodes.ImportFromStmt) -> None:
         if isinstance(node, nodes.ImportStmt):
             self._emit(ImportModule(node.position, node.module_path, node.alias))
-            binding = node.alias or _derive_import_binding(node.module_path)
+            binding = node.alias or import_binding_name(node.module_path)
             if binding is not None:
                 self._global_mutability[binding] = False
             return
@@ -1340,13 +1340,6 @@ def _pattern_descriptor(pattern: nodes.Pattern) -> Pattern:
             tuple(_pattern_descriptor(arg) for arg in pattern.args),
         )
     return Pattern("wildcard")
-
-
-def _derive_import_binding(module_path: str) -> str | None:
-    name = PurePosixPath(module_path.replace("\\", "/")).name
-    if name.lower().endswith(".ort"):
-        name = name[: -len(".ort")]
-    return name if name.isidentifier() else None
 
 
 def module_position(statements: Iterable[nodes.ASTNode]) -> SourcePosition:

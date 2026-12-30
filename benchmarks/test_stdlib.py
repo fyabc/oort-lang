@@ -21,7 +21,7 @@ zip(range(1000), range(1000))
 enumerate(range(1000))
 """
 _STRING_JOIN = """\
-import "string"
+import "std/string"
 string.join(map(range(1000)) do(x): str(x), ",")
 """
 _LIST_EQUALITY = "range(1000) == range(1000)"

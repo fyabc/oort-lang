@@ -254,7 +254,7 @@ core 检查器通过 `ModuleResolver` 回调取得导入模块的导出类型：
 
 ```text
 Checker.visit_import -> Compiler._resolve_core_module
-  -> resolve_module_path
+  -> resolve_module                # 先检查 std/ 来源和方言
   -> compile_unit_details(target)   # 递归、缓存、循环检测
   -> CoreModuleInfo(dialect, exports, type_exports)
 ```
@@ -273,7 +273,7 @@ Checker.visit_import -> Compiler._resolve_core_module
   `m.Tree[Int]` 复用 `_apply_type_arguments`；标注检查后擦除，后端零改动。
 - 导出包括顶层函数、变量、构造器与再导出的导入名，因此值命名空间支持
   re-export；类型命名空间本切片不 re-export。
-- 编译期检测循环导入；core 导入 object 与 native 模块在检查器中拒绝。
+- 编译期检测循环导入；core 导入 object 在检查器中拒绝，当前标准库导入由模块解析器拒绝。
 
 `runtime/modules.py` 的 `CompiledModule` 仍携带方言名，`ModuleLoader` 在执行前
 做最终方言比较：core→core 允许，object↔core 抛 `OortImportError`。

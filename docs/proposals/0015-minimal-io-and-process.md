@@ -12,8 +12,8 @@
 新增两个最小的原生模块，让 Oort 程序可以当作真实 CLI 使用：
 
 ```oort
-import "io"
-import "os"
+import "std/io"
+import "std/os"
 
 if len(os.args) == 0 {
     print("usage: json.ort <file>")
@@ -121,8 +121,8 @@ Ruby `ARGV`、Kotlin `args` 一致；需要原始 argv 的用户可以组合两�
 
 ## 兼容性
 
-纯新增模块与函数；不影响现有程序。`os`/`io` 作为裸模块名会优先于同名本地文件
-（与 `math`/`string` 规则一致）；`./os`、`./io` 仍可加载本地模块。
+[OP 0037](0037-stdlib-namespace.md) 取代最初的裸名优先规则。请使用 `std/os` 和 `std/io`。
+`os`、`io`、`./os`、`./io` 按文件模块解析。
 
 ## 测试计划
 

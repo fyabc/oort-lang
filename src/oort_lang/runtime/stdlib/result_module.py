@@ -28,9 +28,9 @@ class _OperationErrorValue(OortNativeMixin):
         return f"OperationError({error.code!r}, {error.operation!r}, {error.path!r})"
 
 
-def build_result_module(interpreter) -> OortModule:
+def build_result_module(interpreter, module_name: str) -> OortModule:
     with interpreter.runtime.activate():
-        env = interpreter.create_module_env("result")
+        env = interpreter.create_module_env(module_name)
         error_type = OortType.create_type_object(_ERROR_NAME)
         result_type = OortType.create_type_object(_RESULT_NAME)
         result_type.adt_variants = {"Ok": 1, "Err": 1}
@@ -60,4 +60,4 @@ def build_result_module(interpreter) -> OortModule:
         env.define(
             "propagate", OortNativeFunction(propagate, name="propagate", mode=NativeMode.VALUE)
         )
-        return interpreter.new_module("result", env)
+        return interpreter.new_module(module_name, env)

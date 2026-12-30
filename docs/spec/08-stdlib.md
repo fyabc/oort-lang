@@ -2,7 +2,7 @@
 
 > 本页描述 `oort-object` v1 的最小标准库（[OP 0012](../proposals/0012-standard-library.md)、
 > [OP 0015](../proposals/0015-minimal-io-and-process.md)）。
-> 集合助手是全局内建；`io`、`math`、`os`、`result`、`string` 是封闭的宿主原生模块。
+> 集合助手是全局内建。五个标准库模块从 `std/` 导入。
 > 所有集合助手都是**急切**的：返回新的 List，不返回惰性迭代器。
 > 用户定义的可迭代对象遵循 [09-iterators.md](09-iterators.md)；助手会接受
 > 有限用户迭代器并立即 drain 成 List。
@@ -52,7 +52,7 @@ print(filter([1, 2, 3]) do(x): x > 1)    # [2, 3]
 ## `math`
 
 ```oort
-import "math"
+import "std/math"
 print(math.floor(math.sqrt(10)))   # 3
 ```
 
@@ -73,7 +73,7 @@ print(math.floor(math.sqrt(10)))   # 3
 ## `string`
 
 ```oort
-import "string"
+import "std/string"
 print(string.split("a,b,c", ","))       # [a, b, c]
 print(string.join(["a", "b"], "-"))    # a-b
 ```
@@ -97,7 +97,7 @@ print(string.join(["a", "b"], "-"))    # a-b
 ## `io`
 
 ```oort
-import "io"
+import "std/io"
 val text = io.read_file("data.json")
 io.write_file("copy.json", text)
 ```
@@ -120,8 +120,8 @@ io.write_file("copy.json", text)
 逐个检查文件时，可以把一次读取放进零参数闭包。某份文件不存在时，循环仍会处理下一份。
 
 ```oort
-import "io"
-import "result"
+import "std/io"
+import "std/result"
 
 for path in ["draft.txt", "notes.txt"] {
     val checked = result.attempt do { len(io.read_file(path)) > 0 }
@@ -146,7 +146,7 @@ for path in ["draft.txt", "notes.txt"] {
 ## `os`
 
 ```oort
-import "os"
+import "std/os"
 print(os.args)          # 用户参数，如 ["input.json"]
 print(os.script)        # 脚本路径；-c 与 REPL 为 null
 if len(os.args) != 1 {
@@ -169,17 +169,15 @@ if len(os.args) != 1 {
 
 ## 原生标准库模块
 
-- `import "io"`、`import "math"`、`import "os"`、`import "result"`、`import "string"`、
-  `from "math" import sqrt` 等工作方式与普通模块一致；模块对象只读，重复导入
+- `import "std/io"`、`import "std/math"`、`import "std/os"`、`import "std/result"`、`import "std/string"`、
+  `from "std/math" import sqrt` 等工作方式与普通模块一致；模块对象只读，重复导入
   返回同一对象。
-- 标准库名称是保留的**裸名**：`import "math"` 总是得到原生模块，即使项目里
-  有 `math.ort`；要加载本地同名文件请写 `import "./math"`。
-- 带扩展名的 `import "math.ort"` 不匹配原生注册表，按普通文件解析。
-- 这是运行时内部的封闭注册表（目前为 `io`、`math`、`os`、`result`、`string`），不是
-  用户可用的宿主模块或 FFI 机制；用户不能通过 `import` 加载 Python/C 模块。
+- 标准库导入必须带 `std/`。裸名 `math` 仍能作为变量名，也可用于导入项目文件。
+  详见[模块来源和查找顺序](07-modules.md#路径解析)。
+- 只需要单个函数时可以写 `from "std/result" import attempt`，让局部变量继续使用 `result`。
 
 ## 错误
 
 - 集合助手的参数错误、不可迭代输入、不可调用回调与不可比较元素都会在调用点
   报 `OortTypeError`（定义域错误为 `OortRuntimeError`）。
-- `from "math" import nope` 报 `OortImportError`，列出缺失的名字。
+- `from "std/math" import nope` 报 `OortImportError`，列出缺失的名字。

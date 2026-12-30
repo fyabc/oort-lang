@@ -58,6 +58,7 @@
 | [0034](0034-container-contracts.md) | 两种方言共享可变容器的类型契约 | Accepted（部分实现，core 集合不变型） |
 | [0035](0035-object-error-model.md) | 异常传播、显式捕获与跨方言 Result | Accepted（部分实现，F0 错误分类和 F1 保护调用） |
 | [0036](0036-object-adts.md) | object 的代数数据类型与模式匹配 | Accepted（声明、匹配与构造原则） |
+| [0037](0037-stdlib-namespace.md) | 标准库命名空间与模块来源 | Accepted（S1 已实现，S2 应用迁移待完成） |
 
 ## 流程
 
@@ -121,6 +122,7 @@
 | 2026-12-30 | 采纳声明式 DSL 词表与层内严格绑定，普通函数沿用词法解析。L0 实现 core 普通尾随 lambda，L1 设计逐方法标记与入口导入 | [OP 0002](0002-dsl-support.md)（Accepted，部分实现），[Design 05](../design/05-macro-system-design.md) |
 | 2026-12-30 | 两种方言长期共享 `try/catch`。只有显式指定 `Fault` 或相应子类才能捕获程序缺陷与契约错误。先验证 object 保护调用 | [OP 0035](0035-object-error-model.md)（Accepted，问号调用仍为候选） |
 | 2026-12-30 | object 枚举字段允许省略标注，动态匹配不要求兜底，未命中产生 `MatchFault`。直接构造泛型 ADT 必须显式标注完整类型 | [OP 0036](0036-object-adts.md)（Accepted，ADT1 承接 OP 0035 的 F2） |
+| 2026-12-30 | 标准库统一使用 `std/`，旧裸名恢复文件查找。调整 [OP 0006](0006-modules-and-imports.md)、[OP 0012](0012-standard-library.md) 和 [OP 0015](0015-minimal-io-and-process.md) 的导入规则 | [OP 0037](0037-stdlib-namespace.md)（Accepted） |
 
 ## 设计原则（所有提案必须满足）
 

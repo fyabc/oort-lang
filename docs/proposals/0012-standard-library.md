@@ -82,7 +82,7 @@ sorted(iterable, key = null, reverse = false)
 ### D5 `math` / `string` 是封闭的原生模块
 
 - 由 `ModuleLoader` 的**内部可信注册表**提供，按解释器惰性构建；
-- 裸名 `import "math"` / `"string"` 优先于文件；`./math` 仍加载本地文件；
+- [OP 0037](0037-stdlib-namespace.md) 将导入路径改为 `std/math` 和 `std/string`。裸名与相对路径均可加载文件。
 - 不是用户可用的宿主模块/FFI；用户不能通过 `import` 加载 Python/C 模块；
 - 未来 Rust 宿主提供同名原生模块；语言可见 API 由规范固定。
 
@@ -133,7 +133,7 @@ sorted(iterable, key = null, reverse = false)
 
 - 参数/类型/不可迭代/不可调用/不可比较 → `OortTypeError`（调用点）；
 - 数学定义域错误 → `OortRuntimeError`（调用点）；
-- `from "math" import nope` → `OortImportError`；
+- `from "std/math" import nope` → `OortImportError`；
 - 原生模块只读，`math.x = ...` 被拒绝。
 
 ## 性能

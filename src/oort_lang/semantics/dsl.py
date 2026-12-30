@@ -7,12 +7,12 @@ are declaration identities, not strings looked up again at the use site.
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
 from typing import TypeGuard
 
 from ..ast import nodes
 from ..ast.binding import Binding
 from ..diagnostics.syntax_errors import UnsupportedSyntax
+from ..source.module_name import import_binding_name
 from ..source.source_position import SourcePosition
 from .scope import ScopeLayout
 
@@ -189,7 +189,9 @@ _OBJECT_NAMES = _CORE_NAMES | {
 def _global_names(module: nodes.ModuleNode) -> Iterator[str]:
     for stmt in module.body.statements:
         if isinstance(stmt, nodes.ImportStmt):
-            yield stmt.alias or PurePosixPath(stmt.module_path.replace("\\", "/")).stem
+            name = stmt.alias or import_binding_name(stmt.module_path)
+            if name:
+                yield name
         elif isinstance(stmt, nodes.ImportFromStmt):
             yield from (alias or name for name, alias in stmt.names.items())
         elif isinstance(stmt, nodes.VarDecl):

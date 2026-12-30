@@ -46,7 +46,7 @@ def test_file_failure_survives_callback(compiler, tmp_path, caplog, call, operat
     if code == "io.decode":
         path.parent.mkdir()
         path.write_bytes(b"\xff")
-    source = f'import "io"\nval path = {path.as_posix()!r}\nmap([1]) do(n) {{\n    {call}\n}}\n'
+    source = f'import "std/io"\nval path = {path.as_posix()!r}\nmap([1]) do(n) {{\n    {call}\n}}\n'
     error = diagnostic(compiler, source)
     assert isinstance(error, OortOperationError)
     assert error.kind is RuntimeErrorKind.OPERATION
@@ -79,7 +79,7 @@ def test_io_classification_uses_origin_and_error_type(compiler, method, exc, cod
     with patch.object(io_module, "Path") as path:
         action = getattr(path.return_value, method)
         action.side_effect = exc
-        error = diagnostic(compiler, f'import "io"\n{call}')
+        error = diagnostic(compiler, f'import "std/io"\n{call}')
         action.assert_called_once()
     assert isinstance(error, OortOperationError)
     assert error.failure.code == code
@@ -100,7 +100,7 @@ def test_io_classification_uses_origin_and_error_type(compiler, method, exc, cod
 )
 def test_program_faults_are_not_operation_failures(compiler, expr, error_type):
     with patch.object(io_module, "Path") as path:
-        error = diagnostic(compiler, f'import "io"\nmap([1]) do(n) {{ {expr} }}')
+        error = diagnostic(compiler, f'import "std/io"\nmap([1]) do(n) {{ {expr} }}')
         path.assert_not_called()
     assert type(error) is error_type
     assert error.kind is RuntimeErrorKind.FAULT
@@ -117,7 +117,7 @@ def test_import_is_not_a_file_operation(compiler):
 def test_host_failure_inside_read(compiler, exc):
     with patch.object(io_module, "Path") as path:
         path.return_value.read_text.side_effect = exc
-        error = diagnostic(compiler, 'import "io"\nio.read_file("a")')
+        error = diagnostic(compiler, 'import "std/io"\nio.read_file("a")')
     assert isinstance(error, OortHostError)
     assert error.kind is RuntimeErrorKind.HOST
 
@@ -127,7 +127,7 @@ def test_unmarked_native_os_error_stays_a_host_failure(compiler, monkeypatch):
         raise FileNotFoundError("io.not_found")
 
     monkeypatch.setitem(io_module._FUNCTIONS, "read_file", fail)
-    error = diagnostic(compiler, 'import "io"\nio.read_file("a")')
+    error = diagnostic(compiler, 'import "std/io"\nio.read_file("a")')
     assert isinstance(error, OortHostError)
     assert error.kind is RuntimeErrorKind.HOST
 
@@ -137,13 +137,13 @@ def test_host_interrupt_bypasses_io_classification(compiler, exc):
     with patch.object(io_module, "Path") as path:
         path.return_value.read_text.side_effect = exc
         with pytest.raises(type(exc)) as caught:
-            compiler.run_string('import "io"\nio.read_file("a")')
+            compiler.run_string('import "std/io"\nio.read_file("a")')
     assert caught.value is exc
 
 
 def test_exit_crosses_native_callback(compiler):
     with pytest.raises(SystemExit) as exit_info:
-        compiler.run_string('import "os"\nmap([1]) do(n) { os.exit(3) }')
+        compiler.run_string('import "std/os"\nmap([1]) do(n) { os.exit(3) }')
     assert exit_info.value.code == 3
 
 

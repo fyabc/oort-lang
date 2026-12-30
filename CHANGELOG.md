@@ -12,7 +12,7 @@
   文件操作失败保留原路径及读写位置，未捕获时沿用原诊断。
 - `oort-object` 新增 `result.attempt do { ... }`，将正常返回值或文件操作失败装入 `Ok` 或 `Err`。
   结果可保存、打印和传递，暂不支持用 `match` 解包。
-  `import "result"` 优先加载标准库。导入本地同名文件请改用 `import "./result"`。
+  使用 `from "std/result" import attempt` 可避免占用变量名 `result`。
 - 两种方言支持声明式 DSL 接收者块。用 `@[Dsl(组名)]`、`@[Member]` 和 `@[Builder(入口, 层名)]` 登记操作后，
   可在 `@书 do { ... }` 内省略这些操作的接收者。只有尾随块时可省略空括号。
   编译器会检查错层和同名歧义。
@@ -20,6 +20,14 @@
 - `oort-core` 支持将最后一个 lambda 写在调用括号后，例如
   `sorted(xs) do(x: Int) { -x }`。仅传回调时可写 `run do() { 42 }`。
   参数仍须显式标注，`oort-object` 的 `&block` 绑定规则保持不变。
+
+### 变更与升级
+
+- **破坏性变更**。标准库导入必须带 `std/`。请将原标准库的 `io`、`os`、`math`、`string`
+  和开发版的 `result` 改为 `std/io`、`std/os`、`std/math`、`std/string`、`std/result`。
+  例如 `import "std/math"` 仍绑定 `math`。旧裸名会查找项目文件，可能加载同名文件。
+  项目内的 `std/x.ort` 请改用相对路径导入。更新导入后重新编译含这些路径的字节码。
+  详见 [OP 0037](docs/proposals/0037-stdlib-namespace.md)。
 
 ### 修复
 

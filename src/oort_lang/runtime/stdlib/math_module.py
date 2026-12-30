@@ -85,12 +85,12 @@ _FUNCTIONS: dict[str, Callable] = {
 }
 
 
-def build_math_module(interpreter) -> OortModule:
+def build_math_module(interpreter, module_name: str) -> OortModule:
     with interpreter.runtime.activate():
-        env = interpreter.create_module_env("math")
+        env = interpreter.create_module_env(module_name)
         env.define("pi", OortFloat(_math.pi))
         env.define("e", OortFloat(_math.e))
         env.define("tau", OortFloat(_math.tau))
         for name, func in _FUNCTIONS.items():
             env.define(name, OortNativeFunction(func, name=name))
-        return interpreter.new_module("math", env)
+        return interpreter.new_module(module_name, env)

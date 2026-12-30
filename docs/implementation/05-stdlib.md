@@ -54,11 +54,12 @@
   `propagate` 用 VALUE 模式检查载荷来源，按记录中的文件、行和列恢复诊断起点，
   无需保留异常对象、栈帧或原来的词法单元。
 - `string_module.py`：字符串函数（含 `ord`/`chr`），HOST 模式，显式类型检查；
-- `__init__.py`：`native_module_factories(interpreter)` 返回惰性工厂。
+- `__init__.py` 的 `STANDARD_MODULES` 记录完整路径、支持的方言和构造函数。
 
-`ModuleLoader` 接收 `native_modules` 映射；`import_module` 在文件解析前检查
-精确裸名，缓存模块对象。`Compiler.make_module_loader` 注入工厂，因此 CLI、
-`-c`、REPL 与已安装 wheel 都共享同一行为。
+`runtime/modules.py` 的 `resolve_module` 在文件路径规范化之前区分标准库和文件，
+返回 `StandardModule` 或规范文件路径。core 检查、typed 链接、DSL 和 object 共用这一步。
+`source/module_name.py` 统一提取默认绑定名。只有执行导入时，`ModuleLoader` 才调用工厂，
+并在当前会话中按完整路径缓存标准库对象。文件另有缓存，`./std/math` 可以与 `std/math` 共存。
 
 ## 测试
 

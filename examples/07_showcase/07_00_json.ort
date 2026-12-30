@@ -6,9 +6,9 @@
 # Without a file it parses an embedded sample. Errors are reported through
 # `JsonParser.error` (Oort has no user-level exceptions yet) and exit code 1.
 
-import "io"
-import "os"
-import "string"
+import "std/io"
+import "std/os"
+import "std/string"
 
 class JsonParser {
     def __init__(text) {

@@ -15,8 +15,8 @@ def test_read_and_write_file(run_source, tmp_path):
     path = tmp_path / "data.txt"
     out = run_source(
         f"""\
-import "io"
-import "string"
+import "std/io"
+import "std/string"
 io.write_file({path.as_posix()!r}, "hello 世界")
 print(string.strip(io.read_file({path.as_posix()!r})))
 """
@@ -28,14 +28,14 @@ print(string.strip(io.read_file({path.as_posix()!r})))
 def test_write_file_overwrites(run_source, tmp_path):
     path = tmp_path / "data.txt"
     path.write_text("old content", encoding="utf-8")
-    run_source(f'import "io"\nio.write_file({path.as_posix()!r}, "new")\n')
+    run_source(f'import "std/io"\nio.write_file({path.as_posix()!r}, "new")\n')
     assert path.read_text(encoding="utf-8") == "new"
 
 
 def test_missing_file_is_a_runtime_error(run_source, tmp_path, caplog):
     path = tmp_path / "missing.txt"
     with pytest.raises(CompilerError):
-        run_source(f'import "io"\nio.read_file({path.as_posix()!r})\n')
+        run_source(f'import "std/io"\nio.read_file({path.as_posix()!r})\n')
     assert "No such file or directory" in caplog.text
 
 
@@ -43,21 +43,21 @@ def test_invalid_utf8_is_a_runtime_error(run_source, tmp_path, caplog):
     path = tmp_path / "bad.txt"
     path.write_bytes(b"\xff\xfe")
     with pytest.raises(CompilerError):
-        run_source(f'import "io"\nio.read_file({path.as_posix()!r})\n')
+        run_source(f'import "std/io"\nio.read_file({path.as_posix()!r})\n')
     assert "utf-8" in caplog.text.lower()
 
 
 @pytest.mark.parametrize(
     ("source", "message"),
     [
-        ('import "io"\nio.read_file(1)\n', "expect a String path"),
-        ('import "io"\nio.write_file("x", 1)\n', "expects a String text"),
-        ('import "os"\nos.exit(true)\n', "expects an Int exit code"),
-        ('import "os"\nos.exit(-1)\n', "between 0 and 255"),
-        ('import "string"\nstring.ord("ab")\n', "exactly one character"),
-        ('import "string"\nstring.chr(-1)\n', "Unicode scalar"),
-        ('import "string"\nstring.chr(0xD800)\n', "Unicode scalar"),
-        ('import "string"\nstring.chr("a")\n', "expects an Int code point"),
+        ('import "std/io"\nio.read_file(1)\n', "expect a String path"),
+        ('import "std/io"\nio.write_file("x", 1)\n', "expects a String text"),
+        ('import "std/os"\nos.exit(true)\n', "expects an Int exit code"),
+        ('import "std/os"\nos.exit(-1)\n', "between 0 and 255"),
+        ('import "std/string"\nstring.ord("ab")\n', "exactly one character"),
+        ('import "std/string"\nstring.chr(-1)\n', "Unicode scalar"),
+        ('import "std/string"\nstring.chr(0xD800)\n', "Unicode scalar"),
+        ('import "std/string"\nstring.chr("a")\n', "expects an Int code point"),
     ],
 )
 def test_module_errors(source: str, message: str, run_source, caplog):
@@ -69,7 +69,7 @@ def test_module_errors(source: str, message: str, run_source, caplog):
 def test_ord_and_chr(run_source):
     out = run_source(
         """\
-import "string"
+import "std/string"
 print(string.ord("A"), string.chr(65))
 print(string.ord("你"), string.ord("😀"))
 print(string.chr(0x4F60), string.chr(0x1F600))
@@ -81,7 +81,7 @@ print(string.chr(0x4F60), string.chr(0x1F600))
 def test_os_args_and_script_for_file(tmp_path):
     main = tmp_path / "main.ort"
     main.write_text(
-        'import "os"\nprint(os.args)\nprint(os.script)\n',
+        'import "std/os"\nprint(os.args)\nprint(os.script)\n',
         encoding="utf-8",
     )
     proc = subprocess.run(
@@ -99,7 +99,7 @@ def test_os_args_and_script_for_file(tmp_path):
 
 def test_os_args_for_cmd(run_source, capsys):
     compiler = get_compiler(["-c", "ignored", "a", "b"])
-    compiler.run_string('import "os"\nprint(os.args, os.script)\n')
+    compiler.run_string('import "std/os"\nprint(os.args, os.script)\n')
     assert capsys.readouterr().out == "[a, b] null\n"
 
 
@@ -107,7 +107,7 @@ def test_os_args_empty_in_repl():
     from oort_lang.driver.repl import ReplSession
 
     session = ReplSession(get_compiler("NOT_EXIST -t eval"))
-    session.feed_line('import "os"')
+    session.feed_line('import "std/os"')
     result = session.feed_line("os.args")
     assert result.action.name == "EVALUATED"
     assert result.value is not None
@@ -115,7 +115,7 @@ def test_os_args_empty_in_repl():
 
 def test_os_exit_sets_process_status():
     proc = subprocess.run(
-        [sys.executable, "-m", "oort_lang", "-c", 'import "os"\nos.exit(3)'],
+        [sys.executable, "-m", "oort_lang", "-c", 'import "std/os"\nos.exit(3)'],
         check=False,
         capture_output=True,
         text=True,

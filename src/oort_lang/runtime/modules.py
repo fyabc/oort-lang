@@ -5,15 +5,18 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 from enum import Enum, auto
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from ..diagnostics.runtime_errors import OortImportError
 from ..parser.dialect import DEFAULT_DIALECT_NAME
+from ..source.module_name import import_binding_name
+from .stdlib import STANDARD_MODULES, StandardModule
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     from ..ast import nodes
     from ..source.source_position import SourcePosition
@@ -41,15 +44,32 @@ def _is_relative_spec(spec: str) -> bool:
     return normalized.startswith(("./", "../"))
 
 
-def resolve_module_path(
+def resolve_module(
     spec: str,
     *,
     importer_dir: Path,
     entry_dir: Path,
     search_paths: Sequence[Path],
     position: SourcePosition,
-) -> Path:
-    """Resolve an import specifier to a canonical `.ort` file path."""
+    dialect_name: str,
+) -> Path | StandardModule:
+    """Classify before path normalization: ./std/x is a file, std/x never is."""
+    if spec.startswith(("std/", "std\\")):
+        if not re.fullmatch(r"std(?:/[a-z][a-z0-9_]*)+", spec):
+            raise OortImportError(
+                f"Invalid standard library path {spec!r}. "
+                "Use lowercase names separated by '/' without a file extension.",
+                position,
+            )
+        module = STANDARD_MODULES.get(spec)
+        if module is None:
+            raise OortImportError(f"Unknown standard library module {spec!r}.", position)
+        if dialect_name not in module.dialects:
+            raise OortImportError(
+                f"Standard library module {spec!r} is not available in {dialect_name}.", position
+            )
+        return module
+
     if not spec:
         raise OortImportError("Module path cannot be empty.", position)
     if Path(spec).is_absolute() or _split_spec(spec).is_absolute():
@@ -84,10 +104,8 @@ def resolve_module_path(
 
 def derive_binding_name(spec: str, position: SourcePosition) -> str:
     """Derive the default local name for `import "<spec>"`."""
-    name = _split_spec(spec).name
-    if name.lower().endswith(".ort"):
-        name = name[: -len(".ort")]
-    if not name.isidentifier():
+    name = import_binding_name(spec)
+    if name is None:
         raise OortImportError(
             f"Cannot derive a binding name from module path {spec!r}; "
             "use 'as <name>' to choose one.",
@@ -138,7 +156,7 @@ class ModuleLoader:
         make_module: Callable[[str, Environment], OortModule],
         entry_dir: Path,
         search_paths: Sequence[Path] = (),
-        native_modules: Mapping[str, Callable[[], OortModule]] | None = None,
+        load_standard: Callable[[StandardModule], OortModule] | None = None,
         execute_core_module: Callable[[nodes.ModuleNode, Environment, Path], None] | None = None,
     ):
         self._compile_module = compile_module
@@ -148,8 +166,8 @@ class ModuleLoader:
         self._make_module = make_module
         self.entry_dir = entry_dir.resolve()
         self.search_paths = tuple(path.resolve() for path in search_paths)
-        self._native_modules = dict(native_modules or {})
-        self._native_cache: dict[str, OortModule] = {}
+        self._load_standard = load_standard
+        self._standard_cache: dict[str, OortModule] = {}
         self._records: dict[Path, ModuleRecord] = {}
         self._frames: list[ImportFrame] = []
 
@@ -187,24 +205,23 @@ class ModuleLoader:
 
     def import_module(self, spec: str, position: SourcePosition) -> OortModule:
         """Resolve, load and return a module, executing it at most once."""
-        factory = self._native_modules.get(spec)
-        if factory is not None:
-            module = self._native_cache.get(spec)
-            if module is None:
-                module = factory()
-                self._native_cache[spec] = module
-            return module
-
         importer_frame = self._frames[-1] if self._frames else None
         importer_dir = importer_frame.directory if importer_frame else self.entry_dir
         importer_dialect = importer_frame.dialect_name if importer_frame else DEFAULT_DIALECT_NAME
-        path = resolve_module_path(
+        path = resolve_module(
             spec,
             importer_dir=importer_dir,
             entry_dir=self.entry_dir,
             search_paths=self.search_paths,
             position=position,
+            dialect_name=importer_dialect,
         )
+        if isinstance(path, StandardModule):
+            if self._load_standard is None:
+                raise OortImportError(f"No standard library loader for {spec!r}.", position)
+            if path.name not in self._standard_cache:
+                self._standard_cache[path.name] = self._load_standard(path)
+            return self._standard_cache[path.name]
 
         record = self._records.get(path)
         if record is not None:

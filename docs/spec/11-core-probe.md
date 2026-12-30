@@ -588,7 +588,7 @@ enum Result[out T, out E] {
 | 非法排序 | `sorted(xs, true)`、`sorted(xs, reverse=1)` | 键须为一元函数，降序标志须为 Bool |
 | Tuple 动态切片端点 | `pair[a:]` | `Tuple slice bounds must be integer literals...` |
 | 跨方言 import | core 导入 object 模块 | `Cannot import a 'oort-object' module...` |
-| native import | `import "math"` | `Native modules are not supported...` |
+| native import | `import "std/math"` | `Standard library module 'std/math' is not available in oort-core.` |
 | enum/接口类型名 from 导入 | `from "m" import E`、`from "m" import I` | `'E' is a type-only export; use 'm.E' to name the type.` |
 | 缺失/非法类型导出 | `m.Missing`、把值当类型 `m.f` | `Module 'm' does not export type...` / `... as a value, not a type.` |
 | 类型再导出 / `import type` | 尚不实现 | 类型导出只含本模块声明；后续提案 |

@@ -31,8 +31,8 @@ from ..parser.grammar.OortLexer import OortLexer
 from ..parser.grammar.OortParser import OortParser
 from ..parser.token_processor import _CLOSER_TEXT, _OPEN_TO_CLOSE, TokenizedInput, tokenize
 from ..runtime.interpreter import ASTInterpreter
-from ..runtime.modules import CompiledModule, ModuleLoader, resolve_module_path
-from ..runtime.stdlib import NATIVE_MODULE_NAMES, native_module_factories
+from ..runtime.modules import CompiledModule, ModuleLoader, resolve_module
+from ..runtime.stdlib import StandardModule
 from ..semantics.analyzer import SemanticAnalyzer, create_semantic_analyzer
 from ..semantics.core.explain import TypeExplanation
 from ..semantics.core.prelude import inject_core_prelude
@@ -307,13 +307,18 @@ class Compiler:
     def _make_typed_resolver(self, entry_dir: Path):
         def resolve(spec: str, importer_path: Path | None, position: SourcePosition):
             importer_dir = importer_path.parent if importer_path else entry_dir
-            dep_path = resolve_module_path(
+            dep_path = resolve_module(
                 spec,
+                dialect_name="oort-core",
                 importer_dir=importer_dir,
                 entry_dir=entry_dir,
                 search_paths=self.module_paths,
                 position=position,
             )
+            if isinstance(dep_path, StandardModule):
+                raise UnsupportedSyntax(
+                    "Typed standard library linking is not supported.", position
+                )
             unit = self.compile_unit_details(FileInputInfo(dep_path))
             if unit is None:
                 return None
@@ -452,7 +457,7 @@ class Compiler:
             make_module=interpreter.new_module,
             entry_dir=entry_dir,
             search_paths=self.module_paths,
-            native_modules=native_module_factories(interpreter),
+            load_standard=lambda module: module.build(interpreter, module.name),
         )
 
     def make_module_loader(self, interpreter: ASTInterpreter, entry_dir: Path) -> ModuleLoader:
@@ -484,7 +489,7 @@ class Compiler:
             make_module=interpreter.new_module,
             entry_dir=entry_dir,
             search_paths=self.module_paths,
-            native_modules=native_module_factories(interpreter),
+            load_standard=lambda module: module.build(interpreter, module.name),
         )
 
     def run_file(self, input_file: os.PathLike) -> Any:
@@ -831,10 +836,12 @@ class Compiler:
         position: SourcePosition,
     ) -> CoreModuleInfo | None:
         """Resolve and compile one `oort-core` import for static checking."""
-        if spec in NATIVE_MODULE_NAMES:
-            return CoreModuleInfo(name=spec, dialect_name="native", exports=())
-
-        unit = self._compile_dependency(spec, importer_dir, position)
+        unit = self._compile_dependency(spec, importer_dir, position, "oort-core")
+        if isinstance(unit, StandardModule):
+            self._add_import_diagnostic(
+                "Typed standard library interfaces are not supported.", position
+            )
+            return None
         if unit is None:
             return None
         return CoreModuleInfo(
@@ -847,9 +854,9 @@ class Compiler:
     def _resolve_dsl_module(
         self, spec: str, importer: InputInfo, position: SourcePosition
     ) -> dict[str, DslEntry] | None:
-        if spec in NATIVE_MODULE_NAMES:
+        unit = self._compile_dependency(spec, importer.module_dir, position, "oort-object")
+        if isinstance(unit, StandardModule):
             return {}
-        unit = self._compile_dependency(spec, importer.module_dir, position)
         if unit is None:
             return None
         if unit.dialect.features.type_checking:
@@ -861,12 +868,13 @@ class Compiler:
         return unit.dsl_entries
 
     def _compile_dependency(
-        self, spec: str, importer_dir: Path, position: SourcePosition
-    ) -> CompiledUnit | None:
+        self, spec: str, importer_dir: Path, position: SourcePosition, dialect_name: str
+    ) -> CompiledUnit | StandardModule | None:
         entry_dir = self._entry_dir or importer_dir
         try:
-            path = resolve_module_path(
+            path = resolve_module(
                 spec,
+                dialect_name=dialect_name,
                 importer_dir=importer_dir,
                 entry_dir=entry_dir,
                 search_paths=self.module_paths,
@@ -876,6 +884,8 @@ class Compiler:
             self._add_import_diagnostic(error.msg, position)
             return None
 
+        if isinstance(path, StandardModule):
+            return path
         if path in self._compile_stack:
             chain_paths = [
                 item for item in [self._entry_path, *self._compile_stack, path] if item is not None

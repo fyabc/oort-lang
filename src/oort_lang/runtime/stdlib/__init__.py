@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .io_module import build_io_module
@@ -18,20 +19,23 @@ if TYPE_CHECKING:
     from ..interpreter import ASTInterpreter
     from ..objects import OortModule
 
-    NativeModuleFactory = Callable[[], OortModule]
+
+@dataclass(frozen=True)
+class StandardModule:
+    """Public path and implementation. Resolving an import never runs the factory."""
+
+    name: str
+    build: Callable[[ASTInterpreter, str], OortModule]
+    dialects: tuple[str, ...] = ("oort-object",)
 
 
-NATIVE_MODULE_NAMES = frozenset({"io", "math", "os", "result", "string"})
-
-
-def native_module_factories(
-    interpreter: ASTInterpreter,
-) -> dict[str, NativeModuleFactory]:
-    """Return lazy factories for the trusted built-in standard modules."""
-    return {
-        "io": lambda: build_io_module(interpreter),
-        "math": lambda: build_math_module(interpreter),
-        "os": lambda: build_os_module(interpreter),
-        "result": lambda: build_result_module(interpreter),
-        "string": lambda: build_string_module(interpreter),
-    }
+STANDARD_MODULES = {
+    module.name: module
+    for module in (
+        StandardModule("std/io", build_io_module),
+        StandardModule("std/math", build_math_module),
+        StandardModule("std/os", build_os_module),
+        StandardModule("std/result", build_result_module),
+        StandardModule("std/string", build_string_module),
+    )
+}

@@ -18,23 +18,23 @@ def _import_nodes(ast: nodes.ModuleNode) -> list[nodes.ASTNode]:
 
 
 def test_import_statements_pass_semantic_analysis():
-    ast = build_ast('import "math"\nfrom "math" import sqrt, pow as power\n')
+    ast = build_ast('import "std/math"\nfrom "std/math" import sqrt, pow as power\n')
     assert isinstance(ast, nodes.ModuleNode)
 
     imports = _import_nodes(ast)
     assert len(imports) == 2
     assert isinstance(imports[0], nodes.ImportStmt)
-    assert imports[0].module_path == "math"
+    assert imports[0].module_path == "std/math"
     assert isinstance(imports[1], nodes.ImportFromStmt)
     assert imports[1].names == {"sqrt": None, "pow": "power"}
 
 
 def test_import_ast_printer_shows_module_and_alias():
-    ast = build_ast('import "math" as m\nfrom "math" import sqrt, pow as power\n')
+    ast = build_ast('import "std/math" as m\nfrom "std/math" import sqrt, pow as power\n')
     output = ASTPrinter().parse(ast)
 
-    assert "ImportStmt(module_path='math', alias='m')" in output
-    assert "ImportFromStmt(module_path='math', names=[sqrt, pow as power])" in output
+    assert "ImportStmt(module_path='std/math', alias='m')" in output
+    assert "ImportFromStmt(module_path='std/math', names=[sqrt, pow as power])" in output
 
 
 def test_nested_import_is_rejected(caplog):

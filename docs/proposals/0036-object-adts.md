@@ -19,7 +19,7 @@ core 函数返回一个 `Result[Int, String]`。object 已经能打印这个值�
 
 ```oort
 #lang oort-object
-import "result"
+import "std/result"
 from "./numbers" import check
 
 val r = check(-1)
@@ -64,8 +64,8 @@ print(显示编号(当前))
 
 ```oort
 #lang oort-object
-import "result"
-import "option"
+import "std/result"
+import "std/option"
 
 val a: result.Result[Int, String] = result.Ok(7)
 val b: result.Result[Int, Int] = result.Ok(7)
@@ -108,7 +108,7 @@ match step {
 
 `result.Ok(n)` 可以匹配第 3 节的 `a` 和 `b`。模式只要求同一声明的同一分支。匹配不会擦除泛型实参，也不改变相等比较或边界检查。把 `b` 交给要求 `Result[Int, String]` 的函数仍然失败。
 
-建议由显式导入的 `result` 和 `option` 提供预置声明的模式名，避免为 object 全局保留 `Ok`、`None` 等名称。首批开放模式时不必同时开放构造。跨模块只解析对外可见的声明，编译或链接时检查限定名与字段数。拼错 `left.Stpo` 应当报名称错误，不能退化成变量绑定。
+按 [OP 0037](0037-stdlib-namespace.md)，ADT1 用 `std/result` 和 `std/option` 提供预置模式。`import "std/result"` 后的 `result.Ok` 与 `from "std/result" import Ok` 引入的 `Ok` 指向同一预置分支。首批开放模式时不必同时开放构造。跨模块只解析对外可见的声明，检查限定名与字段数。拼错 `left.Stpo` 应报名称错误，不能退化成变量绑定。
 
 本地零参数构造器按词法声明解析。`_` 不绑定，字段内的普通名字绑定到当前分支。首版建议拒绝无法解析的顶层裸名字，避免把拼错的 `待定` 当成匹配所有值的变量。是否需要显式的整值绑定语法留待评审。
 

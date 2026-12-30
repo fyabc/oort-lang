@@ -124,11 +124,24 @@ def test_core_cannot_import_object_module(tmp_path, caplog):
     assert "Cannot import a 'oort-object' module from an 'oort-core' module" in caplog.text
 
 
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_core_file_names_are_independent_of_standard_paths(tmp_path, target, run_file):
+    _write(tmp_path, "math.ort", "#lang oort-core\ndef local() -> Int { 20 }\n")
+    _write(tmp_path, "std/math.ort", "#lang oort-core\ndef other() -> Int { 22 }\n")
+    main = _write(
+        tmp_path,
+        "main.ort",
+        '#lang oort-core\nimport "math"\nfrom "./std/math" import other\nprint(math.local() + other())\n',
+    )
+    assert run_file(main, target).stdout == "42\n"
+
+
 def test_core_cannot_import_native_module(tmp_path, caplog):
-    main = _write(tmp_path, "main.ort", '#lang oort-core\nimport "math"\n')
+    _write(tmp_path, "std/math.ort", "#lang oort-core\ndef local() -> Int { 20 }\n")
+    main = _write(tmp_path, "main.ort", '#lang oort-core\nimport "std/math"\n')
     with pytest.raises(SystemExit):
         _run(main)
-    assert "Native modules are not supported in oort-core imports yet." in caplog.text
+    assert "Standard library module 'std/math' is not available in oort-core." in caplog.text
 
 
 def test_core_circular_import_is_reported(tmp_path, caplog):

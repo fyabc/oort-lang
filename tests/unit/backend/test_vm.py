@@ -556,7 +556,7 @@ def next() {
     main.write_text(
         """import "./counter" as c
 from "./counter" import next
-import "math"
+import "std/math"
 print(c.next(), next(), c.count)
 print(math.sqrt(9))
 """,

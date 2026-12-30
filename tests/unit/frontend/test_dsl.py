@@ -228,6 +228,8 @@ from "./lib" import @book as @manual, helper as chapter
         ('from "./a" import @book', 'from "./b" import @book', "does not declare"),
         ('from "./b" import @book', 'from "./b" import @book', "Circular import detected"),
         (CORE, 'from "./b" import @book', "Cross-dialect DSL entries"),
+        (OBJECT, 'from "std/math" import @book', "does not declare '@book'"),
+        (OBJECT, 'from "std/unknown" import @book', "Unknown standard library module"),
         (OBJECT, 'import "./b" as b\n@book() do {}', "Unknown DSL entry"),
     ],
 )

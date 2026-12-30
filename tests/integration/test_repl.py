@@ -148,8 +148,8 @@ def test_repl_recovers_from_import_error(monkeypatch, capsys, caplog, tmp_path):
 def test_repl_native_modules(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
     lines = [
-        'import "math"',
-        'from "string" import upper',
+        'import "std/math"',
+        'from "std/string" import upper',
         "print(math.floor(math.sqrt(10)))",
         'print(upper("oort"))',
     ]

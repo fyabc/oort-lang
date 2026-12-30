@@ -28,9 +28,9 @@
 ### 2. 语法
 
 ```oort
-import "math"                    # 导入模块，绑定到 math
-import "math" as m               # 起别名
-from "math" import sqrt, pow as power
+import "std/math"                    # 导入模块，绑定到 math
+import "std/math" as m               # 起别名
+from "std/math" import sqrt, pow as power
 ```
 
 现有文法已支持上述形式。补充约定：
@@ -43,7 +43,7 @@ from "math" import sqrt, pow as power
 
 - 相对路径（以 `./`、`../` 开头）相对于当前模块目录；字符串输入与 REPL
   以当前工作目录为基准。
-- 裸模块名相对于项目根/标准库路径；本版项目根是入口文件所在目录。
+- [OP 0037](0037-stdlib-namespace.md) 将 `std/` 留给标准库，其他裸名按项目根和搜索路径查找文件。本版项目根是入口文件所在目录。
 - 通过编译器选项 `-I/--module-path DIR`（可重复）增加搜索路径。
 - 省略扩展名时补 `.ort`；其他扩展名、目录模块与 OS 绝对路径在首版显式拒绝。
 

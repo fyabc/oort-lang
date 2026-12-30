@@ -12,7 +12,7 @@ when pass 1 succeeded, so it can assume bindings exist and focus on types.
 import dataclasses
 import itertools
 from collections.abc import Callable, Iterable
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from ...ast import nodes
 from ...ast.ast_visitor import ASTVisitor
@@ -21,6 +21,7 @@ from ...diagnostics import TypeCheckError, UnsupportedSyntax
 from ...diagnostics.error_handler import CompilerErrorHandler
 from ...parser.dialect import DialectConfig
 from ...source.input_info import InputInfo
+from ...source.module_name import import_binding_name
 from ...source.source_position import SourcePosition
 from .definite_assignment import DefiniteAssignmentAnalyzer, SlotFact
 from .explain import TypeExplanation
@@ -3197,7 +3198,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
         if not self.module_level:
             return self._unsupported(node, "Imports are only allowed at module top level.")
         module_type = self._resolve_import(node, node.module_path)
-        name = node.alias or self._derive_binding_name(node.module_path)
+        name = node.alias or import_binding_name(node.module_path)
         if name is None:
             self._error(
                 f"Cannot derive a binding name from module path {node.module_path!r}; "
@@ -3261,7 +3262,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
         for name, info in self.scopes[0].items():
             if isinstance(info.type, ModuleType) and info.type.name == module_type.name:
                 return name
-        return self._derive_binding_name(spec) or "module"
+        return import_binding_name(spec) or "module"
 
     def _resolve_import(
         self, node: nodes.ImportStmt | nodes.ImportFromStmt, spec: str
@@ -3275,12 +3276,6 @@ class CoreTypeChecker(ASTVisitor[Type]):
         info = self.module_resolver(spec, self.input_info.module_dir, node.position)
         if info is None:
             return None
-        if info.dialect_name == "native":
-            self._error(
-                "Native modules are not supported in oort-core imports yet.",
-                node.position,
-            )
-            return None
         if info.dialect_name != self.dialect.name:
             self._error(
                 f"Cannot import a {info.dialect_name!r} module from an "
@@ -3290,13 +3285,6 @@ class CoreTypeChecker(ASTVisitor[Type]):
             )
             return None
         return ModuleType(info.name, info.exports, info.type_exports)
-
-    @staticmethod
-    def _derive_binding_name(spec: str) -> str | None:
-        name = PurePosixPath(spec.replace("\\", "/")).name
-        if name.lower().endswith(".ort"):
-            name = name[: -len(".ort")]
-        return name if name.isidentifier() else None
 
     def visit_attribute(self, node: nodes.Attribute) -> Type:
         if isinstance(node.value, nodes.ImplicitSuperExpr):
