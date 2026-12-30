@@ -14,7 +14,7 @@ from collections.abc import Callable
 from importlib import import_module
 from typing import TYPE_CHECKING
 
-from ..diagnostics.runtime_errors import OortRuntimeError, OortTypeError
+from ..diagnostics.runtime_errors import OortHostError, OortRuntimeError, OortTypeError
 from ..hir.typed import (
     AdtType,
     ContainerType,
@@ -179,7 +179,7 @@ def _rust_exports(program: TypedProgram) -> dict[str, _RustFunction] | None:
     if backend == "python":
         return None
     if backend not in {"auto", "rust"}:
-        raise OortRuntimeError("OORT_CORE_VM must be auto, python or rust.", _BOUNDARY_POSITION)
+        raise OortHostError("OORT_CORE_VM must be auto, python or rust.", _BOUNDARY_POSITION)
     try:
         extension = import_module("_oort_boundary")
     except ImportError as exc:
@@ -189,7 +189,7 @@ def _rust_exports(program: TypedProgram) -> dict[str, _RustFunction] | None:
             and exc.name == "_oort_boundary"
         ):
             return None
-        raise OortRuntimeError(
+        raise OortHostError(
             f"Cannot load Rust core VM ({exc}). Build scripts/build_rust_boundary.py "
             "and add rust/target/python to PYTHONPATH.",
             _BOUNDARY_POSITION,

@@ -110,7 +110,7 @@ class CompilerErrorHandler:
                     error.position,
                     input_info,
                     severity=severity,
-                    kind=type(error).__name__,
+                    kind=error.diagnostic_name or type(error).__name__,
                     color=self._color,
                 ),
             )

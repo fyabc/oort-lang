@@ -11,6 +11,7 @@ from ..diagnostics import OortException, OortSyntaxError, UnsupportedSyntax
 from ..diagnostics.error_handler import CompilerErrorHandler
 from ..diagnostics.runtime_errors import (
     OortAttributeError,
+    OortHostError,
     OortImportError,
     OortNameError,
     OortRuntimeError,
@@ -242,8 +243,10 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                 raise OortTypeError(str(e), error_position) from e
             except TypeError as e:
                 raise OortTypeError(str(e), error_position) from e
-            except Exception as e:
+            except (ArithmeticError, ValueError, LookupError) as e:
                 raise OortRuntimeError(str(e), error_position) from e
+            except Exception as e:
+                raise OortHostError(str(e), error_position) from e
 
         if isinstance(func, (OortFunction, OortMethod, OortType)):
             try:
@@ -698,8 +701,12 @@ class ASTInterpreter(ASTVisitor[OortObject]):
 
         try:
             return value[index]
+        except OortException:
+            raise
+        except (TypeError, ValueError, LookupError, OverflowError) as e:
+            raise OortRuntimeError(str(e), position) from e
         except Exception as e:
-            raise OortRuntimeError(f"{e}", position) from e
+            raise OortHostError(str(e), position) from e
 
     def set_item(
         self,
@@ -724,8 +731,12 @@ class ASTInterpreter(ASTVisitor[OortObject]):
 
         try:
             value[index] = item
+        except OortException:
+            raise
+        except (TypeError, ValueError, LookupError, OverflowError) as e:
+            raise OortRuntimeError(str(e), position) from e
         except Exception as e:
-            raise OortRuntimeError(f"{e}", position) from e
+            raise OortHostError(str(e), position) from e
 
     def visit_subscript(self, node: nodes.Subscript) -> OortObject:
         value = node.value.accept(self)
@@ -762,14 +773,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                 )
             else:
                 values = [arg.value for arg in evaluated]
-            try:
-                return func(self, values, node.position)
-            except OortException:
-                raise
-            except TypeError as e:
-                raise OortTypeError(f"{e}", node.position)
-            except Exception as e:
-                raise OortRuntimeError(f"{e}", node.position)
+            return self.call_value(func, values, node.position)
         elif isinstance(func, (OortFunction, OortMethod, OortType)):
             try:
                 return func(self, evaluated)
@@ -815,8 +819,10 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             raise OortTypeError(
                 f"Operator {symbol!r} is not supported for these operands: {e}", position
             ) from e
+        except (ArithmeticError, ValueError, LookupError) as e:
+            raise OortRuntimeError(str(e), position) from e
         except Exception as e:
-            raise OortRuntimeError(f"{e}", position) from e
+            raise OortHostError(str(e), position) from e
         return result
 
     def apply_binary(

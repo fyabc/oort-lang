@@ -4,6 +4,9 @@ from ..source.source_position import SourcePosition
 
 
 class OortException(Exception):
+    # Internal error categories may share an existing user-facing diagnostic.
+    diagnostic_name: str | None = None
+
     def __init__(self, msg: str, position: SourcePosition, recoverable: bool = True):
         self.msg = msg
         self.position = position

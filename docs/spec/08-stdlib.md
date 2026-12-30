@@ -108,7 +108,11 @@ io.write_file("copy.json", text)
 | `write_file(path, text)` | 以 UTF-8 覆盖写入；父目录必须存在；返回 `null` |
 
 - 路径按当前工作目录解析；相对路径与脚本所在目录无关。
-- 文件不存在、权限不足、解码失败都在调用点报 `OortRuntimeError`。
+- 路径和写入内容必须为 String，参数不符在访问文件前报 `OortTypeError`。
+- 文件不存在、权限不足、编解码失败仍在原调用点报 `OortRuntimeError`。即使在
+  `map` 的回调中出错，诊断也指向实际读写处。写入失败不保证原文件内容不变。
+- 运行时已在内部区分文件操作失败和程序错误。脚本暂时不能捕获失败或读取错误码。
+  后续设计见 [OP 0035](../proposals/0035-object-error-model.md)。
 - 这是整文件、同步 API；没有文件句柄、流式读写或目录操作。
 
 ## `os`
