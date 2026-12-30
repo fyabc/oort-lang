@@ -88,9 +88,10 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
 - **全局 vs 局部**：模块顶层绑定为全局（`LoadGlobal`/`StoreGlobal`）；函数内声明为
   局部 slot。命名查找顺序：本函数词法作用域 → 外层函数（`LoadOuter`/`StoreOuter`，
   depth 为帧链距离）→ 全局。
-- **寄存器分配**：单调递增、**从不复用**；上限 **256**（A/B/C 字段 8 位），超限抛
-  `UnsupportedSyntax`。`local_count` 为局部寄存器水位线，`scratch_base = local_count`
-  起为临时窗口。寄存器复用/类型特化属后续优化（design 02），当前不做。
+- **寄存器分配**。动态 HIR 为参数和每个局部绑定保留独立槽位。语句结束后，后续语句可以
+  复用其临时槽，块的返回值和外层表达式仍需使用的槽位除外。`local_count` 记录 HIR 占用的
+  槽位数，连续工作区从 `scratch_base = local_count` 开始。两者合计上限 **256**（A/B/C
+  字段 8 位），超限抛 `UnsupportedSyntax`。
 - **不可变性**：赋 immutable 绑定（函数/类/import/`val`）在 lowering 期静态拒绝。
 - **闭包模型**：**frame-capture**（捕获帧）而非 upvalue 表。`VMFrame` 持有
   `registers`、`parent`、`ext_env`。`_Cell` 是帧与闭包共享的可变绑定。
@@ -335,6 +336,6 @@ import 绑定重名、match 无匹配、模式元数不符、unpack 元数不符
 
 ## 尚未实现
 
-调用侧 `*`/`**` 展开、match arm 内控制流、寄存器复用与类型特化、typed IR/VM
+调用侧 `*`/`**` 展开、match arm 内控制流、基于活跃性分析的寄存器分配与类型特化、typed IR/VM
 （未装箱值、静态槽布局、单态调用/去虚拟化）。这些属 [design 02](../design/02-bytecode-vm-design.md)
 的长期目标，不作为当前规范。

@@ -113,7 +113,7 @@ ADT/match 与完整参数绑定）。`examples/08_core` 与 `examples/` 已全�
 元类/`super`、扩展方法与扩展运算符。**默认后端已切换为 VM**。
 切换时 fib 和 loop 都达到了 2× 目标。`-t eval` 保留为回退，REPL 仍用 eval。最新数字见
 [`benchmarks/RESULTS.md`](https://github.com/fyabc/oort-lang/blob/main/benchmarks/RESULTS.md)。
-**Python VM 微优化已冻结**（调用点/属性缓存、寄存器复用、帧内联降级为可选
+**Python VM 微优化已冻结**（调用点/属性缓存、帧内联降级为可选
 学习练习 / Rust 设计输入）：玩具语言以语义为先，Python 宿主的性能天花板是
 结构性的，真性能交给 Rust 后端（见下文「性能路线图」）。本阶段余下工作为
 **收口**：HIR/字节码/VM 正式规范（默认后端已稳定，前置满足）、补齐剩余显式

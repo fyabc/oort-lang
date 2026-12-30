@@ -84,7 +84,8 @@ class RegisterUsage:
         return (
             f"HIR peak {self.function.local_count}, requests={stats.requests} "
             f"(parameters={params}, locals={stats.named - params}, "
-            f"temporaries={stats.requests - stats.named})"
+            f"temporaries={stats.requests - stats.named}), "
+            f"reused={stats.requests - self.function.local_count}"
         )
 
     def format(self) -> str:

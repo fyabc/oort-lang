@@ -109,7 +109,6 @@ class _FunctionState:
     name: str
     code: list[Instruction]
     scopes: list[dict[str, _ScopeName]]
-    next_reg: int = 0
     max_reg: int = 0
     requests: int = 0
     peak_reason: str = ""
@@ -120,6 +119,20 @@ class _FunctionState:
     loop_stack: list[tuple[str, str, int]] = dataclasses.field(default_factory=list)
     in_match_arm: bool = False
     local_slots: set[int] = dataclasses.field(default_factory=set)
+    temporaries: list[int] = dataclasses.field(default_factory=list)
+    free_temporaries: list[int] = dataclasses.field(default_factory=list)
+
+    def release_since(self, mark: int, *, keep: int | None = None) -> None:
+        """Return only temporaries acquired inside this block to the free list."""
+        retained = None
+        while len(self.temporaries) > mark:
+            slot = self.temporaries.pop()
+            if slot == keep:
+                retained = slot
+            else:
+                self.free_temporaries.append(slot)
+        if retained is not None:
+            self.temporaries.append(retained)
 
     def allocation(self) -> RegisterAllocation | None:
         if self.peak_position is None:
@@ -130,6 +143,8 @@ class _FunctionState:
 
 
 class HirLowerer:
+    _reuse_temporaries = True
+
     def __init__(self):
         self.module: nodes.ModuleNode | None = None
         self.discard_main_result = False  # An erased declaration can end the module.
@@ -349,6 +364,9 @@ class HirLowerer:
             for stmt in statements:
                 if isinstance(stmt, (nodes.ImportStmt, nodes.ImportFromStmt)):
                     continue
+                # Imports were hoisted. Only another executable statement or
+                # declaration replaces the preceding module result.
+                state.release_since(0)
                 if isinstance(stmt, nodes.FunctionDef) and not stmt.is_lambda:
                     index = function_defs[id(stmt)]
                     if stmt.is_extension:
@@ -378,6 +396,7 @@ class HirLowerer:
                     continue
                 last = self._lower_stmt(stmt)
             if last is None or self.discard_main_result:
+                state.release_since(0)
                 last = self._const(None, constants_source(statements))
             self._emit(Return(self._position_of(statements), last))
             return HirFunction(
@@ -735,9 +754,7 @@ class HirLowerer:
                 self._reject(node, "non-contiguous parameter slots")
 
     def _lower_function_body(self, node: nodes.FunctionDef) -> int:
-        last: int | None = None
-        for stmt in node.body.statements:
-            last = self._lower_stmt(stmt)
+        last = self._lower_statements(node.body.statements)
         if last is None:
             last = self._const(None, node.position)
         self._emit(Return(node.position, last))
@@ -1201,14 +1218,22 @@ class HirLowerer:
     def _lower_block(self, block: nodes.BlockExpr) -> int | None:
         self._push_scope()
         try:
-            last: int | None = None
-            for stmt in block.statements:
-                last = self._lower_stmt(stmt)
-                if isinstance(stmt, nodes.ReturnExpr):
-                    last = None
-            return last
+            return self._lower_statements(block.statements)
         finally:
             self._pop_scope()
+
+    def _lower_statements(self, statements: Iterable[nodes.ASTNode]) -> int | None:
+        # Earlier arguments, loop state, pending exceptions and join results
+        # belong to the enclosing expression. Never release them from a child.
+        state = self.state
+        mark = len(state.temporaries)
+        last: int | None = None
+        for stmt in statements:
+            state.release_since(mark)
+            last = self._lower_stmt(stmt)
+        # The caller still needs the final expression, e.g. for a branch MOVE.
+        state.release_since(mark, keep=last)
+        return last
 
     def _lower_call(self, node: nodes.Call) -> int:
         if node.infix:
@@ -1267,7 +1292,7 @@ class HirLowerer:
         self.state.scopes.pop()
 
     def _declare_local(self, name: str, *, mutable: bool, position: SourcePosition) -> int:
-        slot = self._alloc(position, name)
+        slot = self._alloc(position, binding=name)
         self.state.scopes[-1][name] = _ScopeName(slot=slot, mutable=mutable)
         self.state.local_slots.add(slot)
         return slot
@@ -1288,15 +1313,24 @@ class HirLowerer:
         return None
 
     def _alloc(
-        self, position: SourcePosition, reason: type[Instruction] | str | None = None
+        self,
+        position: SourcePosition,
+        reason: type[Instruction] | None = None,
+        *,
+        binding: str | None = None,
     ) -> int:
-        # A string denotes a named slot. Typed-only instructions can omit the
-        # dynamic operation name; their physical layout is a separate pass.
         state = self.state
-        reg = state.next_reg
         state.requests += 1
-        if isinstance(reason, str):
-            purpose = f"binding '{reason}'"
+        # Bindings (including captured cells and consecutive unpack targets)
+        # always get fresh slots. A temporary can never become a named slot.
+        reusable = self._reuse_temporaries and binding is None
+        if reusable and state.free_temporaries:
+            reg = state.free_temporaries.pop()
+            state.temporaries.append(reg)
+            return reg
+        reg = state.max_reg
+        if binding is not None:
+            purpose = f"binding '{binding}'"
         else:
             purpose = reason.__name__ if reason is not None else "temporary"
         if reg >= _MAX_REGISTERS:
@@ -1308,11 +1342,11 @@ class HirLowerer:
                 f"allocated peak {state.max_reg} (named incl. parameters={named}, "
                 f"temporaries={state.max_reg - named}), before bytecode workspace",
             )
-        state.next_reg += 1
-        if state.next_reg > state.max_reg:
-            state.max_reg = state.next_reg
-            state.peak_position = position
-            state.peak_reason = purpose
+        if reusable:
+            state.temporaries.append(reg)
+        state.max_reg += 1
+        state.peak_position = position
+        state.peak_reason = purpose
         return reg
 
     def _const(self, value: object, position: SourcePosition) -> int:

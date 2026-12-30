@@ -129,7 +129,7 @@ oort -t registers examples/02_collections/02_01_for_loop.ort
 oort -t vm --explain-registers test.ort
 ```
 
-报告分别列出 HIR 槽位和调用、构造集合等操作需要的连续工作区。
+动态编译器会在语句之间复用临时槽。报告分别列出 HIR 实际占用和调用、构造集合等操作需要的连续工作区。
 两者相加不得超过 256 格。参见[怎样读寄存器报告](docs/implementation/11-execution-map.md#怎样读寄存器报告)。
 
 ### 可选 Rust 语法解析器

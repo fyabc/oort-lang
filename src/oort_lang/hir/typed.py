@@ -774,6 +774,9 @@ def _collect_adt_decls(
 
 
 class _TypedHirLowerer(HirLowerer):
+    # Typed registers have one fixed type across their entire lifetime.
+    _reuse_temporaries = False
+
     def __init__(
         self,
         adt_decls: tuple[AdtDecl, ...] = (),

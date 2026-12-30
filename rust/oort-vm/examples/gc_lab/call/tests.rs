@@ -27,7 +27,7 @@ fn real_call() -> Result<()> {
     assert_eq!(vm.store.heap.len(), 2);
     let err = message(vm.call("retry", &[x, Int(0)]).unwrap_err());
     eprintln!("inspect(x, x) = 99 [99]\n{err}");
-    assert!(err.contains("lib.ort:8:5") && err.contains("called from retry at caller.ort:4:19"));
+    assert!(err.contains("lib.ort:8:7") && err.contains("called from retry at caller.ort:4:19"));
     assert_eq!(vm.store.roots.stack.len(), 1);
     assert_eq!(vm.store.heap.len(), 2);
     assert_eq!(vm.call("fetch", &[x])?, Int(42));
