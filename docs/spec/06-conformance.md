@@ -79,7 +79,7 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 |------|--------|
 | 类型 | `Int`、`Float`、`Bool`、`String`、`Unit`（仅函数返回）、单态与泛型 `enum`（`Option[Int]`）、内建 `Option[T]`/`Result[T,E]`、`List[T]`/`Set[T]`/`Dict[K, V]`/`Tuple[...]`、静态类（单继承名义子类型）、静态接口与跨模块 `m.Type`；内部函数/`Unknown`/`Never` |
 | 声明 | 单目标 `val`/`var`，标注或局部推断；`var` 可赋值；模块顶层 `enum`/`class` |
-| 函数 | 顶层 `def`、[泛型函数](11-core-probe.md#泛型函数)与实参推断、参数标注必填、返回可推断（自递归或泛型需标注）、位置参数、所有路径返回；函数类型、lambda 与函数值 |
+| 函数 | 顶层 `def`、[泛型函数](11-core-probe.md#泛型函数)与实参推断、参数标注必填、返回可推断（自递归或泛型需标注）、位置参数、所有路径返回；函数类型、lambda、[作为末位实参的尾随 lambda](04-functions.md#调用与尾随闭包) 与函数值 |
 | 集合变型 | [List、Set、Dict 的所有参数不变型，Tuple 逐位置协变](11-core-probe.md#集合与循环) |
 | 表达式 | 字面量、名字、块、`if`/`else`、调用、Int/Float 算术与 `/`、数值/String 比较、Bool 逻辑、集合字面量/下标读写/切片/`in`/Set 代数/`len`、`while`/`for`、`match`（字面量/元组/或/守卫/嵌套穷尽性）、lambda、`print` |
 | ADT | 单态与泛型 `enum`（`[T]`、`[out T]`/`[in T]` 声明处变型、构造器类型实参推断、载荷代换）、内建 `Option`/`Result`、字面量/元组/或/守卫模式、嵌套穷尽性（Maranget witness）、结构相等与 key-safe 键 |
@@ -91,7 +91,8 @@ typed 后端支持同模块泛型函数的直接调用，尚不支持导入泛�
 它也支持上述静态类与接口、带步长的 List/Tuple/String 切片、List 切片赋值和
 `sorted` 的 `key`、`reverse` 选项。仍拒绝依赖模块顶层变量、跨 object→core
 边界的类和接口、通用命名参数、Tuple 动态切片端点或步长，以及自定义比较器。
-参见 [typed 字节码](14-typed-bytecode.md)。
+参见 [typed 字节码](14-typed-bytecode.md)。core 仍拒绝 `&block` 形参、
+无显式参数列表的 lambda、未标注的 lambda 形参及跟在关键字实参之后的尾随 lambda。
 
 两处已知的实现限制会拒绝本应可接受的程序。
 

@@ -332,27 +332,9 @@ trait Cloneable {
 
 ### 6.3 DSL 支持：Lambda with Receiver
 
-引入 `with`/`apply` 作用域块，在块内允许隐式 `this`：
-
-```oort
-class Player {
-    def move(dx, dy) {
-        this.x += dx       # 显式 this（普通类方法）
-        this.y += dy
-    }
-}
-
-# DSL 场景
-build_rect {
-    x = 10          # 隐式 this.x（with 块内）
-    y = 20
-    color("red")
-}
-```
-
-类型系统层面，`this` 是签名的一部分：`let f: Rect.() -> Int = rect.area`
-
-嵌套 DSL 块中使用标签语法访问外层：`this@UI.title = "Main"`
+早期考虑过在构建块中隐式写字段、用标签访问外层。现按
+[OP 0002](../proposals/0002-dsl-support.md) 设计，只有声明过的调用可以省略接收者。
+字段仍需显式指定对象，外层可用普通变量捕获。接收者块尚未实现。
 
 ### 6.4 避坑清单
 

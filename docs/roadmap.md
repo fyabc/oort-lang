@@ -121,8 +121,9 @@ ADT/match 与完整参数绑定）。`examples/08_core` 与 `examples/` 已全�
 
 ### 阶段 4：`oort-systems` / `oort-meta` 与 DSL 开关（按需）
 
-DSL 作为正交开关叠加在 `oort-object` / `oort-core` 之上；`oort-systems`
-依赖内存模型与 ABI；`oort-meta` 依赖稳定的 AST、类型表示与模块边界。
+按 [OP 0002](proposals/0002-dsl-support.md) 先统一普通尾随调用，再验证两种方言
+共用的接收者绑定、声明式词表和受限入口展开。独立 DSL 方言按需评估。
+`oort-systems` 依赖内存模型与 ABI，`oort-meta` 依赖稳定的 AST、类型表示与模块边界。
 
 ### 阶段 5：静态后端与 Rust 迁移（远期）
 

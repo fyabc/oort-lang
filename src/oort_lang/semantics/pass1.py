@@ -104,6 +104,12 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
         self._unsupported("Async/await is not implemented yet.", node)
 
     def visit_call(self, node: nodes.Call) -> T | None:
+        # Normalize before argument ordering and type checking (including
+        # expected-type generic calls). Keep the lambda and its source span.
+        if self.dialect.features.positional_trailing_lambda and node.args:
+            last = node.args[-1]
+            if last.kind == nodes.ArgumentKind.BLOCK:
+                last.kind = nodes.ArgumentKind.DEFAULT
         seen_keyword = False
         seen_keywords: set[str] = set()
         for arg in node.args:

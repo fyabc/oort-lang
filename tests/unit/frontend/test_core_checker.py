@@ -476,7 +476,7 @@ class TestCoreRejections:
         check_error(
             caplog,
             "def f(x: Int) -> Int { x }\nf(x = 1)\n",
-            "Keyword, variadic and block arguments are not supported",
+            "This oort-core call only accepts positional arguments.",
         )
 
     def test_error_recovery_reports_independent_errors(self, caplog):

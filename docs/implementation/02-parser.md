@@ -60,7 +60,10 @@ Oort 语句末尾不需要分号，因此需要区分“语句结束换行”与
 `**kwargs` / `&block` 的位置、重复参数名、默认值后置规则与裸 `*` 后必须有
 关键字限定参数。调用实参的 `identifier = expression` 被标记为
 `ArgumentKind.KEYWORD`；尾随 lambda 标记为 `ArgumentKind.BLOCK`。
-绑定语义不在前端实现，见 `runtime/signature.py`（OP 0011）。
+解析后的 AST 保留这一区别。`Pass1Analyzer.visit_call` 在实参顺序检查前按
+`positional_trailing_lambda` 开关把 core 的末尾 `BLOCK` 改为 `DEFAULT`，
+保留 lambda 节点和位置。普通调用、期望类型下的泛型构造器和各执行路径都看到
+同一组位置实参。object 保留 `BLOCK` 供 `runtime/signature.py` 绑定（OP 0011）。
 
 ## 错误报告
 

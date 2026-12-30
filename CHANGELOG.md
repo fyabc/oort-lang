@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+### 新增
+
+- `oort-core` 支持将最后一个 lambda 写在调用括号后，例如
+  `sorted(xs) do(x: Int) { -x }`。仅传回调时可写 `run do() { 42 }`。
+  参数仍须显式标注，`oort-object` 的 `&block` 绑定规则保持不变。
+
 ## [0.7.0] - 2026-12-30
 
 ### 新增

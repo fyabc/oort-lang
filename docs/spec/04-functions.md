@@ -18,7 +18,7 @@ def add(a: Int, b: Int) -> Int { a + b }
 - `oort-object` 不静态检查参数与返回类型标注。`oort-core` 要求形参标注，普通函数
   可推断返回类型，自递归和[泛型函数](11-core-probe.md#泛型函数)必须标注返回类型。
 
-支持的形参种类：位置/关键字参数、`/` 位置限定、`*` 关键字限定、`*args`、
+`oort-object` 支持位置/关键字参数、`/` 位置限定、`*` 关键字限定、`*args`、
 `**kwargs` 与 `&block`。默认值和关键字实参见“参数绑定”。
 
 ## 匿名函数
@@ -34,7 +34,7 @@ val hello = do: print("Hello")
 
 ### 匿名参数
 
-无显式参数列表的 lambda 可以用 `$0`、`$1`……作为匿名参数：
+`oort-object` 无显式参数列表的 lambda 可以用 `$0`、`$1`……作为匿名参数：
 
 ```oort
 val double = do: $0 * 2
@@ -57,9 +57,26 @@ repeat do { print("hi") }        # 唯一实参是 lambda：省略实参括号
 map(xs) do(x): x * 2             # lambda 是最后一个实参：放在括号后
 ```
 
-尾随 lambda 在语法上等价于追加一个位置实参。
+`oort-core` 将尾随 lambda 作为最后一个位置实参。只有一个 lambda 实参时，
+`run do() { 1 }`、`run() do() { 1 }` 与 `run(do() { 1 })` 等价。
+零参数也要写 `()`，有参数时每个参数都要标注类型。返回类型可推断。
+
+```oort
+#lang oort-core
+def apply(x: Int, f: (Int) -> Int) -> Int { f(x) }
+print(apply(3) do(n: Int) { n + 1 })     # 4
+print(apply(3, do(n: Int) { n + 1 }))    # 4
+```
+
+这两种写法保持相同的求值顺序、闭包捕获、元数与类型检查。位置实参不能跟在
+关键字实参之后。普通尾随 lambda 不引入隐式接收者。
+
+`oort-object` 优先绑定 `&block`，没有块形参时才按位置绑定，详见下节。
 
 ## 参数绑定
+
+以下为 `oort-object` 的完整参数协议。`oort-core` 用户函数仅支持普通位置参数，
+见[静态方言规范](11-core-probe.md)。
 
 ```oort
 def connect(host, port = 80, /, timeout = 30, *headers, retries, backoff = 2, **options, &block) {

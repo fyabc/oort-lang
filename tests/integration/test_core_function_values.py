@@ -67,6 +67,74 @@ def test_named_function_values_match_across_targets(capsys, target):
     assert capsys.readouterr().out == FUNCTION_VALUES_OUTPUT
 
 
+TRAILING = """#lang oort-core
+def run(f: () -> Int) -> Int { f() }
+def apply(x: Int, f: (Int) -> Int) -> Int { f(x) }
+def transform[T](x: T, f: (T) -> T) -> T { f(x) }
+class Draft {
+    def build(f: (Int) -> Int) -> Int { f(3) }
+}
+def demo() -> Int {
+    var count = 0
+    val call = apply
+    val d = Draft()
+    val result = run do() {
+        d.build() do(n: Int) {
+            call(n) do(x: Int) {
+                count = count + 1
+                x + n
+            }
+        }
+    }
+    print(count, result)
+    transform(result) do(i: Int): i + 1
+}
+print(demo())
+print(sorted([2, 1, 3]) do(x: Int) { -x })
+enum Task[T] { Job(f: (Int) -> T) }
+val task: Task[Int] = Job do(x: Int) { x * 2 }
+print(match task { Job(f) => f(4) })
+"""
+
+
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_trailing_lambdas_across_targets(capsys, target):
+    get_compiler(["NOT_EXIST", "-t", target]).run_string(TRAILING)
+    assert capsys.readouterr().out == "1 6\n7\n[3, 2, 1]\n8\n"
+
+
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+@pytest.mark.parametrize(
+    "call",
+    ["apply(mark(2)) do(x: Int) { mark(x + 1) }", "apply(mark(2), do(x: Int) { mark(x + 1) })"],
+)
+def test_trailing_lambda_preserves_evaluation_order(capsys, target, call):
+    source = """#lang oort-core
+def mark(x: Int) -> Int { print(x); x }
+def apply(x: Int, f: (Int) -> Int) -> Int { print(0); f(x) }
+"""
+    get_compiler(["NOT_EXIST", "-t", target]).run_string(source + f"print({call})")
+    assert capsys.readouterr().out == "2\n0\n3\n3\n"
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        ("apply(1) do(x: Int) { false }", "Expected Int, got Bool"),
+        ("apply(1) do(x) { 2 }", "Parameter 'x' requires a type annotation"),
+        ("apply(1) do: $0", "Lambdas without an explicit parameter list"),
+        ("apply(1, 2) do(x: Int) { x }", "expects 2 arguments, got 3"),
+        ("apply(x = 1) do(x: Int) { x }", "Positional argument follows keyword argument"),
+        ("sorted([1], reverse=true) do(x: Int) { x }", "Positional argument follows keyword"),
+    ],
+)
+def test_trailing_lambda_errors(caplog, call, message):
+    source = "#lang oort-core\ndef apply(x: Int, f: (Int) -> Int) -> Int { f(x) }\n"
+    with pytest.raises(SystemExit):
+        get_compiler("NOT_EXIST -t tvm").run_string(source + call)
+    assert message in caplog.text
+
+
 @pytest.mark.parametrize(
     ("source", "message"),
     [

@@ -45,7 +45,8 @@
 
 1. HIR、字节码编码与寄存器 VM 第一切片已实现（13）；02 是长期设计目标，
    部分 opcode/架构尚未实现。
-2. 宏系统（05）与 `comptime` 尚未实现，属于最晚期特性。
+2. [宏系统设计](05-macro-system-design.md)区分受限声明式展开与通用用户宏。前者按
+   [OP 0002](../proposals/0002-dsl-support.md) 先验证，通用宏和 `comptime` 留到后期。
 3. 类型系统（03）描述的是目标设计；动态方言 `oort-object` 不检查类型，
    静态方言 `oort-core` 的已实现检查/推断算法见 [14](14-core-typechecking.md)。
 4. 文档中的示例使用 Oort 注释语法 `#`；保留的 `//` 只出现在 TypeScript 等对比代码中。

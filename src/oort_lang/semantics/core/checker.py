@@ -1960,6 +1960,13 @@ class CoreTypeChecker(ASTVisitor[Type]):
             if frame is not None and frame.name == name:
                 frame.recursive = True
 
+    def _check_positional_argument(self, arg: nodes.Argument) -> bool:
+        # Pass 1 has already converted a trailing lambda to a positional argument.
+        if arg.keyword is None and arg.kind == nodes.ArgumentKind.DEFAULT:
+            return True
+        self._unsupported(arg, "This oort-core call only accepts positional arguments.")
+        return False
+
     def visit_call(self, node: nodes.Call) -> Type:
         if node.infix:
             return self._unsupported(node, "Infix calls are not supported in oort-core yet.")
@@ -2037,11 +2044,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
                 node.position,
             )
         for index, arg in enumerate(node.args):
-            if arg.keyword is not None or arg.kind != nodes.ArgumentKind.DEFAULT:
-                self._unsupported(
-                    arg,
-                    "Keyword, variadic and block arguments are not supported in oort-core yet.",
-                )
+            if not self._check_positional_argument(arg):
                 continue
             if index < len(signature.params):
                 self._check_expr(arg.value, signature.params[index])
@@ -2051,11 +2054,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
 
     def _infer_arguments(self, node: nodes.Call) -> None:
         for arg in node.args:
-            if arg.keyword is not None or arg.kind != nodes.ArgumentKind.DEFAULT:
-                self._unsupported(
-                    arg,
-                    "Keyword, variadic and block arguments are not supported in oort-core yet.",
-                )
+            if not self._check_positional_argument(arg):
                 continue
             arg.value.accept(self)
 
@@ -2107,11 +2106,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
                 node.position,
             )
         for index, arg in enumerate(node.args):
-            if arg.keyword is not None or arg.kind != nodes.ArgumentKind.DEFAULT:
-                self._unsupported(
-                    arg,
-                    "Keyword, variadic and block arguments are not supported in oort-core yet.",
-                )
+            if not self._check_positional_argument(arg):
                 continue
             if index < len(body.params):
                 self._check_expr(arg.value, substitute(body.params[index], bindings))
@@ -2139,11 +2134,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
         before = self.error_handler.error_count if self.explanation else 0
         failed = not arity_ok
         for index, arg in enumerate(node.args):
-            if arg.keyword is not None or arg.kind != nodes.ArgumentKind.DEFAULT:
-                self._unsupported(
-                    arg,
-                    "Keyword, variadic and block arguments are not supported in oort-core yet.",
-                )
+            if not self._check_positional_argument(arg):
                 continue
             actual = self._check_expr(arg.value, UNKNOWN)
             if actual is None:
@@ -2226,11 +2217,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
 
     def _check_print_call(self, node: nodes.Call) -> Type:
         for arg in node.args:
-            if arg.keyword is not None or arg.kind != nodes.ArgumentKind.DEFAULT:
-                self._unsupported(
-                    arg,
-                    "Keyword, variadic and block arguments are not supported in oort-core yet.",
-                )
+            if not self._check_positional_argument(arg):
                 continue
             arg_type = arg.value.accept(self)
             if arg_type is None:
@@ -2256,11 +2243,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
             self._infer_arguments(node)
             return self._record(node, INT)
         argument = node.args[0]
-        if argument.keyword is not None or argument.kind != nodes.ArgumentKind.DEFAULT:
-            self._unsupported(
-                argument,
-                "Keyword, variadic and block arguments are not supported in oort-core yet.",
-            )
+        if not self._check_positional_argument(argument):
             return self._record(node, INT)
         argument_type = argument.value.accept(self) or UNKNOWN
         if isinstance(argument_type, (UnknownType, NeverType)):

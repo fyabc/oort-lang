@@ -23,7 +23,7 @@
 | 编号 | 标题 | 状态 |
 |------|------|------|
 | [0001](0001-feature-layers-and-dialects.md) | 特性分层与语言方言（防止 C++ 化） | Accepted |
-| [0002](0002-dsl-support.md) | 嵌入式 DSL 支持 | Proposed |
+| [0002](0002-dsl-support.md) | 嵌入式 DSL 支持 | Accepted（部分实现，L0 为 core 普通尾随 lambda） |
 | [0003](0003-grammar-cleanup.md) | 文法清理与语义收紧 | Implemented |
 | [0004](0004-bytecode-vm.md) | 字节码虚拟机（重新实现） | Implemented |
 | [0005](0005-type-system.md) | 类型系统、泛型、ADT 与模式匹配 | Accepted（部分实现） |
@@ -116,6 +116,7 @@
 | 2026-12-25 | B7/B8 静态类与接口接入 typed 后端，增加步长切片、List 切片赋值和稳定键排序。单模块 v14 / artifact v15 / bundle v7 | [design 15](../design/15-typed-ir.md) |
 | 2026-12-25 | 核对 object → core 的单向函数调用范围，B1 与 B3 遵守同一语言契约。反向调用、类和 C FFI 仍在范围外 | [OP 0028](0028-object-core-boundary.md)（Implemented），[Spec 07](../spec/07-modules.md#跨方言函数调用) |
 | 2026-12-26 | 固定类型容器与受检视图共同保留别名，同次调用冲突在入栈前拒绝，可写集合不变型。实施后替换 OP 0028 的容器复制规则 | [OP 0034](0034-container-contracts.md)（Accepted），[OP 0028](0028-object-core-boundary.md) |
+| 2026-12-30 | 采纳声明式 DSL 词表与层内严格绑定，普通函数沿用词法解析。先让 core 尾随 lambda 与末位位置实参等价 | [OP 0002](0002-dsl-support.md)（Accepted，部分实现），[Design 05](../design/05-macro-system-design.md) |
 
 ## 设计原则（所有提案必须满足）
 

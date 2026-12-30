@@ -99,6 +99,9 @@ def show(n: Int) -> Unit {
 - lambda 必须写显式参数列表；**返回类型可省略**（从体推断，或由期望函数类型
   下推，如 `val f: (Int) -> Int = do(x: Int) { x }`）。匿名 `$0` lambda、泛型
   lambda、默认值/变长参数 lambda 第一切片不支持。
+- [尾随 lambda](04-functions.md#调用与尾随闭包) 占最后一个位置实参。
+  `apply(3) do(n: Int) { n + 1 }` 和 `apply(3, do(n: Int) { n + 1 })` 等价。
+  无参回调可写 `run do() { 42 }`。不支持 `&block` 形参。
 - 期望类型会传播到 `if` 分支、块最后表达式、`match` arm 与调用实参：
   标注、赋值、返回和函数体的期望类型会下推，错误定位到具体分支/实参。
 
@@ -198,7 +201,7 @@ print(match c { Red => "red", Green => "green" })
 | `for x in xs { ... }`、`while c { ... }` | 循环表达式，结果 Unit；循环变量不可变 |
 | `break`、`continue` | 仅循环内；`break value` 显式拒绝 |
 | `a and b`、`a or b` | `Bool, Bool -> Bool` |
-| `f(...)` | 仅位置实参；精确元数；实参类型匹配；被调者可为函数值 |
+| `f(...)`、`f(...) do(x: Int) { ... }` | 仅位置实参；精确元数；实参类型匹配；被调者可为函数值 |
 | `do(x: Int) -> Int { ... }` | 函数值；参数必须标注，返回可省略（推断/期望下推） |
 | `if c { ... } else { ... }` | 条件 Bool；两分支须满足期望类型或能合并为公共类型 |
 | `match e { ... }` | `e` 为 enum/Bool/Int/Float/String/Tuple；arm 为 `pattern (if guard)? => expr`；结果类型为各 arm 的合并 |
@@ -260,6 +263,8 @@ while total > 0 {
   Bool，默认 false。未提供键时元素必须为 Int、Float 或 String。提供键时，
   一元函数须能接受列表元素，结果为上述三种类型之一。依源码顺序求值实参，
   再按输入快照从左到右为每个元素调用一次键函数。升降序都保留同键元素原顺序。
+  例如 `sorted(xs) do(x: Int) { -x }` 把尾随 lambda 绑定到第二个位置 `key`。
+  若还要指定 `reverse`，把键函数写在括号内，例如 `sorted(xs, key=do(x: Int) { -x }, reverse=true)`。
 - `for` 迭代使用快照；循环内写入容器不影响本次迭代（OP 0013）。
 - Dict 写入插入顺序不是语言保证（spec 09）。
 

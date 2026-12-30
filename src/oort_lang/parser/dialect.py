@@ -35,6 +35,9 @@ class DialectFeatures:
     type_checking: bool = False
     #: Whether ADT declarations and `match` are enabled.
     adt: bool = False
+    #: Bind a trailing lambda as the last positional argument, without a
+    #: separate block channel for signatures that accept `&block`.
+    positional_trailing_lambda: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -67,7 +70,9 @@ OORT_CORE = DialectConfig(
     name="oort-core",
     description="Static core with type checking, ADTs, pattern matching and slots.",
     implemented=True,
-    features=DialectFeatures(class_body_vars=True, type_checking=True, adt=True),
+    features=DialectFeatures(
+        class_body_vars=True, type_checking=True, adt=True, positional_trailing_lambda=True
+    ),
 )
 
 DIALECTS: dict[str, DialectConfig] = {config.name: config for config in (OORT_OBJECT, OORT_CORE)}
