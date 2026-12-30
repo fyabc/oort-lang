@@ -59,6 +59,7 @@
 | [0035](0035-object-error-model.md) | 异常传播、显式捕获与跨方言 Result | Accepted（部分实现，F0～F2） |
 | [0036](0036-object-adts.md) | object 的代数数据类型与模式匹配 | Accepted（部分实现，ADT1 预置模式） |
 | [0037](0037-stdlib-namespace.md) | 标准库命名空间与模块来源 | Implemented |
+| [0038](0038-file-metadata.md) | 文件元数据与只读 FileInfo | Implemented |
 
 ## 流程
 
@@ -123,6 +124,7 @@
 | 2026-12-30 | 两种方言长期共享 `try/catch`。只有显式指定 `Fault` 或相应子类才能捕获程序缺陷与契约错误。先验证 object 保护调用 | [OP 0035](0035-object-error-model.md)（Accepted，问号调用仍为候选） |
 | 2026-12-30 | object 枚举字段允许省略标注，动态匹配不要求兜底，未命中产生 `MatchFault`。直接构造泛型 ADT 必须显式标注完整类型 | [OP 0036](0036-object-adts.md)（Accepted，ADT1 承接 OP 0035 的 F2） |
 | 2026-12-30 | 标准库统一使用 `std/`，旧裸名恢复文件查找。调整 [OP 0006](0006-modules-and-imports.md)、[OP 0012](0012-standard-library.md) 和 [OP 0015](0015-minimal-io-and-process.md) 的导入规则 | [OP 0037](0037-stdlib-namespace.md)（Implemented） |
+| 2026-12-30 | `std/io` 增加只读文件快照，查询失败复用保护调用。空路径与内嵌 NUL 统一报告 `io.invalid_path` | [OP 0038](0038-file-metadata.md)（Accepted） |
 
 ## 设计原则（所有提案必须满足）
 

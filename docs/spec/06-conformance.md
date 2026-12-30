@@ -28,7 +28,7 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 | 迭代 | `__iter__` 返回 `(value, valid)` 迭代器；流式 `for`；内置 List/Tuple/Set/Dict/String 的原生 `__iter__`，`Iterator` 类型与手动迭代 |
 | 模块 | `.ort` 文件模块；`import "m" [as x]`、`from "m" import a, b as c`；相对/裸名解析、`-I` 搜索路径、规范路径缓存、急切初始化与循环诊断；模块命名空间只读、导入名可再导出；`std/io` / `std/math` / `std/option` / `std/os` / `std/result` / `std/string` 内置原生模块 |
 | 内建 | `print`、`clock`、`type`、`len`、`range`、`str`、`repr`、`int`、`float`、`bool`；集合助手 `map`、`filter`、`zip`、`enumerate`、`sorted` |
-| 标准库 | 原生模块 `std/io`（UTF-8 整文件读写）、`std/math`（常量/数学函数）、`std/os`（参数、脚本路径、退出码）、`std/option`（预置模式）、`std/result`（保护调用与预置模式）与 `std/string`（切分/连接/大小写/查找/替换/`ord`/`chr`）；仅 `std/` 访问标准库，裸名按文件查找 |
+| 标准库 | 原生模块 [`std/io`](08-stdlib.md#io)（UTF-8 整文件读写、`stat` 与只读 `FileInfo`）、`std/math`（常量/数学函数）、`std/os`（参数、脚本路径、退出码）、`std/option`（预置模式）、`std/result`（保护调用与预置模式）与 `std/string`（切分/连接/大小写/查找/替换/`ord`/`chr`）；仅 `std/` 访问标准库，裸名按文件查找 |
 | object 匹配 | [`match`](08-stdlib.md#result) 读取预置 `Result` 与 `Option`，支持限定名、按名导入、别名、按位置嵌套解包和 `_`。无分支命中抛出 `MatchFault` |
 
 ## 可解析但被拒绝
@@ -170,7 +170,7 @@ DSL 接收者块在类型检查前已展开为带标注的普通 lambda。
   `tests/integration/test_cli.py`、`test_repl.py` 覆盖。
 - 标准库由 `tests/unit/runtime/test_collection_builtins.py`、
   `test_math_string_modules.py`、`test_native_modules.py`、
-  `test_result_module.py`、`test_object_patterns.py`、
+  `test_file_info.py`、`test_result_module.py`、`test_object_patterns.py`、
   `test_host_boundary.py` 与 `examples/05_stdlib/` 覆盖。
 - 迭代协议由 `tests/unit/runtime/test_iterators.py`、`test_control_flow.py`
   与 `examples/06_iterators/` 覆盖。

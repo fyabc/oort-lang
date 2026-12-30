@@ -8,8 +8,10 @@
 
 ### 新增
 
+- `oort-object` 新增 `io.stat(path)`。只读 `FileInfo` 快照提供 `kind` 和 `size_bytes`。
+  查询跟随符号链接，可用 `result.attempt` 处理失败。见 [OP 0038](docs/proposals/0038-file-metadata.md)。
 - `oort-object` 的解释器和字节码 VM 在内部区分文件操作失败、程序错误、导入失败和宿主故障。
-  文件操作失败保留原路径及读写位置，未捕获时沿用原诊断。
+  文件操作失败保留原路径及查询或读写位置，未捕获时沿用原诊断。
 - `oort-object` 新增 `result.attempt do { ... }`，将正常返回值或文件操作失败装入 `Ok` 或 `Err`。
   使用 `from "std/result" import attempt` 可避免占用变量名 `result`。
 - `oort-object` 可用 `match` 解包 `std/result` 和 `std/option` 的预置分支。
@@ -25,6 +27,8 @@
 
 ### 变更与升级
 
+- `io.stat`、`io.read_file` 与 `io.write_file` 对空字符串和含 NUL 的路径统一报告 `io.invalid_path`。
+  查询当前目录请传 `"."`。
 - **破坏性变更**。标准库导入必须带 `std/`。请将原标准库的 `io`、`os`、`math`、`string`
   和开发版的 `result` 改为 `std/io`、`std/os`、`std/math`、`std/string`、`std/result`。
   例如 `import "std/math"` 仍绑定 `math`。旧裸名会查找项目文件，可能加载同名文件。

@@ -155,6 +155,7 @@ REPL 按层次测试，不依赖手动输入：
 | `math` / `string` 模块 | `unit/runtime/test_math_string_modules.py` |
 | `std/` 导入、文件隔离与缓存 | `unit/runtime/test_native_modules.py`、`unit/runtime/test_module_resolution.py` |
 | `io` / `os` / `ord` / `chr` | `unit/runtime/test_io_os_modules.py` |
+| `io.stat`、只读快照、符号链接与无效路径 | `unit/runtime/test_file_info.py`、`unit/runtime/test_runtime_errors.py` |
 | 操作失败、程序错误、导入和宿主故障分类 | `unit/runtime/test_runtime_errors.py` |
 | `result.attempt` 保护范围、结果身份和重新传播 | `unit/runtime/test_result_module.py` |
 | object 预置模式、嵌套解包与可变载荷隔离 | `unit/runtime/test_object_patterns.py` |

@@ -36,6 +36,7 @@ def diagnostic(compiler, source):
 @pytest.mark.parametrize(
     ("call", "operation", "code"),
     [
+        ("io.stat(path)", "io.stat", "io.not_found"),
         ("io.read_file(path)", "io.read_file", "io.not_found"),
         ('io.write_file(path, "x")', "io.write_file", "io.not_found"),
         ("io.read_file(path)", "io.read_file", "io.decode"),
@@ -105,6 +106,59 @@ def test_program_faults_are_not_operation_failures(compiler, expr, error_type):
     assert type(error) is error_type
     assert error.kind is RuntimeErrorKind.FAULT
     assert not isinstance(error, OortOperationError)
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "io.stat()",
+        "io.stat(1)",
+        'io.stat(".", true)',
+        'io.write_file("", false)',
+        'io.stat(".").kind = "file"',
+        'io.stat(".").size_bytes = 0',
+        'io.stat(".").extra = 1',
+    ],
+)
+def test_metadata_faults_escape_attempt(compiler, expr):
+    error = diagnostic(
+        compiler, f'import "std/io"\nimport "std/result"\nresult.attempt do {{ {expr} }}'
+    )
+    assert type(error) is OortTypeError
+
+
+@pytest.mark.parametrize(
+    "exc, expected",
+    [
+        (OSError(errno.EMFILE, "too many files"), OortHostError),
+        (ValueError("unrelated failure"), OortRuntimeError),
+    ],
+)
+def test_stat_does_not_hide_unrelated_failures(compiler, exc, expected):
+    with patch.object(io_module, "_stat", side_effect=exc):
+        error = diagnostic(
+            compiler, 'import "std/io"\nimport "std/result"\nresult.attempt do { io.stat(".") }'
+        )
+    assert type(error) is expected
+
+
+def test_stat_propagates_original_position(compiler, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    error = diagnostic(
+        compiler,
+        """\
+import "std/io"
+import "std/result"
+val checked = result.attempt do {
+    io.stat("./lost.jpg")
+}
+match checked { result.Err(e) => result.propagate(e) }
+""",
+    )
+    assert isinstance(error, OortOperationError)
+    record = error.failure
+    assert (record.code, record.operation, record.path) == ("io.not_found", "io.stat", "./lost.jpg")
+    assert (record.line, record.column) == (4, 5)
 
 
 def test_import_is_not_a_file_operation(compiler):

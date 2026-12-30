@@ -42,8 +42,10 @@
 
 `runtime/stdlib/`：
 
-- `io_module.py` 使用 CONTEXT 模式取得读写位置。参数校验通过后，文件操作按错误类型和系统错误码分类。
-  只有操作失败会产生带只读记录的 `OortOperationError`。
+- `io_module.py` 使用 CONTEXT 模式取得查询和读写位置。`_path` 统一拒绝空串与 NUL。
+  `stat` 将原始字符串交给 `os.stat`，避免 `Path` 去掉末尾分隔符。只从同一次查询提取种类与大小。
+  模块创建时分配 `FileInfo` 的类型，快照只持有包装后的字段，沿用原生对象的写保护。
+  `_file_error` 按错误类型和系统错误码分类。只有操作失败会产生带只读记录的 `OortOperationError`。
 - `math_module.py`：常量与数学函数，HOST 模式，Bool/非数字被拒绝；
 - `os_module.py`：`args`（List 值）、`script`（String/null）与 `exit`
   （HOST 模式，抛 `SystemExit`）；参数来自 `ASTInterpreter.script_args` /

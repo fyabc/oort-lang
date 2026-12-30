@@ -1,0 +1,18 @@
+# 直接传入图片、目录和缺失路径。查询大小无需读取图片内容。
+import "std/io"
+import "std/os"
+import "std/result"
+
+val paths = if len(os.args) == 0 { ["."] } else { os.args }
+for path in paths {
+    match result.attempt do { io.stat(path) } {
+        result.Ok(info) => print(path, info.kind, info.size_bytes)
+        result.Err(e) => {
+            if e.code == "io.not_found" {
+                print(e.path, "missing")
+            } else {
+                result.propagate(e)
+            }
+        }
+    }
+}

@@ -106,14 +106,37 @@ io.write_file("copy.json", text)
 |------|------|
 | `read_file(path)` | 读取整个文件并按 UTF-8 解码，返回 String |
 | `write_file(path, text)` | 以 UTF-8 覆盖写入；父目录必须存在；返回 `null` |
+| `stat(path)` | 查询目标，返回只读的 `FileInfo` 快照。无需读取或解码文件内容 |
 
 - 路径按当前工作目录解析；相对路径与脚本所在目录无关。
 - 路径和写入内容必须为 String，参数不符在访问文件前报 `OortTypeError`。
+- 三个接口先校验实参数量和类型。路径为空字符串或含 NUL 时，在访问文件系统前报告
+  `io.invalid_path`。要查询当前目录请显式传入 `"."`。
 - 文件不存在、权限不足、编解码失败仍在原调用点报 `OortRuntimeError`。即使在
-  `map` 的回调中出错，诊断也指向实际读写处。写入失败不保证原文件内容不变。
+  `map` 的回调中出错，诊断也指向实际查询或读写处。写入失败不保证原文件内容不变。
 - 可以用 [`result.attempt`](#result) 把文件操作失败转为值。未保护的调用仍会中止执行。
   错误分类见 [OP 0035](../proposals/0035-object-error-model.md#23-错误值需要带什么)。
-- 这是整文件、同步 API；没有文件句柄、流式读写或目录操作。
+- 三个接口都同步执行。读写以整个文件为单位，暂不提供文件句柄、流式读写或目录遍历。
+
+### 文件信息快照
+
+```oort
+import "std/io"
+val info = io.stat(".")
+print(info.kind, info.size_bytes)  # directory null
+```
+
+| `FileInfo` 字段 | 取值 |
+| --- | --- |
+| `kind` | `"file"` 表示普通文件，`"directory"` 表示目录，`"other"` 表示其他种类的目标 |
+| `size_bytes` | 普通文件的逻辑字节数，类型为 `Int`，空文件为 0。目录及其他种类返回 `null` |
+
+- 每次调用都重新查询。读取快照不再访问文件系统，后续修改文件不会改变已有快照。
+  不能改写字段或添加新属性，尝试写入会报告 `OortTypeError`。`FileInfo` 不作为构造器导出。
+- `stat` 跟随符号链接。目标不存在时报告 `io.not_found`，无权查询时报告 `io.permission_denied`。
+  查询失败不会返回 `"other"`。系统可能把中间分量为普通文件的情形也报告为路径不存在。
+- 若要读取内容，直接处理 `read_file` 的结果。查询成功不保证后续操作成功。
+  见[查询示例](../examples.md)和 [OP 0038](../proposals/0038-file-metadata.md)。
 
 ## `result`
 
@@ -135,7 +158,7 @@ for path in ["draft.txt", "notes.txt"] {
 - `result.attempt(f)` 同步调用 `f()` 一次。也可以写成 `result.attempt() do { ... }`。
   正常返回的值原样装入 `Ok`。上例读取空文件得到 `Ok("")`，成功写文件得到 `Ok(null)`。
   如果回调已经返回一个 `Err(e)`，外层得到 `Ok(Err(e))`。
-- 只有回调执行期间由 `io` 标记的操作失败才产生 `Err`。错误码为 `io.not_found`、
+- 只有回调执行期间由 `io` 标记的操作失败才产生 `Err`。错误码为 `io.invalid_path`、`io.not_found`、
   `io.permission_denied`、`io.decode`、`io.encode` 或 `io.other`。
   失败会中止本次回调，已发生的写入不会回滚。没有自动重试。
 - 实参求值先于保护。例如 `result.attempt(io.read_file(path))` 会先读文件。

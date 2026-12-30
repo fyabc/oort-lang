@@ -1,21 +1,44 @@
 #! /usr/bin/env python
 
-"""Minimal file I/O native module (UTF-8, whole-file)."""
+"""Synchronous file metadata and whole-file UTF-8 text I/O."""
 
 import errno
+import stat
 from collections.abc import Callable
+from os import stat as _stat
 from pathlib import Path
 
 from ...diagnostics.runtime_errors import OortHostError, OortOperationError, OortRuntimeError
 from ..functions import OortNativeFunction
 from ..native import NativeContext, NativeMode
-from ..objects import OortModule, OortString
+from ..objects import OortModule, OortNativeMixin, OortString, wrap_value
+from ..type_system import OortType
 
 
-def _path(value) -> str:
+class _FileInfo(OortNativeMixin):
+    """A detached snapshot. No path, file handle or lazy filesystem access."""
+
+    def __init__(self, info_type: OortType, kind: str, size_bytes: int | None):
+        super().__init__(info_type)
+        self.fields = {"kind": wrap_value(kind), "size_bytes": wrap_value(size_bytes)}
+
+    def __repr__(self) -> str:
+        return f"FileInfo(kind={self.get('kind')!r}, size_bytes={self.get('size_bytes')!r})"
+
+
+def _path(ctx: NativeContext, operation: str, value) -> str:
     if not isinstance(value, OortString):
         raise TypeError("io functions expect a String path")
-    return value.value
+    path = value.value
+    if not path or "\0" in path:
+        raise OortOperationError(
+            f"{operation} requires a non-empty path without NUL characters, got {path!r}",
+            ctx.position or ctx.interpreter._builtin_position(),
+            code="io.invalid_path",
+            operation=operation,
+            path=path,
+        )
+    return path
 
 
 def _file_error(
@@ -40,7 +63,7 @@ def _file_error(
 def _read_file(ctx: NativeContext, *args):
     if len(args) != 1:
         raise TypeError(f"io.read_file() expects 1 argument, got {len(args)}")
-    name = _path(args[0])
+    name = _path(ctx, "io.read_file", args[0])
     try:
         return Path(name).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -51,9 +74,9 @@ def _write_file(ctx: NativeContext, *args):
     if len(args) != 2:
         raise TypeError(f"io.write_file() expects 2 arguments, got {len(args)}")
     path, text = args
-    name = _path(path)
     if not isinstance(text, OortString):
         raise TypeError("io.write_file() expects a String text")
+    name = _path(ctx, "io.write_file", path)
     try:
         Path(name).write_text(text.value, encoding="utf-8")
     except (OSError, UnicodeEncodeError) as exc:
@@ -69,6 +92,23 @@ _FUNCTIONS: dict[str, Callable] = {
 def build_io_module(interpreter, module_name: str) -> OortModule:
     with interpreter.runtime.activate():
         env = interpreter.create_module_env(module_name)
-        for name, func in _FUNCTIONS.items():
+        info_type = OortType.create_type_object("<io>::FileInfo")
+
+        def file_stat(ctx: NativeContext, *args) -> _FileInfo:
+            if len(args) != 1:
+                raise TypeError(f"io.stat() expects 1 argument, got {len(args)}")
+            path = _path(ctx, "io.stat", args[0])
+            try:
+                # Path(path) would silently discard a trailing separator.
+                info = _stat(path)  # noqa: PTH116
+            except OSError as exc:
+                raise _file_error(ctx, "io.stat", path, exc) from exc
+            if stat.S_ISREG(info.st_mode):
+                return _FileInfo(info_type, "file", info.st_size)
+            if stat.S_ISDIR(info.st_mode):
+                return _FileInfo(info_type, "directory", None)
+            return _FileInfo(info_type, "other", None)
+
+        for name, func in {**_FUNCTIONS, "stat": file_stat}.items():
             env.define(name, OortNativeFunction(func, name=name, mode=NativeMode.CONTEXT))
         return interpreter.new_module(module_name, env)
