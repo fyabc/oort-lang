@@ -183,6 +183,15 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
                 self.input_info,
             )
 
+    def visit_throw_expr(self, node: nodes.ThrowExpr) -> T | None:
+        if self.dialect.features.type_checking:
+            self._unsupported("throw is not supported in oort-core yet.", node)
+        elif node.value is None:
+            self._unsupported("Bare throw requires a catch handler, not supported yet.", node)
+        else:
+            return self.visit_children(node)
+        return None
+
     def visit_return_expr(self, node: nodes.ReturnExpr) -> T | None:
         if self._arm_context and self._current_func is self._arm_context[-1][0]:
             self._unsupported(

@@ -139,6 +139,8 @@ def _format(proto: Proto, pc: int, decoded: Decoded) -> str:
             block = " block" if spec.has_block else ""
             return f"CALL_KW R{decoded.a} pos={spec.positional_count} kws=({keywords}){block}"
         return f"CALL_KW R{decoded.a} <bad spec>"
+    if op is Op.THROW:
+        return f"THROW R{decoded.a}"
     if op is Op.RET:
         return f"RET R{decoded.a}"
     if op is Op.OPEN_ITER:

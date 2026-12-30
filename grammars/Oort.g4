@@ -71,6 +71,7 @@ expressionList
 expression
     : flattenExprList                                                   # OperatorExpr
     | YIELD expression?                                                 # YieldExpr
+    | THROW expression?                                                 # ThrowExpr
     | RETURN expression?                                                # ReturnExpr
     | CONTINUE                                                          # ContinueExpr
     | BREAK expression?                                                 # BreakExpr
@@ -562,6 +563,7 @@ WHILE: 'while';
 BREAK: 'break';
 CONTINUE: 'continue';
 RETURN: 'return';
+THROW: 'throw';
 
 MACRO: 'macro';
 

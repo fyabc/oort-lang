@@ -83,6 +83,11 @@ def build_result_module(interpreter, module_name: str) -> OortModule:
             except OortOperationError as exc:
                 if not isinstance(exc.catchable, OperationFailure):
                     raise
+                if (
+                    type(exc.thrown_value) is OperationErrorValue
+                    and exc.thrown_value.type is error_type
+                ):
+                    return OortADT(result_type, "Err", (exc.thrown_value,))
                 failure = exc.catchable
             else:
                 return OortADT(result_type, "Ok", (value,))

@@ -46,6 +46,7 @@ from .nodes import (
     StoreLocal,
     StoreOuter,
     SuperProxy,
+    Throw,
     TupleItem,
     UnOp,
     Unpack,
@@ -178,6 +179,8 @@ def format_instruction(instruction: Instruction) -> str:
         if instruction.block is not None:
             args.append(f"block=R{instruction.block}")
         return f"CALL R{instruction.dst} R{instruction.callee}({', '.join(args)})"
+    if isinstance(instruction, Throw):
+        return f"THROW R{instruction.src}"
     if isinstance(instruction, Return):
         return f"RET R{instruction.src}"
     if isinstance(instruction, OpenIterator):

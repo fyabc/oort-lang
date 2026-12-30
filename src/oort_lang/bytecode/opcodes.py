@@ -59,6 +59,7 @@ class Op(IntEnum):
     RET = 44
     OPEN_ITER = 45
     ITER_NEXT = 46
+    THROW = 48
 
     NEW_LIST = 50
     NEW_TUPLE = 51
@@ -124,6 +125,7 @@ OP_FORMAT: dict[Op, str] = {
     Op.JUMP_TRUE: _FORMAT_ASBX,
     Op.CALL: _FORMAT_ABC,
     Op.RET: _FORMAT_ABC,
+    Op.THROW: _FORMAT_ABC,
     Op.OPEN_ITER: _FORMAT_ABC,
     Op.ITER_NEXT: _FORMAT_ABC,
     Op.NEW_LIST: _FORMAT_ABC,

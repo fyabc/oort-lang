@@ -46,6 +46,7 @@ from ..hir.nodes import (
     StoreLocal,
     StoreOuter,
     SuperProxy,
+    Throw,
     UnOp,
     Unpack,
 )
@@ -467,6 +468,9 @@ class _ProtoCompiler:
             return
         if isinstance(instruction, Call):
             self._emit_call(instruction, position)
+            return
+        if isinstance(instruction, Throw):
+            self._word(encode_abc(Op.THROW, instruction.src, 0, 0), position)
             return
         if isinstance(instruction, Return):
             self._word(encode_abc(Op.RET, instruction.src, 0, 0), position)

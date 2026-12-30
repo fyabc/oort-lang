@@ -59,6 +59,7 @@ from .nodes import (
     StoreLocal,
     StoreOuter,
     SuperProxy,
+    Throw,
     UnOp,
     Unpack,
     validate_module,
@@ -923,6 +924,18 @@ class HirLowerer:
             return self._lower_call(node)
         if isinstance(node, nodes.Assignment):
             return self._lower_assignment(node)
+        if isinstance(node, nodes.ThrowExpr):
+            if node.value is None:
+                self._reject(node, "bare throw")
+            # An operand can itself transfer control (return, break, continue).
+            # In that case the following instructions are unreachable.
+            value = self._lower_stmt(node.value)
+            if value is None:
+                value = self._const(None, node.position)
+            self._emit(Throw(node.position, value))
+            # Enclosing expressions (including match arms) still need a register
+            # during lowering. Execution never reads it after THROW.
+            return value
         if isinstance(node, nodes.ReturnExpr):
             return self._lower_stmt(node)
         if isinstance(node, nodes.ListLiteral):

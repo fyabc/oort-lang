@@ -237,7 +237,7 @@ def describe(path) {
 ## `errors`
 
 `oort-object` 可以用 `errors.application` 构造只读的应用异常值。构造后可以返回、保存和检查它。
-当前尚未实现 `throw` 或 `try/catch`。例如，读取必需的清单失败时，可以保留操作错误，
+用 [`throw e`](03-statements.md#抛出错误) 才会启动异常传播。例如，读取必需的清单失败时，可以保留操作错误，
 再记录它对出版任务的影响。
 
 ```oort
@@ -262,7 +262,7 @@ match attempt do { io.read_file("manifest.txt") } {
 | `errors.application(detail, message, cause)` | 业务枚举值、说明和直接原因 |
 
 - `message` 必须是 `String`。省略的 `detail`、`cause` 字段读作 `null`。显式传入的 `cause` 必须是
-  `attempt` 捕获的操作错误或已经构造的应用异常。操作错误的 `cause` 也是 `null`，
+  操作错误、已构造的应用异常或 Fault。操作错误和 Fault 的 `cause` 均为 `null`，
   所以可以沿 `cause` 一直读到 `null`。已有错误的字段、位置和上下文保持不变。
 - 新值的 `filename`、`line`、`column` 指向构造调用，行列从 1 开始，无位置时均为 `null`。
   `contexts` 是空元组。操作错误的 `code`、`operation`、`path` 仍由原错误提供。
@@ -274,6 +274,12 @@ match attempt do { io.read_file("manifest.txt") } {
   可以把 `detail` 交回接受该枚举的 core 函数。应用异常本身不跨越方言边界。
 - 构造调用正常返回时，外层 `attempt` 得到 `Ok`。错误的参数或字段赋值报告 `OortTypeError`。
   `result.propagate` 只传播操作错误，即使应用异常的原因是操作错误，也不能传入应用异常。
+
+Fault 由运行时产生，没有公开的构造函数。其只读字段 `code` 和 `message` 说明错误类别与详情，
+`filename`、`line`、`column` 指向最初出错的位置，行列从 1 开始，缺失时为 `null`。
+`contexts` 是空元组。错误码包括 `fault.arithmetic`、`fault.index`、`fault.type`、
+`fault.name`、`fault.attribute`、`fault.match`、`fault.contract` 和通用的 `fault.runtime`。
+脚本尚不能通过 `catch` 取得 Fault，`attempt` 也不会把它装进 `Err`。
 
 ## `os`
 

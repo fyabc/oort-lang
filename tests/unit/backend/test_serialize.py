@@ -9,10 +9,16 @@ from dataclasses import replace
 import pytest
 
 from oort_lang.bytecode import compile_module
+from oort_lang.bytecode.disasm import disassemble_module
 from oort_lang.bytecode.serialize import ObcError, read_obc, write_obc
 from oort_lang.diagnostics.error_handler import CompilerErrorHandler
-from oort_lang.diagnostics.runtime_errors import OortOperationError, OortTypeError
+from oort_lang.diagnostics.runtime_errors import (
+    OortApplicationError,
+    OortOperationError,
+    OortTypeError,
+)
 from oort_lang.hir import lower_module
+from oort_lang.hir.dump import format_module
 from oort_lang.runtime.bytecode_vm import BytecodeVM
 from oort_lang.runtime.interpreter import ASTInterpreter
 from tests.helpers import build_ast, get_compiler
@@ -233,3 +239,28 @@ def test_bad_bytecode_is_not_a_catchable_argument_error():
     with pytest.raises(OortTypeError, match="Invalid import descriptor") as raised:
         _run(broken)
     assert raised.value.catchable is None
+
+
+@pytest.mark.parametrize("strip_positions", [False, True])
+def test_throw_survives_hir_disasm_and_round_trip(tmp_path, strip_positions):
+    hir = lower_module(
+        build_ast('import "std/errors"\nval saved = errors.application("book")\nthrow saved')
+    )
+    assert "THROW R" in format_module(hir)
+    program = compile_module(hir)
+    if strip_positions:
+        program = replace(program, main=replace(program.main, positions=()))
+    path = tmp_path / "throw.obc"
+    write_obc(program, path)
+    read = read_obc(path)
+    assert "THROW R" in disassemble_module(read)
+    with pytest.raises(OortApplicationError) as caught:
+        _run_with_stdlib(read, tmp_path)
+    error = caught.value
+    assert error.msg == "book"
+    if strip_positions:
+        assert error.position is error.throw_site is error.catchable.origin is None
+        assert not error.notes
+    else:
+        assert error.position.start_line == 3
+        assert error.catchable.origin.start_line == 2

@@ -17,6 +17,8 @@ class OortException(Exception):
     # Internal error categories may share an existing user-facing diagnostic.
     diagnostic_name: str | None = None
     contexts: tuple[ErrorContext, ...] = ()
+    # Per-propagation notes never enter the saved value's explicit contexts.
+    notes: tuple[ErrorContext, ...] = ()
 
     def __init__(self, msg: str, position: AbstractSourcePosition | None, recoverable: bool = True):
         self.msg = msg

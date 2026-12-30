@@ -146,6 +146,7 @@ def _guard(
         return OortTypeError.fault(
             f"Boundary guard failed for {label}: expected {expected}, got {_value_kind(value)}.",
             position,
+            code="fault.contract",
         )
 
     if isinstance(expected, AdtType):
@@ -276,6 +277,7 @@ class TypedBoundaryFunction(OortNativeFunction):
                 f"Core function '{self.proto.name}' expects {len(self.expected)} "
                 f"arguments, got {len(arguments)}.",
                 position,
+                code="fault.contract",
             )
         for index, (ty, arg) in enumerate(zip(self.expected, arguments, strict=True)):
             _guard(ty, arg, f"'{self.proto.name}' argument {index}", position, self.origins)

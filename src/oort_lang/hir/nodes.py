@@ -311,6 +311,11 @@ class Return(Instruction):
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class Throw(Instruction):
+    src: int
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class OpenIterator(Instruction):
     dst: int
     iterable: int
@@ -422,7 +427,7 @@ def register_reads(instruction: Instruction) -> tuple[int, ...]:
             *(reg for _, reg in instruction.keywords),
             *((instruction.block,) if instruction.block is not None else ()),
         )
-    if isinstance(instruction, Return):
+    if isinstance(instruction, (Return, Throw)):
         return (instruction.src,)
     if isinstance(instruction, OpenIterator):
         return (instruction.iterable,)

@@ -85,6 +85,9 @@ class ASTVisitor(Generic[T]):
     def visit_yield_expr(self, node) -> T | None:
         return self.visit_children(node)
 
+    def visit_throw_expr(self, node) -> T | None:
+        return self.visit_children(node)
+
     def visit_return_expr(self, node) -> T | None:
         return self.visit_children(node)
 

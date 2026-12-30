@@ -79,6 +79,11 @@ class OortVisitor(ParseTreeVisitor):
         return self.visitChildren(ctx)
 
 
+    # Visit a parse tree produced by OortParser#ThrowExpr.
+    def visitThrowExpr(self, ctx:OortParser.ThrowExprContext):
+        return self.visitChildren(ctx)
+
+
     # Visit a parse tree produced by OortParser#ReturnExpr.
     def visitReturnExpr(self, ctx:OortParser.ReturnExprContext):
         return self.visitChildren(ctx)

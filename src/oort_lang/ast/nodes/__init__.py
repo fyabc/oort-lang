@@ -27,6 +27,7 @@ from .control_flow import (
     ForExpr,
     IfExpr,
     ReturnExpr,
+    ThrowExpr,
     WhileExpr,
     YieldExpr,
 )

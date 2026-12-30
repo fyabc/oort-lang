@@ -75,6 +75,18 @@ class WhileExpr(StmtExpr):
         return visitor.visit_while_expr(self)
 
 
+class ThrowExpr(StmtExpr):
+    def __init__(self, context: ParserRuleContext, value: ASTNode | None):
+        super().__init__(context)
+        self.value = value
+
+    def named_children(self) -> Iterable[tuple[str, ASTNode | None]]:
+        yield "value", self.value
+
+    def _accept(self, visitor: ASTVisitor):
+        return visitor.visit_throw_expr(self)
+
+
 class ReturnExpr(StmtExpr):
     def __init__(self, context: ParserRuleContext, value: ASTNode | None):
         super().__init__(context)

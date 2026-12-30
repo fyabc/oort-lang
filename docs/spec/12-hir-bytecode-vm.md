@@ -55,6 +55,7 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
 | `MakeClosure` | dst, function_index | 捕获当前帧创建闭包（lambda/嵌套函数） |
 | `Call` | dst, callee, args, keywords, block | 调用（位置/关键字/尾随 block 实参） |
 | `Return` | src | 返回 |
+| `Throw` | src | 抛出寄存器中的错误值，无正常后继 |
 | `BuildList` / `BuildTuple` / `BuildSet` | dst, elements | 构造集合 |
 | `BuildDict` | dst, items | 构造字典（key/value 对） |
 | `BuildSlice` | dst, start, stop, step | 构造切片（None 表示缺省） |
@@ -141,8 +142,11 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
 | 加载/存储/定义 | 1–7 | LOAD_K, LOAD_L, STORE_L, LOAD_G, STORE_G, DEF_FUN, MOVE |
 | 二元 | 10–31 | ADD, SUB, MUL, DIV, FLOORDIV, MOD, POW, SHL, SHR, BAND, BOR, BXOR, EQ, NE, LT, LE, GT, GE, IN, NOT_IN, IS, IS_NOT |
 | 一元 | 35–38 | POS, NEG, INVERT, NOT |
-| 控制流/调用/迭代 | 40–47 | JUMP, JUMP_FALSE, JUMP_TRUE, CALL, RET, OPEN_ITER, ITER_NEXT, EXTEND |
+| 控制流/调用/迭代 | 40–48 | JUMP, JUMP_FALSE, JUMP_TRUE, CALL, RET, OPEN_ITER, ITER_NEXT, EXTEND, THROW |
 | 复合 | 50–70 | NEW_LIST, NEW_TUPLE, NEW_SET, NEW_DICT, GET_ITEM, SET_ITEM, BUILD_SLICE, GET_ATTR, SET_ATTR, LOAD_OUTER, STORE_OUTER, MAKE_CLOSURE, BUILD_CLASS, IMPORT, BUILD_ENUM, MATCH, CALL_KW, UNPACK, FRESH, SUPER, REGISTER_EXT |
+
+`THROW=48` 按[抛出错误](03-statements.md#抛出错误)执行。动态 `.obc` 的封装布局不变，
+执行含此指令的程序需要支持它的 Python VM。Rust 动态原型只支持反汇编此指令。
 
 `EXTEND=47`（Ax）为**保留扩展前缀**，VM 中为 no-op。二元符号映射注意否定形式用
 `!` 前缀（`!in`/`!is`，而非 `not in`）。
@@ -162,6 +166,7 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
 | CALL | base | 0 | C=位置实参数；结果写回 base |
 | CALL_KW | base | — | Bx=CallSpec；结果写回 base |
 | RET | src | 0 | 0 |
+| THROW | src | 0 | 0 |
 | OPEN_ITER | dst | iterable | 0 |
 | ITER_NEXT | value_dst | iterator | C=valid 标志寄存器；编码后紧跟 `JUMP_FALSE valid→done` |
 | NEW_LIST/TUPLE/SET | dst | base（元素窗口） | C=元素数（≤255） |

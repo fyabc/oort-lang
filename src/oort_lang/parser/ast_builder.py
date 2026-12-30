@@ -193,6 +193,10 @@ class ASTBuilder(ExpressionParsingMixin, ParameterParsingMixin, OortVisitor):
         value_ctx = ctx.expression()
         return YieldExpr(ctx, None if value_ctx is None else self.visit(value_ctx))
 
+    def visitThrowExpr(self, ctx: OortParser.ThrowExprContext) -> ThrowExpr:
+        value_ctx = ctx.expression()
+        return ThrowExpr(ctx, None if value_ctx is None else self.visit(value_ctx))
+
     def visitReturnExpr(self, ctx: OortParser.ReturnExprContext) -> ReturnExpr:
         value_ctx = ctx.expression()
         return ReturnExpr(ctx, None if value_ctx is None else self.visit(value_ctx))

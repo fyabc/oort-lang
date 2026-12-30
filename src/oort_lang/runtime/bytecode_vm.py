@@ -67,6 +67,7 @@ from .objects import (
     OortSuperProxy,
     OortTuple,
 )
+from .stdlib.errors_module import throw_value
 from .suggestions import name_suggestion
 from .type_system import OortType, SlotDefinition
 
@@ -121,6 +122,10 @@ class OortVMClosure(OortVMInvokable, OortObject):
         self.definition_ext_env = definition_ext_env if definition_ext_env is not None else self.env
         self.defining_type: OortType | None = None
         self._default_closures: dict[int, OortVMClosure] = {}
+
+    @property
+    def name(self) -> str:
+        return self.proto.name
 
     @property
     def is_initializer(self) -> bool:
@@ -940,11 +945,15 @@ class BytecodeVM:
             elif op is Op.CALL:
                 callee = registers[a]
                 positional_values = registers[a + 1 : a + 1 + c]
-                registers[a] = self._call_positional(
-                    callee,
-                    positional_values,
-                    position,
-                )
+                try:
+                    registers[a] = self._call_positional(
+                        callee,
+                        positional_values,
+                        position,
+                    )
+                except OortRuntimeError as error:
+                    error.record_call(position, getattr(callee, "name", None))
+                    raise
                 pc += 1
             elif op is Op.CALL_KW:
                 spec = constants[decoded.bx]
@@ -972,12 +981,18 @@ class BytecodeVM:
                             ArgKind.BLOCK,
                         )
                     )
-                registers[call_base] = self._call(
-                    callee,
-                    evaluated_args,
-                    position,
-                )
+                try:
+                    registers[call_base] = self._call(
+                        callee,
+                        evaluated_args,
+                        position,
+                    )
+                except OortRuntimeError as error:
+                    error.record_call(position, getattr(callee, "name", None))
+                    raise
                 pc += 1
+            elif op is Op.THROW:
+                throw_value(registers[a], position)
             elif op is Op.RET:
                 return registers[a]
             elif op is Op.OPEN_ITER:
@@ -1125,17 +1140,23 @@ class BytecodeVM:
                 try:
                     return OortFloat(lv / rv)
                 except ZeroDivisionError as exc:
-                    raise OortRuntimeError.fault(str(exc), position) from exc
+                    raise OortRuntimeError.fault(
+                        str(exc), position, code="fault.arithmetic"
+                    ) from exc
             if op is Op.FLOORDIV:
                 try:
                     return OortInt(lv // rv)
                 except ZeroDivisionError as exc:
-                    raise OortRuntimeError.fault(str(exc), position) from exc
+                    raise OortRuntimeError.fault(
+                        str(exc), position, code="fault.arithmetic"
+                    ) from exc
             if op is Op.MOD:
                 try:
                     return OortInt(lv % rv)
                 except ZeroDivisionError as exc:
-                    raise OortRuntimeError.fault(str(exc), position) from exc
+                    raise OortRuntimeError.fault(
+                        str(exc), position, code="fault.arithmetic"
+                    ) from exc
             if op is Op.EQ:
                 return OortBool.get_bool_value(lv == rv)
             if op is Op.NE:

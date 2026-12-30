@@ -9,7 +9,7 @@ ifStmt
 forStmt
 whileStmt
 expression              # 表达式语句
-return / break / continue
+return / break / continue / throw expression
 import ...              # 仅模块顶层，见 07-modules.md
 @[ ... ]                # 限 DSL 声明，见 04-functions.md
 ```
@@ -110,6 +110,33 @@ continue
   循环内定义的函数里写 `break` / `continue` 会报错。
 - `break expr` 使 `while` / `for` 表达式返回 `expr`；无 `break` 或裸 `break`
   时循环表达式的值为 `null`。
+
+## 抛出错误
+
+`oort-object` 支持 `throw 表达式`。例如，读取必需的清单失败时，可用原错误说明出版失败的原因。
+
+```oort
+import "std/io"
+import "std/errors"
+from "std/result" import attempt, Ok, Err
+
+match attempt do { io.read_file("manifest.txt") } {
+    Ok(text) => print(len(text))
+    Err(e) => throw errors.application("无法出版", e)
+}
+```
+
+- 操作数只求值一次。求值本身失败时，直接传播该失败。若求值期间已返回或跳出当前路径，就不再抛出。`throw` 没有正常返回值，
+  可以放在 `match` 分支中。若要换行写操作数，在 `throw` 同一行打开括号。
+- 只接受运行时产生的操作错误、[应用异常或 Fault](08-stdlib.md#errors)。
+  字符串、普通枚举、外观相同的对象等都会在 `throw` 处产生类型错误。
+- [`attempt`](08-stdlib.md#result) 只接住操作错误。执行 `throw e` 抛出操作错误时，
+  外层 `attempt` 得到 `Err(e)`，其中仍是原对象。抛出应用异常或 Fault 会穿过 `attempt`，
+  即使其原因是操作错误。正常返回错误值仍得到 `Ok`。
+- 未捕获的应用异常在抛出点报告，另注构造位置和原因链。操作错误和 Fault 保留原始失败位置，
+  另注本次抛出点。多次抛出同一个值时，各次调用路径彼此独立，不会修改 `cause` 或 `contexts`。
+
+目前不支持单独的 `throw`、`try/catch` 或在 `oort-core` 中使用 `throw`。
 
 ## 语句列表与块
 

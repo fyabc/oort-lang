@@ -75,6 +75,10 @@ class OortVMMethod(OortVMInvokable, OortObject):
         self.this = this
         self.target = target
 
+    @property
+    def name(self) -> str | None:
+        return getattr(self.target, "name", None)
+
     def invoke(self, args, position=None):
         return self.target.invoke_as_method(self.this, args, position)
 

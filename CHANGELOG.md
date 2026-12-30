@@ -13,7 +13,7 @@
 - `oort-object` 的解释器和字节码 VM 在内部区分文件操作失败、程序错误、导入失败和宿主故障。
   文件操作失败保留原路径及查询或读写位置，未捕获时沿用原诊断。
   [OP 0035](docs/proposals/0035-object-error-model.md#12-为什么不能直接捕获现有的运行期错误) 进一步区分诊断与可捕获记录，
-  坏字节码和未确认来源的宿主错误不会交给脚本。尚未开放 `throw` 和 `try/catch`。
+  坏字节码和未确认来源的宿主错误不会交给脚本。
 - `oort-object` 新增 `result.attempt do { ... }`，将正常返回值或文件操作失败装入 `Ok` 或 `Err`。
   使用 `from "std/result" import attempt` 可避免占用变量名 `result`。
 - `oort-object` 可用 `match` 解包 `std/result` 和 `std/option` 的预置分支。
@@ -24,7 +24,10 @@
   外层可通过只读元组 `e.contexts` 查看各条说明及位置。未捕获时，诊断按追加顺序显示备注。
 - `oort-object` 新增 [`std/errors`](docs/spec/08-stdlib.md#errors)。
   `errors.application` 可以构造带说明、可选业务枚举和显式原因的只读应用异常值。
-  构造不会中断执行。`throw` 和 `try/catch` 尚未实现。
+  构造不会中断执行。
+- `oort-object` 支持 [`throw e`](docs/spec/03-statements.md#抛出错误)。`throw` 成为关键字，同名标识符需改名。
+  可抛出操作错误、应用异常和运行时提供的只读 Fault。重复抛出保留原始位置，各次调用路径独立。
+  `attempt` 仍只保护操作失败。`try/catch` 与无参数 `throw` 尚未开放。
 - 两种方言支持声明式 DSL 接收者块。用 `@[Dsl(组名)]`、`@[Member]` 和 `@[Builder(入口, 层名)]` 登记操作后，
   可在 `@书 do { ... }` 内省略这些操作的接收者。只有尾随块时可省略空括号。
   编译器会检查错层和同名歧义。

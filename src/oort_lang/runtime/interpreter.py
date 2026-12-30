@@ -61,6 +61,7 @@ from .objects import (
     OortSuperProxy,
     OortTuple,
 )
+from .stdlib.errors_module import throw_value
 from .suggestions import name_suggestion, operator_suggestion
 from .type_system import OortType, Runtime, SlotDefinition
 
@@ -720,7 +721,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         except OortException:
             raise
         except (TypeError, ValueError, LookupError, OverflowError) as e:
-            raise OortRuntimeError.fault(str(e), position) from e
+            raise OortRuntimeError.fault(str(e), position, code="fault.index") from e
         except Exception as e:
             raise OortHostError(str(e), position) from e
 
@@ -750,7 +751,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         except OortException:
             raise
         except (TypeError, ValueError, LookupError, OverflowError) as e:
-            raise OortRuntimeError.fault(str(e), position) from e
+            raise OortRuntimeError.fault(str(e), position, code="fault.index") from e
         except Exception as e:
             raise OortHostError(str(e), position) from e
 
@@ -773,33 +774,38 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             for arg in node.args
         ]
 
-        if isinstance(func, (OortNativeFunction, OortNativeMethod)):
-            # Only core sorted has a statically checked keyword convention.
-            if "sorted_args" in node.metadata:
-                options = {
-                    name: arg.value for name, arg in zip(node.metadata["sorted_args"], evaluated)
-                }
-                if "reverse" in options:
-                    options.setdefault("key", self.runtime.null)
-                values = [options[k] for k in ("items", "key", "reverse") if k in options]
-            elif any(arg.keyword is not None for arg in evaluated):
-                raise OortTypeError.fault(
-                    f"Built-in function {func.name!r} does not accept keyword arguments",
-                    node.position,
-                )
+        try:
+            if isinstance(func, (OortNativeFunction, OortNativeMethod)):
+                # Only core sorted has a statically checked keyword convention.
+                if "sorted_args" in node.metadata:
+                    options = {
+                        name: arg.value
+                        for name, arg in zip(node.metadata["sorted_args"], evaluated)
+                    }
+                    if "reverse" in options:
+                        options.setdefault("key", self.runtime.null)
+                    values = [options[k] for k in ("items", "key", "reverse") if k in options]
+                elif any(arg.keyword is not None for arg in evaluated):
+                    raise OortTypeError.fault(
+                        f"Built-in function {func.name!r} does not accept keyword arguments",
+                        node.position,
+                    )
+                else:
+                    values = [arg.value for arg in evaluated]
+                return self.call_value(func, values, node.position)
+            elif isinstance(func, (OortFunction, OortMethod, OortType)):
+                try:
+                    return func(self, evaluated)
+                except ArgumentBindingError as e:
+                    raise OortTypeError.fault(str(e), node.position) from e
             else:
-                values = [arg.value for arg in evaluated]
-            return self.call_value(func, values, node.position)
-        elif isinstance(func, (OortFunction, OortMethod, OortType)):
-            try:
-                return func(self, evaluated)
-            except ArgumentBindingError as e:
-                raise OortTypeError.fault(str(e), node.position) from e
-        else:
-            assert isinstance(func, OortObject)
-            raise OortTypeError.fault(
-                f"{func.type.name} object is not callable", node.func.position
-            )
+                assert isinstance(func, OortObject)
+                raise OortTypeError.fault(
+                    f"{func.type.name} object is not callable", node.func.position
+                )
+        except OortRuntimeError as error:
+            error.record_call(node.position, getattr(func, "name", None))
+            raise
 
     def _find_operator(
         self,
@@ -842,7 +848,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         except (ArithmeticError, ValueError) as e:
             if not isinstance(method, OortNativeMethod):
                 raise OortHostError(str(e), position) from e
-            raise OortRuntimeError.fault(str(e), position) from e
+            raise OortRuntimeError.fault(str(e), position, code="fault.arithmetic") from e
         except Exception as e:
             raise OortHostError(str(e), position) from e
         return result
@@ -951,6 +957,11 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             return lhs
         else:
             return node.rhs.accept(self)
+
+    def visit_throw_expr(self, node: nodes.ThrowExpr) -> None:
+        if node.value is None:
+            raise UnsupportedSyntax("Bare throw requires a catch handler.", node.position)
+        throw_value(node.value.accept(self), node.position)
 
     def visit_return_expr(self, node: nodes.ReturnExpr) -> None:
         if node.value is None:

@@ -56,6 +56,10 @@ def _paint(text: str, code: str, color: bool) -> str:
     return f"{code}{text}{_RESET}" if color else text
 
 
+def _single_line(text: str) -> str:
+    return text.replace("\r", r"\r").replace("\n", r"\n").replace("\x1b", r"\x1b")
+
+
 def render_diagnostic(
     message: str,
     position: AbstractSourcePosition | None,
@@ -68,6 +72,9 @@ def render_diagnostic(
 ) -> str:
     """Render one diagnostic as a standard multi-line text block."""
 
+    # User-supplied application messages must not inject new diagnostic lines or color.
+    if kind == "ApplicationError":
+        message = _single_line(message)
     label = f"{severity}[{kind}]" if kind else severity
     painted_label = _paint(label, _ERROR if severity == "error" else _WARNING, color)
     if position is None:
@@ -77,7 +84,7 @@ def render_diagnostic(
     # Explicit context belongs to the error even when INFO call traces are hidden.
     lines = [head, *_source_excerpt(position, input_info, color)]
     for entry in contexts:
-        text = entry.message.replace("\r", r"\r").replace("\n", r"\n").replace("\x1b", r"\x1b")
+        text = _single_line(entry.message)
         lines.append(render_note(text, entry.position, input_info, color=color))
     return "\n".join(lines)
 

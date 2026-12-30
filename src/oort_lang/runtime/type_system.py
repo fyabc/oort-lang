@@ -337,6 +337,7 @@ class Runtime:
         self.host: HostBridge = PythonHost()
         with self.activate():
             self.types: TypeSystem = TypeSystem(self)
+            self.fault_type = OortType.create_type_object("<errors>::Fault")
             self.null: OortNull = OortNull()
             self.true: OortBool = OortBool(True)
             self.false: OortBool = OortBool(False)

@@ -63,6 +63,18 @@ def test_file_failure_survives_callback(compiler, tmp_path, caplog, call, operat
         "operation": operation,
         "path": path.as_posix(),
         "contexts": (),
+        "calls": (
+            {
+                "message": "call site of map",
+                "position": {
+                    "filename": "<string>",
+                    "start_line": 3,
+                    "start_column": 0,
+                    "stop_line": 5,
+                    "stop_column": 0,
+                },
+            },
+        ),
         "origin": {
             "filename": "<string>",
             "start_line": 4,
@@ -249,7 +261,9 @@ def test_same_diagnostic_is_not_proof_of_a_program_fault():
     program_error = OortTypeError.fault("same message", None)
     assert diagnostic_only.kind is RuntimeErrorKind.UNCLASSIFIED
     assert diagnostic_only.catchable is None
-    assert program_error.catchable == FaultRecord("OortTypeError", "same message", None)
+    assert program_error.catchable == FaultRecord(
+        "OortTypeError", "same message", None, "fault.type"
+    )
 
 
 @pytest.mark.parametrize("exc", [TypeError, ValueError, ZeroDivisionError, KeyError])

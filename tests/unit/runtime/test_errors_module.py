@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from oort_lang.diagnostics.runtime_errors import OortTypeError
+from oort_lang.diagnostics.runtime_errors import OortApplicationError, OortTypeError
 from oort_lang.driver.compiler import CompilerError
 from tests.helpers import get_compiler
 
@@ -14,14 +14,14 @@ def target(request):
     return request.param
 
 
-def rejected(target, source):
+def rejected(target, source, expected=OortTypeError):
     compiler = get_compiler(["NOT_EXIST", "-t", target])
     handler = compiler.error_handler
     with patch.object(handler, "add", wraps=handler.add) as add, pytest.raises(CompilerError):
         compiler.run_string(source)
     assert add.call_count == 1
     error = add.call_args.args[0]
-    assert type(error) is OortTypeError
+    assert type(error) is expected
     return error
 
 
@@ -152,6 +152,28 @@ def second() -> Issue { Duplicate(2) }
 def brief(issue: Issue) -> String { match issue { Missing(p) => p, Duplicate(_) => "id" } }
 def consume(r: Result[Int, Issue]) -> Int { 1 }
 """
+
+
+def test_throw_retains_business_detail_and_rejects_raw_enum(target, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "book.ort").write_text(_BOOK, encoding="utf-8")
+    source = """\
+import "./book"
+from "std/result" import attempt, Err
+from "std/errors" import application
+val issue = match book.check() { Err(x) => x }
+"""
+    err = rejected(
+        target,
+        source + 'attempt do { throw application(issue, "publish", application("missing")) }',
+        OortApplicationError,
+    )
+    assert err.catchable is err.thrown_value
+    detail = err.catchable.get("detail")
+    assert detail.variant == "Missing"
+    assert detail.values[0].host_value == "draft.md"
+    assert err.catchable.get("cause").message == "missing"
+    assert "throw expects" in rejected(target, source + "throw issue").msg
 
 
 def test_same_named_modules_have_distinct_error_families(target, run_source, tmp_path, monkeypatch):

@@ -1,6 +1,18 @@
-"""Construct immutable application errors without starting an unwind."""
+"""Read-only error values and the shared object throw operation."""
 
-from ...source.source_position import SourceSpan
+from typing import Never
+
+from ...diagnostics.base import ErrorContext
+from ...diagnostics.runtime_errors import (
+    FaultRecord,
+    OortApplicationError,
+    OortOperationError,
+    OortRuntimeError,
+    OortTypeError,
+    RuntimeErrorKind,
+)
+from ...source.source_position import SourcePosition, SourceSpan
+from ..context import get_runtime
 from ..functions import OortNativeFunction
 from ..native import NativeContext, NativeMode, NativeTypeError
 from ..objects import (
@@ -20,6 +32,27 @@ from ..type_system import OortType
 from .result_module import OperationErrorValue
 
 
+class FaultValue(OortNativeMixin):
+    """Only a runtime-produced, detached program fault can be boxed."""
+
+    def __init__(self, failure: FaultRecord):
+        super().__init__(get_runtime().fault_type)
+        self.failure = failure
+        origin = failure.origin
+        self.fields = {
+            "message": OortString(failure.message),
+            "code": OortString(failure.code),
+            "filename": wrap_value(origin.filename if origin else None),
+            "line": wrap_value(origin.start_line if origin else None),
+            "column": wrap_value(origin.start_column + 1 if origin else None),
+            "cause": wrap_value(None),
+            "contexts": OortTuple(()),
+        }
+
+    def __repr__(self) -> str:
+        return f"Fault({self.failure.message!r})"
+
+
 class ApplicationErrorValue(OortNativeMixin):
     """The cause is an already constructed value, never a host exception."""
 
@@ -33,6 +66,8 @@ class ApplicationErrorValue(OortNativeMixin):
     ):
         super().__init__(error_type)
         self.origin = origin
+        self.message = message.value
+        self.cause = cause
         self.fields = {
             "message": message,
             "detail": wrap_value(detail),
@@ -45,6 +80,55 @@ class ApplicationErrorValue(OortNativeMixin):
 
     def __repr__(self) -> str:
         return f"ApplicationError({self.get('message')!r})"
+
+
+def _cause_notes(cause: OortObject | None) -> list[ErrorContext]:
+    # Walk iteratively. An application may wrap a single failure thousands of times.
+    notes = []
+    while isinstance(cause, ApplicationErrorValue):
+        notes.append(ErrorContext(f"caused by ApplicationError: {cause.message}", cause.origin))
+        cause = cause.cause
+    if isinstance(cause, OperationErrorValue):
+        op = cause.failure
+        notes.append(ErrorContext(f"caused by {op.code}: {op.message}", op.origin))
+        notes.extend(op.contexts)
+        notes.extend(op.calls)
+    elif isinstance(cause, FaultValue):
+        fault = cause.failure
+        notes.append(ErrorContext(f"caused by Fault [{fault.code}]: {fault.message}", fault.origin))
+        notes.extend(fault.calls)
+    return notes
+
+
+def throw_value(value: OortObject, position: SourcePosition) -> Never:
+    """Start a fresh propagation. Never re-use a Python exception or its traceback."""
+    site = SourceSpan.capture(position)
+    error: OortRuntimeError
+    if type(value) is ApplicationErrorValue:
+        error = OortApplicationError(value, site)
+        notes = _cause_notes(value.cause)
+        if value.origin is not None and value.origin != site:
+            notes.insert(0, ErrorContext("application error created here", value.origin))
+    elif type(value) is OperationErrorValue:
+        error = OortOperationError(value.failure)
+        notes = list(value.failure.calls)
+    elif type(value) is FaultValue:
+        fault = value.failure
+        error = OortRuntimeError(fault.message, fault.origin)
+        error.kind = RuntimeErrorKind.FAULT
+        error.diagnostic_name = fault.diagnostic
+        error.catchable = fault
+        notes = list(fault.calls)
+    else:
+        raise OortTypeError.fault(
+            "throw expects an operation error, application error or Fault", position
+        )
+    if site is not None and type(value) is not ApplicationErrorValue:
+        notes.append(ErrorContext("thrown here", site))
+    error.thrown_value = value
+    error.throw_site = site
+    error.notes = tuple(notes)
+    raise error
 
 
 def _check_detail(detail: OortADT) -> None:
@@ -83,9 +167,10 @@ def build_errors_module(interpreter, module_name: str) -> OortModule:
             if cause is not None and type(cause) not in (
                 OperationErrorValue,
                 ApplicationErrorValue,
+                FaultValue,
             ):
                 raise NativeTypeError(
-                    "errors.application() cause must be an operation or application error"
+                    "errors.application() cause must be an operation error, application error or Fault"
                 )
             error_type = plain_type
             if detail is not None:
