@@ -24,6 +24,8 @@ class Call(Expression):
         # todo: normalize all type of args (and trailing block) here?
         self.args = [arg for arg in args]
         self.infix = infix
+        # Populated only for a resolved OP 0002 factory call.
+        self.entry_name: str | None = None
 
     def named_children(self) -> Iterable[tuple[str, ASTNode | None]]:
         yield "func", self.func

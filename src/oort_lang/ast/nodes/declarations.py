@@ -68,7 +68,7 @@ class ParameterKind(Enum):
 class Parameter(Declaration):
     def __init__(
         self,
-        context: ParserRuleContext,
+        context: NodeContext,
         name: str,
         type_expr: ASTNode | None,
         kind: ParameterKind = ParameterKind.DEFAULT,

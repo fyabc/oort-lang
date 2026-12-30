@@ -1973,7 +1973,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
 
         if isinstance(node.func, nodes.Name):
             name = node.func.id
-            info = self.lookup(name)
+            info = self.scopes[0].get(name) if node.entry_name else self.lookup(name)
             if info is not None:
                 node.func.metadata["type_obj"] = info.type
                 node.func.metadata["type"] = describe_type(info.type)

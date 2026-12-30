@@ -23,7 +23,7 @@
 | 编号 | 标题 | 状态 |
 |------|------|------|
 | [0001](0001-feature-layers-and-dialects.md) | 特性分层与语言方言（防止 C++ 化） | Accepted |
-| [0002](0002-dsl-support.md) | 嵌入式 DSL 支持 | Accepted（部分实现，L0 为 core 普通尾随 lambda） |
+| [0002](0002-dsl-support.md) | 嵌入式 DSL 支持 | Accepted（部分实现，L2 共享前端） |
 | [0003](0003-grammar-cleanup.md) | 文法清理与语义收紧 | Implemented |
 | [0004](0004-bytecode-vm.md) | 字节码虚拟机（重新实现） | Implemented |
 | [0005](0005-type-system.md) | 类型系统、泛型、ADT 与模式匹配 | Accepted（部分实现） |

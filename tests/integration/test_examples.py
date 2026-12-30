@@ -14,6 +14,7 @@ EXPECTED_OUTPUTS = {
     "00_basic/00_02_lang_directive.ort": "oort-object\n",
     "01_functions/01_01_call_with_block.ort": "Before call\nHello, Oort!\nAfter call\nOort!\n",
     "01_functions/01_02_closure.ort": "1\n2\n3\n",
+    "01_functions/01_04_receiver_blocks.ort": "文集\n第一章\n2\n初稿\n",
     "01_functions/01_03_parameters.ort": (
         "a.example 80 30 () 2 {:}\n"
         "a.example 443 10 () 2 {:}\n"

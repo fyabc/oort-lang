@@ -91,7 +91,8 @@ class ASTBuilder(ExpressionParsingMixin, ParameterParsingMixin, OortVisitor):
     # visitStatement: pass
 
     def visitCompilerAttribute(self, ctx: OortParser.CompilerAttributeContext) -> CompilerAttribute:
-        return CompilerAttribute(ctx)
+        names = [item.getText() for item in ctx.identifier()]
+        return CompilerAttribute(ctx, names[0] if names else "", tuple(names[1:]))
 
     def visitVariableDecl(self, ctx: OortParser.VariableDeclContext):
         expression_list = ctx.expressionList()
@@ -135,13 +136,23 @@ class ASTBuilder(ExpressionParsingMixin, ParameterParsingMixin, OortVisitor):
 
     def visitNameImportStmt(self, ctx: OortParser.NameImportStmtContext) -> ImportFromStmt:
         names = {}
+        entries = []
         for entry_ctx in ctx.importAliasEntry():
             src, dst = self.parseImportAliasEntry(entry_ctx)
-            names[src] = dst
+            if dst and bool(entry_ctx.srcAt) != bool(entry_ctx.dstAt):
+                raise OortSyntaxError(
+                    "Entry aliases require '@' on both names.",
+                    SourcePosition.from_context(entry_ctx),
+                )
+            if entry_ctx.srcAt:
+                entries.append((src, dst or src))
+            else:
+                names[src] = dst
         return ImportFromStmt(
             ctx,
             module_path=parse_string_literal(ctx.STRING_LITERAL()),
             names=names,
+            entries=tuple(entries),
         )
 
     def parseImportAliasEntry(

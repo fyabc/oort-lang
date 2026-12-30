@@ -29,7 +29,7 @@ class FunctionResolverMixin(ASTVisitor):
     _current_decl: OutsideDeclType
     _current_class: nodes.ClassDef | None
     _current_loop: nodes.ASTNode | None
-    _unsupported: Callable[[str, nodes.ASTNode], None]
+    _unsupported: Callable[[str, nodes.ASTNode], object]
 
     # Implemented by ScopeResolverMixin, which comes first in the analyzer MRO.
     def begin_scope(self, function: nodes.FunctionDef | None = None):

@@ -17,6 +17,7 @@ from ..diagnostics import OortException, OortSyntaxError, OortSyntaxWarning, Typ
 from ..diagnostics.error_handler import CompilerErrorHandler
 from ..diagnostics.error_listener import OortErrorListener
 from ..diagnostics.runtime_errors import OortImportError
+from ..diagnostics.syntax_errors import UnsupportedSyntax
 from ..parser.ast_builder import ASTBuilder, ASTNode
 from ..parser.dialect import (
     DEFAULT_DIALECT,
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
     from ..runtime.bytecode_vm import BytecodeVM
     from ..runtime.environment import Environment
     from ..runtime.objects import OortObject
+    from ..semantics.dsl import Entry as DslEntry
 
 
 class CompilerError(Exception):
@@ -88,6 +90,7 @@ class CompiledUnit:
     dialect: DialectConfig
     exports: tuple[tuple[str, Type], ...] = ()
     type_exports: tuple[tuple[str, Type | AdtTemplate], ...] = ()
+    dsl_entries: dict[str, DslEntry] = dataclasses.field(default_factory=dict)
 
 
 class Compiler:
@@ -105,11 +108,14 @@ class Compiler:
         self._entry_dir: Path | None = None
         self._entry_path: Path | None = None
         self._unit_cache: dict[Path, CompiledUnit] = {}
-        self._core_compile_stack: list[Path] = []
+        self._compile_stack: list[Path] = []
 
     def _run_input(self, input_info: InputInfo) -> Any:
         """Run a single input."""
 
+        # An entry's vocabulary depends on the declarations in all its layers.
+        # Share resolved modules within a run, never across edits between runs.
+        self._unit_cache.clear()
         self.error_handler.register_input(input_info)
         self._entry_dir = input_info.module_dir
         self._entry_path = input_info.module_path
@@ -394,7 +400,7 @@ class Compiler:
         type_exports: tuple[tuple[str, Type | AdtTemplate], ...] = tuple(
             getattr(analyzer, "type_exports", ())
         )
-        unit = CompiledUnit(ast, dialect, exports, type_exports)
+        unit = CompiledUnit(ast, dialect, exports, type_exports, analyzer.dsl.exports)
         if path is not None:
             self._unit_cache[path] = unit
         return unit
@@ -814,6 +820,7 @@ class Compiler:
             input_info,
             dialect,
             module_resolver=resolver,
+            dsl_resolver=lambda spec, pos: self._resolve_dsl_module(spec, input_info, pos),
             explanation=self.explanation,
         )
 
@@ -827,6 +834,35 @@ class Compiler:
         if spec in NATIVE_MODULE_NAMES:
             return CoreModuleInfo(name=spec, dialect_name="native", exports=())
 
+        unit = self._compile_dependency(spec, importer_dir, position)
+        if unit is None:
+            return None
+        return CoreModuleInfo(
+            name=spec,
+            dialect_name=unit.dialect.name,
+            exports=unit.exports,
+            type_exports=unit.type_exports,
+        )
+
+    def _resolve_dsl_module(
+        self, spec: str, importer: InputInfo, position: SourcePosition
+    ) -> dict[str, DslEntry] | None:
+        if spec in NATIVE_MODULE_NAMES:
+            return {}
+        unit = self._compile_dependency(spec, importer.module_dir, position)
+        if unit is None:
+            return None
+        if unit.dialect.features.type_checking:
+            self.error_handler.add(
+                UnsupportedSyntax("Cross-dialect DSL entries are not supported.", position),
+                importer,
+            )
+            return None
+        return unit.dsl_entries
+
+    def _compile_dependency(
+        self, spec: str, importer_dir: Path, position: SourcePosition
+    ) -> CompiledUnit | None:
         entry_dir = self._entry_dir or importer_dir
         try:
             path = resolve_module_path(
@@ -840,29 +876,20 @@ class Compiler:
             self._add_import_diagnostic(error.msg, position)
             return None
 
-        if path in self._core_compile_stack:
+        if path in self._compile_stack:
             chain_paths = [
-                item
-                for item in [self._entry_path, *self._core_compile_stack, path]
-                if item is not None
+                item for item in [self._entry_path, *self._compile_stack, path] if item is not None
             ]
             chain = " -> ".join(item.name for item in chain_paths)
             self._add_import_diagnostic(f"Circular import detected: {chain}.", position)
             return None
 
-        self._core_compile_stack.append(path)
+        self._compile_stack.append(path)
         try:
             unit = self.compile_unit_details(FileInputInfo(path))
         finally:
-            self._core_compile_stack.pop()
-        if unit is None:
-            return None
-        return CoreModuleInfo(
-            name=spec,
-            dialect_name=unit.dialect.name,
-            exports=unit.exports,
-            type_exports=unit.type_exports,
-        )
+            self._compile_stack.pop()
+        return unit
 
     def _add_import_diagnostic(self, message: str, position: SourcePosition) -> None:
         input_info = self.error_handler.input_info_for(position)

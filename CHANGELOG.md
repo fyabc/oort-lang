@@ -8,6 +8,10 @@
 
 ### 新增
 
+- 两种方言支持声明式 DSL 接收者块。用 `@[Dsl(组名)]`、`@[Member]` 和 `@[Builder(入口, 层名)]` 登记操作后，
+  可在 `@书 do { ... }` 内省略这些操作的接收者。只有尾随块时可省略空括号。
+  编译器会检查错层和同名歧义。
+  object 支持跨模块导入入口，core 暂限本模块。见 [OP 0002](docs/proposals/0002-dsl-support.md)。
 - `oort-core` 支持将最后一个 lambda 写在调用括号后，例如
   `sorted(xs) do(x: Int) { -x }`。仅传回调时可写 `run do() { 42 }`。
   参数仍须显式标注，`oort-object` 的 `&block` 绑定规则保持不变。

@@ -13,6 +13,7 @@ from ..parser.names import anonymous_param_index
 from ..source.input_info import InputInfo
 from ..source.source_position import SourcePosition
 from .decl import OutsideDeclType
+from .dsl import DslFrontend, Resolver
 from .functions import FunctionResolverMixin
 from .resolution import ScopeResolverMixin
 
@@ -35,10 +36,12 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
         error_handler: CompilerErrorHandler,
         input_info: InputInfo,
         dialect: DialectConfig = DEFAULT_DIALECT,
+        dsl_resolver: Resolver | None = None,
     ):
         self.error_handler = error_handler
         self.input_info = input_info
         self.dialect = dialect
+        self.dsl = DslFrontend(dialect.features.type_checking, self._unsupported, dsl_resolver)
 
         # All scopes (except <global>)
         self.scopes = []
@@ -52,6 +55,7 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
         return node.accept(self)
 
     def visit_module(self, node: nodes.ModuleNode) -> T | None:
+        self.dsl.prepare(node)
         # Skip extra scope for `body`.
         return self.visit_children(node.body)
 
@@ -71,8 +75,10 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
         for decl_target in node.decl_targets:
             self.define(decl_target.name)
 
-    def _unsupported(self, message: str, node: nodes.ASTNode):
-        self.error_handler.add(UnsupportedSyntax(message, node.position), self.input_info)
+    def _unsupported(self, message: str, node: nodes.ASTNode) -> UnsupportedSyntax:
+        error = UnsupportedSyntax(message, node.position)
+        self.error_handler.add(error, self.input_info)
+        return error
 
     def visit_import_stmt(self, node: nodes.ImportStmt) -> T | None:
         self._check_import_location(node)
@@ -89,12 +95,20 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
             )
 
     def visit_compiler_attribute(self, node: nodes.CompilerAttribute) -> T | None:
-        self._unsupported("Compiler attributes are not implemented yet.", node)
+        self._unsupported(
+            "Compiler attributes require a top-level DSL declaration or a method in a DSL class.",
+            node,
+        )
 
     def visit_macro_def(self, node: nodes.MacroDef) -> T | None:
         self._unsupported("The macro system is not implemented yet.", node)
 
     def visit_macro_call(self, node: nodes.MacroCall) -> T | None:
+        if node.name in self.dsl.entries:
+            self._unsupported(
+                f"DSL entry '@{node.name}' requires a trailing 'do {{ ... }}' block.", node
+            )
+            return None
         self._unsupported("The macro system is not implemented yet.", node)
 
     def visit_yield_expr(self, node: nodes.YieldExpr) -> T | None:
@@ -104,6 +118,7 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
         self._unsupported("Async/await is not implemented yet.", node)
 
     def visit_call(self, node: nodes.Call) -> T | None:
+        self.dsl.expand(node, self.scopes)
         # Normalize before argument ordering and type checking (including
         # expected-type generic calls). Keep the lambda and its source span.
         if self.dialect.features.positional_trailing_lambda and node.args:
@@ -133,7 +148,9 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
                     )
                 seen_keywords.add(arg.keyword)
             arg.accept(self)
-        node.func.accept(self)
+        # An entry's factory already has a definition-site global binding.
+        if node.entry_name is None:
+            node.func.accept(self)
 
     def visit_assignment(self, node: nodes.Assignment) -> T | None:
         node.rhs.accept(self)
@@ -192,6 +209,9 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
             node.value.accept(self)
 
     def visit_implicit_super_expr(self, node: nodes.ImplicitSuperExpr) -> T | None:
+        if self.dsl.receiver(self.scopes, explicit=True):
+            self._unsupported("'super' is not available in a DSL receiver block.", node)
+            return None
         binding = self.resolve_local(node, "this")
         if binding.is_global:
             self.error_handler.add(
@@ -339,6 +359,10 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
         self._current_loop = prev_loop
 
     def visit_name(self, node: nodes.Name) -> T | None:
+        if node.id == "this":
+            receiver = self.dsl.receiver(self.scopes, explicit=True)
+            if receiver:
+                node.id = receiver.parameter
         if self.scopes:
             entry = self.scopes[-1].get(node.id, None)
             if entry and entry.is_ready is False:

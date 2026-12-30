@@ -18,6 +18,7 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 | 类别 | 特性 |
 |------|------|
 | 方言 | 首行 `#lang oort-object`（可选，缺省即此方言）与 `#lang oort-core` 薄探针；未知/未实现方言与错位声明显式报错 |
+| [DSL 接收者块](04-functions.md#dsl-接收者块) | 两方言支持本模块的有限声明、入口展开、错层及歧义检查。object 还支持按名导入 object 入口 |
 | 字面量 | 整数、浮点、字符串（含 `r`、三引号）、布尔、`null`、List/Tuple/Dict/Set、切片 |
 | 表达式 | 全部内建运算符、运算符重载（`def operator "<sym>"`、`"[]"`/`"[]="`）、位运算高于比较、比较非结合、`Bool` 与 `Int` 严格区分（含嵌套容器）、容器递归值相等、Dict/Set 键相等、List/Tuple 字典序与 Set 子集比较（Dict 无排序）、`and`/`or` 短路、属性与 `on_missing` fallback、下标、调用、尾随 lambda、块、`if`/`while`/`for` 表达式、行首 `.` 方法链续行 |
 | 语句 | `var`/`val`（含多目标解包）、赋值（含 `//=` 等增强赋值、元组交换）、`if`/`elif`/`else`、`while`、`for`、`return`、`break expr`、`continue` |
@@ -49,7 +50,9 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 | 不可作键的 ADT | `enum L { L(xs: List[Int]) }` 作 `Set` 元素 | Set elements/Dict keys must be ... key types |
 | 非穷尽 | 缺少嵌套构造器/字面量/元组组合 | Match is not exhaustive; missing: <witness>. |
 | 非 core 的 enum/match | `oort-object` 中的 `enum` / `match` | Enums are only supported in oort-core yet. / match is only supported in oort-core yet. |
-| 编译器属性 | `@[]` | Compiler attributes are not implemented yet. |
+| 无效编译器属性 | `@[]`、未识别的属性、连续标记、没有目标的属性 | Compiler attributes ... |
+| core 跨模块入口 | `from "./lib" import @book` | Cross-module DSL entries are not supported on this path yet. |
+| object 导入 core 入口 | 从 core 模块导入 `@book` | Cross-dialect DSL entries are not supported. |
 | 格式化字符串 | `f"..."` | Formatted string literals are not implemented yet. |
 | 字典展开 | `{: **d :}` | Dictionary unpacking is not supported yet. |
 | 多级接收者 | `def A.B.f ...` | Extension methods must name exactly one receiver type ('def C.f'). |
@@ -92,7 +95,8 @@ typed 后端支持同模块泛型函数的直接调用，尚不支持导入泛�
 `sorted` 的 `key`、`reverse` 选项。仍拒绝依赖模块顶层变量、跨 object→core
 边界的类和接口、通用命名参数、Tuple 动态切片端点或步长，以及自定义比较器。
 参见 [typed 字节码](14-typed-bytecode.md)。core 仍拒绝 `&block` 形参、
-无显式参数列表的 lambda、未标注的 lambda 形参及跟在关键字实参之后的尾随 lambda。
+无显式参数列表的普通 lambda、未标注的 lambda 形参及跟在关键字实参之后的尾随 lambda。
+DSL 接收者块在类型检查前已展开为带标注的普通 lambda。
 
 两处已知的实现限制会拒绝本应可接受的程序。
 

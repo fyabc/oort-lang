@@ -263,7 +263,7 @@ class ExpressionParsingMixin(OortVisitor):
 
         return Call(ctx, func_node, arg_list_nodes)
 
-    def visitMacroCallExpr(self, ctx: OortParser.MacroCallExprContext) -> MacroCall:
+    def visitMacroCallExpr(self, ctx: OortParser.MacroCallExprContext) -> MacroCall | Call:
         name = self.parseMacroCallName(ctx.macroCallName())
         arg_list_nodes = []
         arg_list_ctx = ctx.argumentList()
@@ -280,6 +280,8 @@ class ExpressionParsingMixin(OortVisitor):
                 kind=ArgumentKind.BLOCK,
             )
             arg_list_nodes.append(trailing_block_arg)
+            # An explicit entry has a separate namespace until pass 1 resolves it.
+            return Call(ctx, Name(ctx.macroCallName(), "@" + name), arg_list_nodes)
         return MacroCall(ctx, name, arg_list_nodes)
 
     def visitBlockExpr(self, ctx: OortParser.BlockExprContext) -> BlockExpr:

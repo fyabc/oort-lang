@@ -11,7 +11,7 @@ whileStmt
 expression              # 表达式语句
 return / break / continue
 import ...              # 仅模块顶层，见 07-modules.md
-@[ ... ]                # 编译器属性，未实现
+@[ ... ]                # 限 DSL 声明，见 04-functions.md
 ```
 
 赋值不是表达式，不能出现在要求值的位置。

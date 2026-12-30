@@ -16,12 +16,9 @@ statement
     | expression
     ;
 
-/*
-    Compiler attribute.
-    TODO: Design syntax.
-*/
+// Finite DSL declarations (OP 0002). No expressions or macro execution.
 compilerAttribute
-    : AT_LBK RBK
+    : AT_LBK (identifier (LPA identifier (COMMA identifier)* RPA)?)? RBK
     ;
 
 /*
@@ -51,7 +48,7 @@ importStmt
     ;
 
 importAliasEntry
-    : src=identifier (AS dst=identifier)?
+    : srcAt=AT? src=identifier (AS dstAt=AT? dst=identifier)?
     ;
 
 /*
@@ -109,7 +106,7 @@ atomExpr
     | atomExpr LBK subscriptArgumentList RBK                            # SubscriptExpr
     | atomExpr LPA argumentList RPA lambdaDef?                          # FunctionCallExpr
     | atomExpr lambdaDef                                                # FunctionCallExpr
-    | macroCallName LPA argumentList RPA lambdaDef?                     # MacroCallExpr
+    | macroCallName (LPA argumentList RPA lambdaDef? | lambdaDef)        # MacroCallExpr
     | classDef                                                          # ClassDefExpr
     | enumDecl                                                          # EnumDefExpr
     | interfaceDef                                                      # InterfaceDefExpr

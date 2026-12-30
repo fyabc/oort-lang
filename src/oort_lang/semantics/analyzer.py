@@ -14,6 +14,7 @@ from ..parser.dialect import DialectConfig
 from ..source.input_info import InputInfo
 from .core.checker import CoreTypeChecker, ModuleResolver
 from .core.explain import TypeExplanation
+from .dsl import DslFrontend, Resolver
 from .pass1 import Pass1Analyzer
 
 if TYPE_CHECKING:
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
 
 
 class SemanticAnalyzer(Protocol):
+    dsl: DslFrontend
+
     def parse(self, node: nodes.ASTNode) -> object: ...
 
 
@@ -36,6 +39,7 @@ class CoreAnalyzer:
         explanation: TypeExplanation | None = None,
     ):
         self.pass1: Pass1Analyzer = Pass1Analyzer(error_handler, input_info, dialect=dialect)
+        self.dsl = self.pass1.dsl
         self.checker = CoreTypeChecker(
             error_handler,
             input_info,
@@ -64,6 +68,7 @@ def create_semantic_analyzer(
     dialect: DialectConfig,
     module_resolver: ModuleResolver | None = None,
     explanation: TypeExplanation | None = None,
+    dsl_resolver: Resolver | None = None,
 ) -> SemanticAnalyzer:
     if dialect.features.type_checking:
         return CoreAnalyzer(
@@ -73,4 +78,4 @@ def create_semantic_analyzer(
             module_resolver=module_resolver,
             explanation=explanation,
         )
-    return Pass1Analyzer(error_handler, input_info, dialect=dialect)
+    return Pass1Analyzer(error_handler, input_info, dialect=dialect, dsl_resolver=dsl_resolver)

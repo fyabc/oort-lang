@@ -96,7 +96,8 @@ def show(n: Int) -> Unit {
 - 多参数函数**不会自动柯里化**；手动柯里化用返回 lambda：
   `do(a: Int) -> Int -> Int { do(b: Int) -> Int { a + b } }`。
   函数值链式调用 `add(1)(2)` 可用。
-- lambda 必须写显式参数列表；**返回类型可省略**（从体推断，或由期望函数类型
+- [DSL 接收者块](04-functions.md#dsl-接收者块)由共享前端补入有类型的接收者参数，限本模块。
+- 普通 lambda 必须写显式参数列表；**返回类型可省略**（从体推断，或由期望函数类型
   下推，如 `val f: (Int) -> Int = do(x: Int) { x }`）。匿名 `$0` lambda、泛型
   lambda、默认值/变长参数 lambda 第一切片不支持。
 - [尾随 lambda](04-functions.md#调用与尾随闭包) 占最后一个位置实参。

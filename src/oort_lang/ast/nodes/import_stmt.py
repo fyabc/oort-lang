@@ -4,7 +4,7 @@
 from antlr4 import ParserRuleContext
 
 from ..ast_visitor import ASTVisitor
-from .base import ASTNode
+from .base import ASTNode, NodeContext
 
 
 class ImportStmt(ASTNode):
@@ -30,13 +30,15 @@ class ImportStmt(ASTNode):
 class ImportFromStmt(ASTNode):
     def __init__(
         self,
-        context: ParserRuleContext,
+        context: NodeContext,
         module_path: str,
         names: dict[str, str | None],
+        entries: tuple[tuple[str, str], ...] = (),
     ):
         super().__init__(context)
         self.module_path = module_path
         self.names = {k: v for k, v in names.items()}
+        self.entries = entries
 
     def _accept(self, visitor: ASTVisitor):
         return visitor.visit_import_from_stmt(self)
@@ -45,4 +47,6 @@ class ImportFromStmt(ASTNode):
         entries = ", ".join(
             src if dst is None else f"{src} as {dst}" for src, dst in self.names.items()
         )
-        return f"module_path={self.module_path!r}, names=[{entries}]"
+        items = [entries] if entries else []
+        items.extend(f"@{src} as @{dst}" for src, dst in self.entries)
+        return f"module_path={self.module_path!r}, names=[{', '.join(items)}]"

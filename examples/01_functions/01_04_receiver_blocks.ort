@@ -1,0 +1,34 @@
+#lang oort-object
+# 只有显式入口和登记的子块才开启接收者。
+@[Dsl(出版)]
+class 书稿 {
+    @[Member]
+    def 书名(名称) { print(名称) }
+
+    @[Member(章节稿)]
+    def 章节(标题, &block) {
+        print(标题)
+        block(章节稿())
+    }
+}
+
+@[Dsl(出版)]
+class 章节稿 {
+    @[Member]
+    def 段落(文字) { print(文字) }
+}
+
+@[Builder(书, 书稿)]
+def 创建书(&block) { block(书稿()) }
+
+def 整理(原稿) { 原稿 + "稿" }
+
+@书 do {
+    书名("文集")
+    章节("第一章") do {
+        val 正文 = 整理("初")
+        print(len(正文))
+        段落(正文)
+        # 在这里调用书名("...") 会报错，书名属于书稿。
+    }
+}
