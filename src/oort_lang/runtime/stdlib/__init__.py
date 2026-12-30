@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from .io_module import build_io_module
 from .math_module import build_math_module
 from .os_module import build_os_module
+from .result_module import build_result_module
 from .string_module import build_string_module
 
 if TYPE_CHECKING:
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
     NativeModuleFactory = Callable[[], OortModule]
 
 
-NATIVE_MODULE_NAMES = frozenset({"io", "math", "os", "string"})
+NATIVE_MODULE_NAMES = frozenset({"io", "math", "os", "result", "string"})
 
 
 def native_module_factories(
@@ -31,5 +32,6 @@ def native_module_factories(
         "io": lambda: build_io_module(interpreter),
         "math": lambda: build_math_module(interpreter),
         "os": lambda: build_os_module(interpreter),
+        "result": lambda: build_result_module(interpreter),
         "string": lambda: build_string_module(interpreter),
     }

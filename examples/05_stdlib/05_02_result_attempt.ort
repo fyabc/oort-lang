@@ -1,0 +1,12 @@
+# 逐个检查文本文件是否非空。不给路径时检查脚本自身。
+# 试试传入 README.md missing.txt CHANGELOG.md，第二份读取失败也会检查第三份。
+
+import "io"
+import "os"
+import "result"
+
+val paths = if len(os.args) == 0 { [os.script] } else { os.args }
+for path in paths {
+    val checked = result.attempt do { len(io.read_file(path)) > 0 }
+    print(checked)
+}

@@ -156,6 +156,7 @@ REPL 按层次测试，不依赖手动输入：
 | 原生标准库导入 | `unit/runtime/test_native_modules.py` |
 | `io` / `os` / `ord` / `chr` | `unit/runtime/test_io_os_modules.py` |
 | 操作失败、程序错误、导入和宿主故障分类 | `unit/runtime/test_runtime_errors.py` |
+| `result.attempt` 保护范围、结果身份和重新传播 | `unit/runtime/test_result_module.py` |
 | 模块路径解析 | `unit/runtime/test_module_resolution.py` |
 | 模块加载/缓存/循环 | `unit/runtime/test_modules.py` |
 | 类与继承 | `unit/runtime/test_classes.py` |

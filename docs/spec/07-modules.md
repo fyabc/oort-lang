@@ -62,7 +62,7 @@ core 暂只支持本模块入口，跨方言入口导入也会被拒绝。
 | 写法 | 解析方式 |
 |------|----------|
 | `./x`、`../x` | 相对**当前模块**所在目录 |
-| `io`、`math`、`os`、`string` | 内置原生标准库模块（优先于同名文件） |
+| `io`、`math`、`os`、`result`、`string` | 内置原生标准库模块（优先于同名文件） |
 | `x`、`lib/x` | 依次在项目根、`--module-path` 目录中查找 |
 | `x.ort` | 保留扩展名；省略扩展名时自动补 `.ort` |
 
@@ -70,7 +70,7 @@ core 暂只支持本模块入口，跨方言入口导入也会被拒绝。
 
 - 裸模块名不会在当前导入者目录中隐式查找；需要导入者相对路径时显式写
   `./` 或 `../`。
-- `io` / `math` / `os` / `string` 是运行时内部的原生标准库名称（见
+- `io` / `math` / `os` / `result` / `string` 是运行时内部的原生标准库名称（见
   [08-stdlib.md](08-stdlib.md)）；`import "./math"` 仍可加载本地文件。
   这不是用户可用的宿主模块/FFI 机制。
 - 其他扩展名（如 `x.py`）会被拒绝：模块路径只接受 `.ort` 或省略扩展名。
@@ -107,7 +107,7 @@ oort --module-path ./libs main.ort
   读取，支持 `import "m"` / `from "m" import ...` 与再导出。详见
   [11-core-probe.md](11-core-probe.md)。
 - `oort-object` 可以导入 `oort-core` 的导出函数，反向导入被拒绝。
-- 原生模块（`io`/`math`/`os`/`string`）仍只对 `oort-object` 可用；
+- 原生模块（`io`/`math`/`os`/`result`/`string`）仍只对 `oort-object` 可用；
   core 导入 native 模块会报错。
 
 ### 跨方言函数调用
@@ -147,7 +147,7 @@ oort --module-path ./libs main.ort
 ## 非目标（本版）
 
 - 导入 Python/C 等宿主模块；未来通过独立提案的 `foreign` / 宿主边界提供。
-  标准库的 `io` / `math` / `os` / `string` 是运行时内部的原生模块，不是用户
+  标准库的 `io` / `math` / `os` / `result` / `string` 是运行时内部的原生模块，不是用户
   可加载的宿主模块。
 - 目录包与包清单（`__init__.ort`、`oort.toml` 等）。
 - `import lazy` 惰性导入（设计笔记 06 的后续方向，文法尚未提供）。

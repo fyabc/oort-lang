@@ -21,7 +21,7 @@
 | [04-functions.md](04-functions.md) | 函数、lambda、闭包、尾随闭包 |
 | [05-classes.md](05-classes.md) | 类、继承、元类、`this` / `super` |
 | [07-modules.md](07-modules.md) | 模块身份、导入语法、路径解析、缓存与循环诊断 |
-| [08-stdlib.md](08-stdlib.md) | 集合助手、`math` / `string` 原生模块 |
+| [08-stdlib.md](08-stdlib.md) | 集合助手、文件与进程、保护调用、数学和字符串 |
 | [09-iterators.md](09-iterators.md) | `__iter__` 协议、流式 `for`、内置迭代器 |
 | [10-extensions.md](10-extensions.md) | 扩展方法/运算符、作用域、导入、`super` |
 | [11-core-probe.md](11-core-probe.md) | `oort-core` 薄探针：Int/Float/Bool/String、集合/循环、静态类/槽、单继承与静态接口、跨模块类型、泛型函数、Unit、单态/泛型 ADT、内建 `Option`/`Result`、完整模式匹配、拒绝清单 |

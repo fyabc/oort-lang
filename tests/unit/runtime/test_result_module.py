@@ -1,0 +1,324 @@
+"""Protected object calls, with independent expectations for both execution paths."""
+
+import errno
+from unittest.mock import patch
+
+import pytest
+
+from oort_lang.diagnostics.runtime_errors import (
+    OortHostError,
+    OortOperationError,
+    OortRuntimeError,
+    OortTypeError,
+)
+from oort_lang.driver.compiler import CompilerError
+from oort_lang.runtime import stdlib
+from oort_lang.runtime.functions import OortNativeFunction
+from oort_lang.runtime.native import NativeMode
+from oort_lang.runtime.objects import OortADT
+from oort_lang.runtime.stdlib import io_module
+from oort_lang.semantics.core.prelude import CORE_PRELUDE_ORIGIN
+from tests.helpers import get_compiler
+
+
+@pytest.fixture(params=["eval", "vm"])
+def target(request):
+    return request.param
+
+
+def failure(target, source):
+    compiler = get_compiler(["NOT_EXIST", "-t", target])
+    handler = compiler.error_handler
+    with patch.object(handler, "add", wraps=handler.add) as add, pytest.raises(CompilerError):
+        compiler.run_string(source)
+    assert add.call_count == 1
+    return add.call_args.args[0]
+
+
+def payload(value, variant):
+    assert type(value) is OortADT
+    assert (
+        value.type.name
+        == f"{CORE_PRELUDE_ORIGIN}::Result[<object>::Dynamic, <result>::OperationError]"
+    )
+    assert value.variant == variant
+    (item,) = value.values
+    return item
+
+
+def test_attempt_calls_once_and_preserves_success_values(target, run_source):
+    run = run_source(
+        """\
+from "result" import attempt
+val log = [0]
+def work() {
+    log[0] = log[0] + 1
+    return log
+}
+val a = attempt(work)
+val b = attempt() do { return false }
+val c = attempt do { "" }
+val d = attempt(do { null })
+print(log[0])
+log[0] = 9
+(a, b, c, d)
+""",
+        target,
+    )
+    assert run.stdout == "1\n"
+    a, b, c, d = run.value
+    assert payload(a, "Ok").host_value == [9]
+    assert payload(b, "Ok").host_value is False
+    assert payload(c, "Ok").host_value == ""
+    assert payload(d, "Ok").host_value is None
+    assert a.type is b.type is c.type is d.type
+
+
+def test_process_next_file_and_retry(target, tmp_path, monkeypatch, run_source):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "bad.txt").write_bytes(b"\xff")
+    (tmp_path / "good.txt").write_text("正文", encoding="utf-8")
+    run = run_source(
+        """\
+import "result"
+import "io"
+val results = map(["./missing.txt", "bad.txt", "good.txt"]) do(path) {
+    result.attempt() do {
+        print(path)
+        io.read_file(path)
+    }
+}
+val written = result.attempt do { io.write_file("./missing.txt", "修订") }
+val retry = result.attempt do { io.read_file("./missing.txt") }
+(results, written, retry)
+""",
+        target,
+    )
+    assert run.stdout == "./missing.txt\nbad.txt\ngood.txt\n"
+    (missing, bad, good), written, retry = run.value
+    assert missing.type is bad.type is good.type is written.type is retry.type
+    err = payload(missing, "Err")
+    assert err.get("code").host_value == "io.not_found"
+    assert err.get("path").host_value == "./missing.txt"
+    assert err.get("operation").host_value == "io.read_file"
+    assert err.get("filename").host_value == "<string>"
+    assert err.get("line").host_value == 6
+    assert err.get("column").host_value == 9
+    assert err.get("message").host_value
+    assert payload(bad, "Err").failure.code == "io.decode"
+    assert payload(good, "Ok").host_value == "正文"
+    assert payload(written, "Ok").host_value is None
+    assert payload(retry, "Ok").host_value == "修订"
+
+
+def test_failed_write_preserves_prior_effects(target, tmp_path, monkeypatch, run_source):
+    monkeypatch.chdir(tmp_path)
+    value = run_source(
+        """\
+import "result"
+import "io"
+val n = [0]
+val r = result.attempt do {
+    n[0] = n[0] + 1
+    io.write_file("first.txt", "留下")
+    io.write_file("absent/second.txt", "失败")
+    n[0] = 99
+}
+(n[0], r)
+""",
+        target,
+    ).value
+    count, result = value
+    assert count == 1
+    assert (tmp_path / "first.txt").read_text(encoding="utf-8") == "留下"
+    record = payload(result, "Err").failure
+    assert (record.operation, record.code, record.path) == (
+        "io.write_file",
+        "io.not_found",
+        "absent/second.txt",
+    )
+
+
+def test_failure_unwinds_nested_map_and_caller_can_resume(
+    target, run_source, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    run = run_source(
+        """\
+import "result"
+import "io"
+val failed = result.attempt do {
+    map(["missing", "unreached"]) do(path) {
+        print(path)
+        io.read_file(path)
+    }
+}
+val next = result.attempt do { map([2]) do(n) { n + 1 } }
+(failed, next)
+""",
+        target,
+    )
+    assert run.stdout == "missing\n"
+    failed, resumed = run.value
+    record = payload(failed, "Err").failure
+    assert (record.code, record.line, record.column) == ("io.not_found", 6, 9)
+    assert payload(resumed, "Ok").host_value == [3]
+
+
+def test_inner_attempt_handles_its_own_failure(target, run_source, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    outer = run_source(
+        """\
+import "result"
+import "io"
+result.attempt do {
+    result.attempt do { io.read_file("missing") }
+}
+""",
+        target,
+    ).value
+    inner = payload(outer, "Ok")
+    assert inner.type is outer.type
+    assert payload(inner, "Err").failure.code == "io.not_found"
+
+
+@pytest.mark.parametrize(
+    ("body", "kind"),
+    [
+        ("result.attempt()", OortTypeError),
+        ("result.attempt(do { 1 }, do { 2 })", OortTypeError),
+        ("result.attempt(42)", OortTypeError),
+        ("result.attempt do(n) { n }", OortTypeError),
+        ("result.attempt do { io.read_file(42) }", OortTypeError),
+        ("result.attempt do { 1 // 0 }", OortRuntimeError),
+        ('result.attempt do { result.propagate("io.not_found") }', OortTypeError),
+        ("result.attempt do { result.propagate(result.attempt do { 1 }) }", OortTypeError),
+        ('result.attempt(io.read_file("missing"))', OortOperationError),
+    ],
+)
+def test_only_marked_operations_inside_the_callback_are_caught(
+    target, tmp_path, monkeypatch, body, kind
+):
+    monkeypatch.chdir(tmp_path)
+    error = failure(target, 'import "result"\nimport "io"\n' + body)
+    assert type(error) is kind
+    assert error.position.start_line == 3
+
+
+def test_escaped_closure_is_not_protected(target, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    error = failure(
+        target,
+        """\
+import "result"
+import "io"
+val saved = [null]
+result.attempt do {
+    saved[0] = do { io.read_file("late") }
+}
+saved[0]()
+""",
+    )
+    assert isinstance(error, OortOperationError)
+    assert error.failure.path == "late"
+    assert error.failure.line == 5
+
+
+def test_attempt_does_not_swallow_exit_or_host_failure(target):
+    compiler = get_compiler(["NOT_EXIST", "-t", target])
+    with pytest.raises(SystemExit) as exited:
+        compiler.run_string('import "result"\nimport "os"\nresult.attempt do { os.exit(3) }')
+    assert exited.value.code == 3
+    with patch.object(io_module, "Path") as path:
+        path.return_value.read_text.side_effect = OSError(errno.ENOMEM, "no memory")
+        error = failure(
+            target, 'import "result"\nimport "io"\nresult.attempt do { io.read_file("a") }'
+        )
+    assert isinstance(error, OortHostError)
+
+
+@pytest.fixture
+def expose_payload(monkeypatch):
+    # ADT1 will expose pattern bindings. Until then, use a test-only native
+    # extractor to exercise real object code with a genuine operation error.
+    factory = stdlib.build_result_module
+
+    def build(interpreter):
+        module = factory(interpreter)
+        with interpreter.runtime.activate():
+            module.env.define(
+                "test_payload",
+                OortNativeFunction(lambda r: r.values[0], mode=NativeMode.VALUE),
+            )
+        return module
+
+    monkeypatch.setattr(stdlib, "build_result_module", build)
+
+
+def test_propagate_preserves_original_failure(
+    target, tmp_path, monkeypatch, expose_payload, run_source
+):
+    monkeypatch.chdir(tmp_path)
+    source = """\
+import "result"
+import "io"
+val failed = result.attempt do { io.read_file("missing") }
+val err = result.test_payload(failed)
+"""
+    first, second = run_source(
+        source + "val outer = result.attempt do { result.propagate(err) }\n(failed, outer)",
+        target,
+    ).value
+    record = payload(first, "Err").failure
+    assert payload(second, "Err").failure == record
+    assert record.line == 3
+    propagated = failure(target, source + "result.propagate(err)")
+    assert isinstance(propagated, OortOperationError)
+    assert propagated.failure == record
+    assert type(failure(target, source + "result.propagate(failed)")) is OortTypeError
+    assert type(failure(target, source + 'err.code = "new"')) is OortTypeError
+
+
+def test_native_import_precedence_and_identity(target, tmp_path, monkeypatch, run_source):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "result.ort").write_text('val marker = "local"\n', encoding="utf-8")
+    run = run_source(
+        """\
+import "result" as a
+import "result" as b
+import "./result" as local
+print(a is b, local.marker)
+a.attempt do { 7 }
+""",
+        target,
+    )
+    assert run.stdout == "true local\n"
+    other = run_source('import "result"\nresult.attempt do { 7 }', target).value
+    assert run.value.type is not other.type
+
+
+def test_core_result_is_data_and_dynamic_result_cannot_cross_back(
+    target, tmp_path, monkeypatch, run_source
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "lib.ort").write_text(
+        """\
+#lang oort-core
+def bad() -> Result[Int, String] { Err("negative") }
+def consume(x: Result[Int, String]) -> Int { 1 }
+def divide(n: Int) -> Int { 12 // n }
+""",
+        encoding="utf-8",
+    )
+    imports = 'import "result"\nimport "./lib"\n'
+    value = run_source(imports + "result.attempt do { lib.bad() }", target).value
+    business = payload(value, "Ok")
+    assert business.variant == "Err"
+    assert business.values[0].host_value == "negative"
+    assert business.type.name == f"{CORE_PRELUDE_ORIGIN}::Result[Int, String]"
+    guard = failure(target, imports + "result.attempt do { lib.consume(result.attempt do { 1 }) }")
+    assert isinstance(guard, OortTypeError)
+    assert "Boundary guard failed" in guard.msg
+    arithmetic = failure(target, imports + "result.attempt do { lib.divide(0) }")
+    assert type(arithmetic) is OortRuntimeError
+    assert arithmetic.position.filename.endswith("lib.ort")

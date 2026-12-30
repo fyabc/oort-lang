@@ -42,12 +42,17 @@
 
 `runtime/stdlib/`：
 
-- `io_module.py`：UTF-8 整文件读写，HOST 模式；OSError/解码错误由解释器转成
-  `OortRuntimeError`；
+- `io_module.py` 使用 CONTEXT 模式取得读写位置。参数校验通过后，文件操作按错误类型和系统错误码分类。
+  只有操作失败会产生带只读记录的 `OortOperationError`。
 - `math_module.py`：常量与数学函数，HOST 模式，Bool/非数字被拒绝；
 - `os_module.py`：`args`（List 值）、`script`（String/null）与 `exit`
   （HOST 模式，抛 `SystemExit`）；参数来自 `ASTInterpreter.script_args` /
   `script_path`，由 `Compiler` 从 CLI 注入；
+- `result_module.py` 用 `NativeContext.call` 执行一次回调。只在这次调用周围捕获
+  `OortOperationError`，将独立的错误记录装入 `Err`。正常返回的 Oort 值直接装入 `Ok`，
+  保留对象身份。两个分支共用模块初始化时创建的同一个 `OortType`。
+  `propagate` 用 VALUE 模式检查载荷来源，按记录中的文件、行和列恢复诊断起点，
+  无需保留异常对象、栈帧或原来的词法单元。
 - `string_module.py`：字符串函数（含 `ord`/`chr`），HOST 模式，显式类型检查；
 - `__init__.py`：`native_module_factories(interpreter)` 返回惰性工厂。
 
@@ -62,5 +67,6 @@
 - `test_math_string_modules.py`：数学/字符串 API 与错误；
 - `test_native_modules.py`：导入、from-import、优先级、缓存；
 - `test_io_os_modules.py`：文件读写、参数、退出码与 `ord`/`chr`；
+- `test_runtime_errors.py` 和 `test_result_module.py` 验证错误分类、保护范围、结果身份和重新传播。
 - `test_json_example.py`：JSON showcase 的文件输入与错误退出；
 - `examples/05_stdlib/`、`examples/07_showcase/` 与 `benchmarks/test_stdlib.py`。

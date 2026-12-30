@@ -54,6 +54,23 @@ class OortOperationError(OortRuntimeError):
             column=position.start_column + 1 if located else None,
         )
 
+    @classmethod
+    def from_failure(cls, failure: OperationFailure) -> "OortOperationError":
+        """Re-raise at the original call site without keeping the old token stream."""
+        position = SourcePosition.from_location(
+            failure.line or 1,
+            (failure.column or 1) - 1,
+            failure.operation,
+            filename=failure.filename or "<builtin>",
+        )
+        return cls(
+            failure.message,
+            position,
+            code=failure.code,
+            operation=failure.operation,
+            path=failure.path,
+        )
+
 
 class OortHostError(OortRuntimeError):
     """Unexpected host failure, never eligible for language-level recovery."""
