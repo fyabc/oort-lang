@@ -158,6 +158,7 @@ REPL 按层次测试，不依赖手动输入：
 | `io.stat`、只读快照、符号链接与无效路径 | `unit/runtime/test_file_info.py`、`unit/runtime/test_runtime_errors.py` |
 | 操作失败、程序错误、导入和宿主故障分类 | `unit/runtime/test_runtime_errors.py` |
 | `result.attempt` 保护范围、缓存重抛、上下文隔离与显示、字节码位置缺失 | `unit/runtime/test_result_module.py`、`unit/frontend/test_render.py`、`unit/backend/test_serialize.py` |
+| `errors.application` 构造、原因链、枚举身份、不可变载荷和缓存命中 | `unit/runtime/test_errors_module.py` |
 | object 预置模式、守卫、嵌套解包与可变载荷隔离 | `unit/runtime/test_object_patterns.py`、`unit/runtime/test_result_module.py` |
 | 模块路径解析 | `unit/runtime/test_module_resolution.py` |
 | 模块加载/缓存/循环 | `unit/runtime/test_modules.py` |

@@ -332,6 +332,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
                 return False
             if (
                 lhs.type.name != rhs.type.name
+                or lhs.type.adt_declarations != rhs.type.adt_declarations
                 or lhs.variant != rhs.variant
                 or len(lhs.values) != len(rhs.values)
             ):

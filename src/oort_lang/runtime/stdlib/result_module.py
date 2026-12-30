@@ -33,7 +33,7 @@ class _ErrorContextValue(OortNativeMixin):
         return f"ErrorContext({self.get('message')!r})"
 
 
-class _OperationErrorValue(OortNativeMixin):
+class OperationErrorValue(OortNativeMixin):
     """Read-only Oort payload, detached from the exception and its frames."""
 
     fields: dict[str, OortObject]
@@ -47,6 +47,8 @@ class _OperationErrorValue(OortNativeMixin):
             name: wrap_value(getattr(failure, name))
             for name in ("code", "message", "operation", "path", "filename", "line", "column")
         }
+        # An operation is a leaf even when wrapped by several application errors.
+        self.fields["cause"] = wrap_value(None)
 
     def get(self, name: str) -> OortObject | None:
         # Repeated capture and propagation need not box every earlier entry.
@@ -82,14 +84,14 @@ def build_result_module(interpreter, module_name: str) -> OortModule:
                 failure = exc.failure
             else:
                 return OortADT(result_type, "Ok", (value,))
-            error = _OperationErrorValue(error_type, context_type, failure)
+            error = OperationErrorValue(error_type, context_type, failure)
             return OortADT(result_type, "Err", (error,))
 
         def propagate(ctx: NativeContext, *args: OortObject) -> None:
             if len(args) not in (1, 2):
                 raise TypeError(f"result.propagate() expects 1 or 2 arguments, got {len(args)}")
             error = args[0]
-            if not isinstance(error, _OperationErrorValue) or error.type is not error_type:
+            if not isinstance(error, OperationErrorValue) or error.type is not error_type:
                 raise TypeError(
                     "result.propagate() expects an operation error from result.attempt()"
                 )

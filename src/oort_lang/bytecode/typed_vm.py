@@ -104,16 +104,20 @@ class TypedCodeVM:
             is_module_root=True,
         )
 
-    def run(self, program: TypedProgram) -> OortObject:
+    def run(
+        self, program: TypedProgram, *, adt_types: dict[AdtType, OortType] | None = None
+    ) -> OortObject:
         self._program = program
         for proto in program.functions:
             self.globals.setdefault(proto.name, TypedCodeFunction(proto))
         registers: list[Any] = [self.runtime.null] * program.main.register_count
         with self.runtime.activate():
-            self._prepare_adts(program)
+            self._prepare_adts(program, adt_types)
             return self._execute(program, program.main, registers)
 
-    def _prepare_adts(self, program: TypedProgram) -> None:
+    def _prepare_adts(
+        self, program: TypedProgram, adt_types: dict[AdtType, OortType] | None
+    ) -> None:
         self._adt_types = {}
         self._adt_by_name = {}
         self._constructors = {}
@@ -129,7 +133,11 @@ class TypedCodeVM:
                 if index is None:
                     raise OortTypeError(f"Unknown ADT type {ir_type}.", proto.positions[0])
                 runtime_name = adt_runtime_name(ir_type)
-                self._adt_types[runtime_name] = OortType.create_type_object(runtime_name)
+                self._adt_types[runtime_name] = (
+                    adt_types[ir_type]
+                    if adt_types is not None
+                    else OortType.create_type_object(runtime_name)
+                )
                 self._adt_by_name[runtime_name] = index
         constructor_id = 0
         for decl_index_value, decl in enumerate(program.adt_decls):

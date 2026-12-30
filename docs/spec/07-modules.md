@@ -110,7 +110,7 @@ oort --module-path ./libs main.ort
   读取，支持 `import "m"` / `from "m" import ...` 与再导出。详见
   [11-core-probe.md](11-core-probe.md)。
 - `oort-object` 可以导入 `oort-core` 的导出函数，反向导入被拒绝。
-- 当前六个 `std/` 模块仅支持 `oort-object`。core 的预置类型仍可直接使用。
+- 现有的 [`std/` 模块](08-stdlib.md#原生标准库模块)仅支持 `oort-object`。core 的预置类型仍可直接使用。
 - `std/result`、`std/option` 的[模式名](08-stdlib.md#result)只在本模块的模式中有效。
   支持模块别名和选择性导入别名，不产生可调用或可再导出的值。
 

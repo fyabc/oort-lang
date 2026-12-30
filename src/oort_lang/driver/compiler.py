@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import sys
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -415,6 +416,21 @@ class Compiler:
         result = self.compile_unit_details(input_info)
         return None if result is None else result.ast
 
+    def _execute_core_module(
+        self, interpreter: ASTInterpreter, ast: nodes.ModuleNode, env: Environment, path: Path
+    ) -> None:
+        from ..bytecode.typed_boundary import execute_core_module
+        from ..hir.typed_link import load_typed_units
+
+        units = load_typed_units(
+            ast,
+            path,
+            self._make_typed_resolver(path.parent),
+            allow_top_level=False,
+            module_root=self._entry_dir,
+        )
+        execute_core_module(env, interpreter, units, self._typed_cache())
+
     def make_vm_module_loader(
         self,
         interpreter: ASTInterpreter,
@@ -437,22 +453,10 @@ class Compiler:
             with interpreter.runtime.activate():
                 return vm.run_module(compile_bytecode(lower_module(ast)), env)
 
-        def execute_core_module(ast: nodes.ModuleNode, env: Environment, path: Path) -> None:
-            from ..bytecode import build_typed_program_exports
-            from ..bytecode.typed_boundary import execute_core_module as run_core
-            from ..hir.typed_link import load_typed_units
-
-            resolve = self._make_typed_resolver(path.parent if path else entry_dir)
-            # The boundary binds exported functions only; module-level values
-            # do not cross the object→core boundary yet (OP 0028).
-            units = load_typed_units(ast, path, resolve, allow_top_level=False)
-            program, exports = build_typed_program_exports(units, self._typed_cache())
-            run_core(env, interpreter, program, exports)
-
         return ModuleLoader(
             compile_module=compile_module,
             execute_module=execute_module,
-            execute_core_module=execute_core_module,
+            execute_core_module=partial(self._execute_core_module, interpreter),
             make_environment=interpreter.create_module_env,
             make_module=interpreter.new_module,
             entry_dir=entry_dir,
@@ -469,22 +473,10 @@ class Compiler:
                 return None
             return CompiledModule(result.ast, result.dialect.name)
 
-        def execute_core_module(ast: nodes.ModuleNode, env: Environment, path: Path) -> None:
-            from ..bytecode import build_typed_program_exports
-            from ..bytecode.typed_boundary import execute_core_module as run_core
-            from ..hir.typed_link import load_typed_units
-
-            resolve = self._make_typed_resolver(path.parent if path else entry_dir)
-            # The boundary binds exported functions only; module-level values
-            # do not cross the object→core boundary yet (OP 0028).
-            units = load_typed_units(ast, path, resolve, allow_top_level=False)
-            program, exports = build_typed_program_exports(units, self._typed_cache())
-            run_core(env, interpreter, program, exports)
-
         return ModuleLoader(
             compile_module=compile_module,
             execute_module=interpreter.run_module,
-            execute_core_module=execute_core_module,
+            execute_core_module=partial(self._execute_core_module, interpreter),
             make_environment=interpreter.create_module_env,
             make_module=interpreter.new_module,
             entry_dir=entry_dir,

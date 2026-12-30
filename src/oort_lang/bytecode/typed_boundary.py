@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from ..diagnostics.runtime_errors import OortHostError, OortRuntimeError, OortTypeError
 from ..hir.typed import (
+    AdtDecl,
     AdtType,
     ContainerType,
     IrType,
@@ -39,13 +40,16 @@ from ..runtime.objects import (
     OortTuple,
 )
 from ..runtime.type_system import OortType
+from ..source.prelude import CORE_PRELUDE_ORIGIN
 from ..source.source_position import SourcePosition
-from .typed_artifact import encode_linked_bundle
+from .typed_artifact import build_typed_program_exports, encode_linked_bundle
 
 if TYPE_CHECKING:
+    from ..hir.typed_link import TypedUnit
     from ..runtime.environment import Environment
     from ..runtime.interpreter import ASTInterpreter
     from ..runtime.native import NativeContext
+    from .typed_cache import TypedArtifactCache
     from .typed_compile import TypedProgram, TypedProto
     from .typed_vm import TypedCodeVM
 
@@ -68,11 +72,73 @@ def _value_kind(value: OortObject) -> str:
     return value.type.name
 
 
+def _declarations(ty: IrTypeLike, origins: dict[str, str]) -> tuple[tuple[str, str], ...]:
+    if isinstance(ty, IrType):
+        return ()
+    nested = tuple(key for arg in ty.args for key in _declarations(arg, origins))
+    if isinstance(ty, AdtType):
+        return ((origins[ty.origin], ty.name), *nested)
+    return nested
+
+
+def _detail_problem(root: AdtDecl, declarations: dict[tuple[str, str], AdtDecl]) -> str | None:
+    """Check every reachable branch, including those absent from the current value."""
+    pending = [root]
+    seen = set()
+    while pending:
+        decl = pending.pop()
+        key = (decl.origin, decl.name)
+        if key in seen:
+            continue
+        seen.add(key)
+        for ctor in decl.constructors:
+            label = f"{decl.name}.{ctor.name}"
+            if len(ctor.payload) != ctor.arity:
+                return f"{label} has incomplete field types"
+            fields = list(ctor.payload)
+            while fields:
+                ty = fields.pop()
+                if ty in (IrType.INT, IrType.FLOAT, IrType.BOOL, IrType.STRING, IrType.UNIT):
+                    continue
+                if isinstance(ty, ContainerType) and ty.kind == "Tuple":
+                    fields.extend(ty.args)
+                    continue
+                if isinstance(ty, AdtType) and not ty.args:
+                    child = declarations.get((ty.origin, ty.name))
+                    if child is not None:
+                        pending.append(child)
+                        continue
+                return f"{label} contains unsupported field type {ty}"
+    return None
+
+
+def _boundary_types(program: TypedProgram, origins: dict[str, str]) -> dict[AdtType, OortType]:
+    # Only detached identities and eligibility cross into the VM.
+    declarations = {
+        (decl.origin, decl.name): decl
+        for decl in program.adt_decls
+        if decl.origin != CORE_PRELUDE_ORIGIN
+    }
+    types = {}
+    for proto in (*program.functions, program.main):
+        for ty in proto.types:
+            if not isinstance(ty, AdtType) or ty in types:
+                continue
+            cls = OortType.create_type_object(adt_runtime_name(ty))
+            cls.adt_declarations = _declarations(ty, origins)
+            decl = declarations.get((ty.origin, ty.name))
+            if decl is not None and not ty.args:
+                cls.detail_problem = _detail_problem(decl, declarations)
+            types[ty] = cls
+    return types
+
+
 def _guard(
     expected: IrTypeLike,
     value: OortObject,
     label: str,
     position: SourcePosition,
+    origins: dict[str, str],
 ) -> None:
     """Recursively check one dynamic value against a typed core type."""
 
@@ -83,7 +149,11 @@ def _guard(
         )
 
     if isinstance(expected, AdtType):
-        if type(value) is not OortADT or value.type.name != adt_runtime_name(expected):
+        if (
+            type(value) is not OortADT
+            or value.type.name != adt_runtime_name(expected)
+            or value.type.adt_declarations != _declarations(expected, origins)
+        ):
             raise fail()
         return
 
@@ -92,7 +162,7 @@ def _guard(
             if type(value) is not OortList:
                 raise fail()
             for index, item in enumerate(value.value):
-                _guard(expected.args[0], item, f"{label}[{index}]", position)
+                _guard(expected.args[0], item, f"{label}[{index}]", position, origins)
             return
         if expected.kind == "Tuple":
             if type(value) is not OortTuple:
@@ -100,20 +170,20 @@ def _guard(
             if len(value.value) != len(expected.args):
                 raise fail()
             for index, (item, item_type) in enumerate(zip(value.value, expected.args, strict=True)):
-                _guard(item_type, item, f"{label}[{index}]", position)
+                _guard(item_type, item, f"{label}[{index}]", position, origins)
             return
         if expected.kind == "Set":
             if type(value) is not OortSet:
                 raise fail()
             for index, item in enumerate(value.value):
-                _guard(expected.args[0], item, f"{label}{{{index}}}", position)
+                _guard(expected.args[0], item, f"{label}{{{index}}}", position, origins)
             return
         if expected.kind == "Dict":
             if type(value) is not OortDict:
                 raise fail()
             for index, (key, item) in enumerate(value.value.items()):
-                _guard(expected.args[0], key, f"{label}.key[{index}]", position)
-                _guard(expected.args[1], item, f"{label}.value[{index}]", position)
+                _guard(expected.args[0], key, f"{label}.key[{index}]", position, origins)
+                _guard(expected.args[1], item, f"{label}.value[{index}]", position, origins)
             return
         raise fail()
 
@@ -147,7 +217,9 @@ def _core_error(program: TypedProgram, error: RuntimeError) -> OortRuntimeError:
     return OortRuntimeError(diagnostic, _BOUNDARY_POSITION)
 
 
-def _rust_exports(program: TypedProgram) -> dict[str, _RustFunction] | None:
+def _rust_exports(
+    program: TypedProgram, adt_types: dict[AdtType, OortType]
+) -> dict[str, _RustFunction] | None:
     backend = os.environ.get("OORT_CORE_VM", "auto")
     if backend == "python":
         return None
@@ -173,7 +245,7 @@ def _rust_exports(program: TypedProgram) -> dict[str, _RustFunction] | None:
     for i, proto in enumerate((*program.functions, program.main)):
         for slot, ty in enumerate(proto.types):
             if isinstance(ty, AdtType) and ty not in types:
-                types[ty] = (i, slot, OortType.create_type_object(adt_runtime_name(ty)))
+                types[ty] = (i, slot, adt_types[ty])
     try:
         return extension.load(encode_linked_bundle(program), list(types.values()))
     except RuntimeError as exc:
@@ -188,10 +260,12 @@ class TypedBoundaryFunction(OortNativeFunction):
         program: TypedProgram,
         proto: TypedProto,
         callee: TypedCodeVM | _RustFunction,
+        origins: dict[str, str],
     ):
         self.program = program
         self.proto = proto
         self.callee = callee
+        self.origins = origins
         self.expected = tuple(proto.types[i] for i in proto.param_types)
         super().__init__(self._invoke, name=proto.name, mode=NativeMode.CONTEXT)
 
@@ -204,7 +278,7 @@ class TypedBoundaryFunction(OortNativeFunction):
                 position,
             )
         for index, (ty, arg) in enumerate(zip(self.expected, arguments, strict=True)):
-            _guard(ty, arg, f"'{self.proto.name}' argument {index}", position)
+            _guard(ty, arg, f"'{self.proto.name}' argument {index}", position, self.origins)
 
         # Native exports are callables. Only the Python fallback has a VM to invoke.
         if not callable(self.callee):
@@ -219,25 +293,29 @@ class TypedBoundaryFunction(OortNativeFunction):
                 raise OortTypeError(f"Core function '{self.proto.name}': {exc}", position) from exc
 
         return_type = self.proto.types[self.proto.ret_type]
-        _guard(return_type, result, f"'{self.proto.name}' return value", position)
+        _guard(return_type, result, f"'{self.proto.name}' return value", position, self.origins)
         return result if callable(self.callee) else copy_boundary_value(result, _BOUNDARY_POSITION)
 
 
 def execute_core_module(
     env: Environment,
     interpreter: ASTInterpreter,
-    program: TypedProgram,
-    exports: tuple[str, ...],
+    units: tuple[TypedUnit, ...],
+    cache: TypedArtifactCache | None,
 ) -> None:
     """Initialize once, then publish only root functions after successful binding."""
     with interpreter.runtime.activate():
-        native = _rust_exports(program)
+        program, exports = build_typed_program_exports(units, cache)
+        origins = {unit.module_id: str(unit.path) for unit in units}
+        origins[CORE_PRELUDE_ORIGIN] = CORE_PRELUDE_ORIGIN
+        adt_types = _boundary_types(program, origins)
+        native = _rust_exports(program, adt_types)
         vm = None
         if native is None:
             from .typed_vm import TypedCodeVM
 
             vm = TypedCodeVM(interpreter)
-            vm.run(program)
+            vm.run(program, adt_types=adt_types)
         protos = {proto.name: proto for proto in program.functions}
         bindings = {}
         for name in exports:
@@ -248,7 +326,7 @@ def execute_core_module(
                     f"Core function export '{name}' is missing from the linked program.",
                     _BOUNDARY_POSITION,
                 )
-            bindings[name] = TypedBoundaryFunction(program, proto, callee)
+            bindings[name] = TypedBoundaryFunction(program, proto, callee, origins)
         for name, binding in bindings.items():
             env.define(name, binding)
 

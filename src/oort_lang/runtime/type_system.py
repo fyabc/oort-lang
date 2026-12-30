@@ -74,6 +74,10 @@ class OortType(OortInstance, OortCallableMixin):
         self._has_class_method: bool = False
         # Variant name -> payload arity for enum/ADT types, else None.
         self.adt_variants: dict[str, int] | None = None
+        # The same bundle-local module name can refer to different source files.
+        # Include declarations inside type arguments, in traversal order.
+        self.adt_declarations: tuple[tuple[str, str], ...] = ()
+        self.detail_problem: str | None = "expected a non-generic core enum"
         # Operator methods, keyed by (symbol, operand count).
         self.operators: dict[tuple[str, int], OortObject] = {}
         # Declared slots for static classes; empty for open field-bag classes.

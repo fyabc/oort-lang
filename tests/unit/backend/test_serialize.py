@@ -143,6 +143,30 @@ def _run_with_stdlib(program, tmp_path):
 
 
 @pytest.mark.parametrize("strip_positions", [False, True])
+def test_application_and_cause_have_independent_bytecode_positions(tmp_path, strip_positions):
+    program = _compile(
+        'from "std/errors" import application as wrap\n'
+        'val leaf = wrap("inner")\n'
+        'wrap("outer", leaf)\n'
+    )
+    if strip_positions:
+        program = replace(program, main=replace(program.main, positions=()))
+    path = tmp_path / "errors.obc"
+    write_obc(program, path)
+    outer = _run_with_stdlib(read_obc(path), tmp_path)
+    leaf = outer.get("cause")
+    assert leaf.get("cause").host_value is None
+    assert leaf.get("message").host_value == "inner"
+    for error, line, column in ((outer, 3, 1), (leaf, 2, 12)):
+        if strip_positions:
+            assert error.origin is None
+            assert all(error.get(k).host_value is None for k in ("filename", "line", "column"))
+        else:
+            assert error.get("line").host_value == line
+            assert error.get("column").host_value == column
+
+
+@pytest.mark.parametrize("strip_positions", [False, True])
 def test_propagated_operation_uses_only_available_bytecode_coordinates(tmp_path, strip_positions):
     program = _compile(
         'from "std/io" import stat as f\n'

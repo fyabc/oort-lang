@@ -194,11 +194,11 @@ def _module_constructor_refs(module: TypedModule) -> tuple[ConstructorRef, ...]:
     )
 
 
-def _normalize_module(
+def _normalize_declarations(
     module: TypedModule,
     module_id: str,
     origins: Mapping[str, str],
-) -> TypedModule:
+) -> tuple[AdtDecl, ...]:
     decls: list[AdtDecl] = []
     seen: set[tuple[str, str]] = set()
     for decl in (*module.adt_decls, *module.external_decls):
@@ -208,12 +208,20 @@ def _normalize_module(
             continue
         seen.add(key)
         decls.append(normalized)
+    return tuple(decls)
+
+
+def _normalize_module(
+    module: TypedModule,
+    module_id: str,
+    origins: Mapping[str, str],
+) -> TypedModule:
     return TypedModule(
         main=_normalize_function(module.main, module_id, origins),
         functions=tuple(
             _normalize_function(function, module_id, origins) for function in module.functions
         ),
-        adt_decls=tuple(decls),
+        adt_decls=_normalize_declarations(module, module_id, origins),
         constructors=tuple(
             _normalize_constructor_ref(ref, module_id, origins)
             for ref in _module_constructor_refs(module)
@@ -664,30 +672,43 @@ def build_typed_artifacts(
 
     origins = _origin_map(units)
     modules: dict[str, TypedArtifact] = {}
+
+    def cached(unit: TypedUnit, dependencies: dict[str, int]) -> TypedArtifact | None:
+        if cache is None:
+            return None
+        artifact = cache.load(unit, dependencies)
+        if artifact is None:
+            return None
+        artifact, stale = _pin_imports(artifact, modules)
+        if stale:
+            return None
+        # v15 stores constructor names and arities only. Restore checked field
+        # types before merging a cached dependency with a freshly compiled user.
+        decls = _normalize_declarations(unit.module, unit.module_id, origins)
+        if len(decls) != len(artifact.program.adt_decls):
+            return None
+        for old, new in zip(artifact.program.adt_decls, decls, strict=True):
+            if (old.origin, old.name) != (new.origin, new.name) or [
+                (c.name, c.arity) for c in old.constructors
+            ] != [(c.name, c.arity) for c in new.constructors]:
+                return None
+        program = dataclasses.replace(artifact.program, adt_decls=decls)
+        return dataclasses.replace(artifact, program=program)
+
     for unit in units:
         dependencies = {
             ref.module_id: module_abi_hash(modules[ref.module_id])
             for ref in unit.imports
             if ref.module_id in modules
         }
-        artifact: TypedArtifact | None = None
-        if cache is not None:
-            artifact = cache.load(unit, dependencies)
-            if artifact is not None:
-                artifact, stale = _pin_imports(artifact, modules)
-                if stale:
-                    artifact = None
+        artifact = cached(unit, dependencies)
         if artifact is None:
             if cache is None:
                 artifact = build_typed_artifact(unit, origins)
                 artifact, _ = _pin_imports(artifact, modules)
             else:
                 with cache.entry_lock(unit, dependencies):
-                    artifact = cache.load(unit, dependencies)
-                    if artifact is not None:
-                        artifact, stale = _pin_imports(artifact, modules)
-                        if stale:
-                            artifact = None
+                    artifact = cached(unit, dependencies)
                     if artifact is None:
                         artifact = build_typed_artifact(unit, origins)
                         artifact, _ = _pin_imports(artifact, modules)

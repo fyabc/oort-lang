@@ -189,12 +189,13 @@ class OortADT(OortNativeMixin, OortObject):
         return (
             isinstance(other, OortADT)
             and self.type.name == other.type.name
+            and self.type.adt_declarations == other.type.adt_declarations
             and self.variant == other.variant
             and self.values == other.values
         )
 
     def __hash__(self):
-        return hash((self.type.name, self.variant, self.values))
+        return hash((self.type.name, self.type.adt_declarations, self.variant, self.values))
 
 
 class OortSuperProxy(OortNativeMixin, OortObject):

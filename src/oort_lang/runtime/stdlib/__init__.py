@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .errors_module import build_errors_module
 from .io_module import build_io_module
 from .math_module import build_math_module
 from .os_module import build_os_module
@@ -37,6 +38,7 @@ def _build_option_module(interpreter: ASTInterpreter, name: str) -> OortModule:
 STANDARD_MODULES = {
     module.name: module
     for module in (
+        StandardModule("std/errors", build_errors_module),
         StandardModule("std/io", build_io_module),
         StandardModule("std/math", build_math_module),
         StandardModule("std/option", _build_option_module),

@@ -2,7 +2,7 @@
 
 > 本页描述 `oort-object` v1 的最小标准库（[OP 0012](../proposals/0012-standard-library.md)、
 > [OP 0015](../proposals/0015-minimal-io-and-process.md)）。
-> 集合助手是全局内建。六个标准库模块从 `std/` 导入。
+> 集合助手是全局内建。标准库模块从 `std/` 导入。
 > 所有集合助手都是**急切**的：返回新的 List，不返回惰性迭代器。
 > 用户定义的可迭代对象遵循 [09-iterators.md](09-iterators.md)；助手会接受
 > 有限用户迭代器并立即 drain 成 List。
@@ -234,6 +234,47 @@ def describe(path) {
 }
 ```
 
+## `errors`
+
+`oort-object` 可以用 `errors.application` 构造只读的应用异常值。构造后可以返回、保存和检查它。
+当前尚未实现 `throw` 或 `try/catch`。例如，读取必需的清单失败时，可以保留操作错误，
+再记录它对出版任务的影响。
+
+```oort
+import "std/io"
+import "std/errors"
+from "std/result" import attempt, Ok, Err
+
+match attempt do { io.read_file("manifest.txt") } {
+    Ok(text) => print(len(text))
+    Err(e) => {
+        val problem = errors.application("无法出版", e)
+        print(problem.message, problem.cause.code, problem.cause.path)
+    }
+}
+```
+
+| 调用 | 保存的内容 |
+| --- | --- |
+| `errors.application(message)` | 一条说明 |
+| `errors.application(message, cause)` | 说明和直接原因 |
+| `errors.application(detail, message)` | 业务枚举值和说明 |
+| `errors.application(detail, message, cause)` | 业务枚举值、说明和直接原因 |
+
+- `message` 必须是 `String`。省略的 `detail`、`cause` 字段读作 `null`。显式传入的 `cause` 必须是
+  `attempt` 捕获的操作错误或已经构造的应用异常。操作错误的 `cause` 也是 `null`，
+  所以可以沿 `cause` 一直读到 `null`。已有错误的字段、位置和上下文保持不变。
+- 新值的 `filename`、`line`、`column` 指向构造调用，行列从 1 开始，无位置时均为 `null`。
+  `contexts` 是空元组。操作错误的 `code`、`operation`、`path` 仍由原错误提供。
+- `detail` 接受 core 返回的非泛型用户枚举。所有分支的字段都必须递归地由
+  `Int`、`Float`、`Bool`、`String`、`Unit`、元组或符合相同限制的枚举组成。
+  只要有一个分支含列表，即使当前值选了别的分支也不能包装。普通业务返回值不受此限制。
+  可以从 `Err(issue)` 取出 `issue` 再包装，不能直接把整个 `Result` 当作业务载荷。
+- 同一枚举的不同分支对应同一个应用异常类型。不同模块的同名枚举以及无载荷形式各自对应不同类型。
+  可以把 `detail` 交回接受该枚举的 core 函数。应用异常本身不跨越方言边界。
+- 构造调用正常返回时，外层 `attempt` 得到 `Ok`。错误的参数或字段赋值报告 `OortTypeError`。
+  `result.propagate` 只传播操作错误，即使应用异常的原因是操作错误，也不能传入应用异常。
+
 ## `os`
 
 ```oort
@@ -260,7 +301,7 @@ if len(os.args) != 1 {
 
 ## 原生标准库模块
 
-- `import "std/io"`、`import "std/math"`、`import "std/option"`、`import "std/os"`、`import "std/result"`、`import "std/string"`、
+- `import "std/errors"`、`import "std/io"`、`import "std/math"`、`import "std/option"`、`import "std/os"`、`import "std/result"`、`import "std/string"`、
   `from "std/math" import sqrt` 等工作方式与普通模块一致；模块对象只读，重复导入
   返回同一对象。
 - 标准库导入必须带 `std/`。裸名 `math` 仍能作为变量名，也可用于导入项目文件。

@@ -132,6 +132,7 @@ def load_typed_units(
     resolve: ResolveModule,
     *,
     allow_top_level: bool = True,
+    module_root: Path | None = None,
     explanation: TypeExplanation | None = None,
 ) -> tuple[TypedUnit, ...]:
     """Load the root module and its typed imports, dependencies first.
@@ -145,7 +146,9 @@ def load_typed_units(
         "modules executed across the object→core boundary (module-level values do not cross yet)"
     )
 
-    root_dir = root_path.parent if root_path is not None else None
+    # An object entry can load the same declaration both directly and through
+    # another core module. Give those independent links a common naming root.
+    root_dir = module_root or (root_path.parent if root_path is not None else None)
     loaded: dict[Path, TypedUnit] = {}
     active: set[Path] = set()
     units: list[TypedUnit] = []
