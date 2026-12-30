@@ -112,6 +112,7 @@ nav:
       - OP 0033 泛型函数: proposals/0033-generic-functions.md
       - OP 0034 共享可变容器的类型契约: proposals/0034-container-contracts.md
       - OP 0035 异常传播、显式捕获与跨方言 Result: proposals/0035-object-error-model.md
+      - OP 0036 object 的代数数据类型与模式匹配: proposals/0036-object-adts.md
   - 设计:
       - 设计索引: design/00-INDEX.md
       - 运行时值表示: design/01-runtime-value-representation.md

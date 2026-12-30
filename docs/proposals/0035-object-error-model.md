@@ -3,7 +3,7 @@
 - **状态**：Accepted（错误分类、传播与捕获原则，问号调用仍为候选）
 - **作者**：Oort 设计讨论
 - **创建日期**：2026-12-30
-- **相关提案**：[OP 0005 类型系统](0005-type-system.md)、[OP 0015 文件与进程](0015-minimal-io-and-process.md)、[OP 0028 跨方言边界](0028-object-core-boundary.md)、[OP 0034 容器契约](0034-container-contracts.md)、OP 0036 object 的 ADT
+- **相关提案**：[OP 0005 类型系统](0005-type-system.md)、[OP 0015 文件与进程](0015-minimal-io-and-process.md)、[OP 0028 跨方言边界](0028-object-core-boundary.md)、[OP 0034 容器契约](0034-container-contracts.md)、[OP 0036 object 的 ADT](0036-object-adts.md)
 
 ## 一个批处理程序应该在哪儿停下
 
@@ -110,7 +110,7 @@ print(x)
 
 ### 2.2 在 object 里读结果
 
-采用 OP 0036 的模式匹配。`result.Ok(text)` 和 `result.Err(err)` 按预置声明及分支身份解包。无需先调用 `is_ok` 再取值。`is_ok`、`value`、`error` 暂不列为首版必需接口。结果值没有隐式真假转换。
+采用 [OP 0036 的模式匹配](0036-object-adts.md)。`result.Ok(text)` 和 `result.Err(err)` 按预置声明及分支身份解包。无需先调用 `is_ok` 再取值。`is_ok`、`value`、`error` 暂不列为首版必需接口。结果值没有隐式真假转换。
 
 **谁应当提供类型标注？** 直接构造泛型值的人负责提供完整标注。调用 `attempt` 的人只接收结果，无需重写库的返回类型。建议由标准库固定声明其 object 返回类型为 `Result[动态值, 操作错误]`。这里用中文描述两个库内类型的位置，名称和运行时表示待验证。成功分支能保存 object 正常返回的任何值，包括 `null` 和嵌套的结果。失败分支只接受第 2.3 节的操作错误。两者都由库预先规定，不从本次成功或失败猜出另一侧的类型。
 
@@ -158,7 +158,7 @@ match r {
 }
 ```
 
-两种方言都用 `match` 读取这份 `Result[Int, String]`。失败载荷保持字符串。object 直接创建另一份同类型的值时须写出完整标注，例如 `val failed: result.Result[Int, String] = result.Err("negative")`。读取跨界的可变载荷遵守 OP 0036 的保护规则。
+两种方言都用 `match` 读取这份 `Result[Int, String]`。失败载荷保持字符串。object 直接创建另一份同类型的值时须写出完整标注，例如 `val failed: result.Result[Int, String] = result.Err("negative")`。读取跨界的可变载荷遵守 [OP 0036 的保护规则](0036-object-adts.md#5-跨方言和可变载荷)。
 
 | 调用方向 | 首版约定 |
 | --- | --- |
@@ -237,7 +237,7 @@ val r = result.attempt() do { io.read_file(resolve_path(name)) }
 
 1. **F0，区分错误来源**。已有 ADT 未知属性泄漏宿主异常的问题已在 `4b5d1f2` 修复。继续区分操作失败、程序缺陷与宿主错误。不能直接用旧异常的 `recoverable` 标志决定能否捕获。
 2. **F1，object 保护调用**。验证读写、非法编码、只执行一次、嵌套、重新传播和失败后继续下一份。独立断言位置、错误码、已发生的副作用和退出状态。
-3. **F2 由 OP 0036 的 ADT1 承接**。通过 `match` 验证保护结果与 core 预置结果，用未命中反例确认 `MatchFault` 穿过 `attempt`。同名用户枚举和可变载荷的扩展测试归 ADT2。
+3. **F2 由 [OP 0036 的 ADT1](0036-object-adts.md#7-实现与验收顺序) 承接**。通过 `match` 验证保护结果与 core 预置结果，用未命中反例确认 `MatchFault` 穿过 `attempt`。同名用户枚举和可变载荷的扩展测试归 ADT2。
 4. **F3，显式传播**。验证重新抛出、包装原因和用户异常的范围，禁止脚本伪造宿主退出。
 5. **F4，object 的词法保护区**。验证内层优先、处理器自身失败、显式捕获 `Fault`、接收者恢复、重入、跳转和清理顺序。
 6. **F5，跨方言传播**。先覆盖上表三个失败点。反向调用开放后，再加入 object → core → object 的展开、回调失败与临时根验证。

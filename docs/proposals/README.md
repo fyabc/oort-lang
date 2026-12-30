@@ -57,6 +57,7 @@
 | [0033](0033-generic-functions.md) | `oort-core` 泛型函数、类型实参推断与单态化 | Implemented（B6a / B6b） |
 | [0034](0034-container-contracts.md) | 两种方言共享可变容器的类型契约 | Accepted（部分实现，core 集合不变型） |
 | [0035](0035-object-error-model.md) | 异常传播、显式捕获与跨方言 Result | Accepted（错误模型，问号调用仍为候选） |
+| [0036](0036-object-adts.md) | object 的代数数据类型与模式匹配 | Accepted（声明、匹配与构造原则） |
 
 ## 流程
 
@@ -119,6 +120,7 @@
 | 2026-12-26 | 固定类型容器与受检视图共同保留别名，同次调用冲突在入栈前拒绝，可写集合不变型。实施后替换 OP 0028 的容器复制规则 | [OP 0034](0034-container-contracts.md)（Accepted），[OP 0028](0028-object-core-boundary.md) |
 | 2026-12-30 | 采纳声明式 DSL 词表与层内严格绑定，普通函数沿用词法解析。L0 实现 core 普通尾随 lambda，L1 设计逐方法标记与入口导入 | [OP 0002](0002-dsl-support.md)（Accepted，部分实现），[Design 05](../design/05-macro-system-design.md) |
 | 2026-12-30 | 两种方言长期共享 `try/catch`。只有显式指定 `Fault` 或相应子类才能捕获程序缺陷与契约错误。先验证 object 保护调用 | [OP 0035](0035-object-error-model.md)（Accepted，问号调用仍为候选） |
+| 2026-12-30 | object 枚举字段允许省略标注，动态匹配不要求兜底，未命中产生 `MatchFault`。直接构造泛型 ADT 必须显式标注完整类型 | [OP 0036](0036-object-adts.md)（Accepted，ADT1 承接 OP 0035 的 F2） |
 
 ## 设计原则（所有提案必须满足）
 
