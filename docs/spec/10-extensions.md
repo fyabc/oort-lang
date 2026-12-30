@@ -33,8 +33,9 @@ def String.operator "**"(times) { ... }
 
 1. **实例字段**（仅方法调用场景）；
 2. **类成员**：类 MRO，其次元类 MRO；
-3. **扩展**：从使用点的词法环境向外查找；
-4. 仍失败 → `OortAttributeError` / `OortTypeError`。
+3. **扩展**：从使用点的词法环境向外查找。多个同优先级候选造成歧义时立即报错；
+4. 读取实例属性时，仍未命中才尝试 [`on_missing`](02-expressions.md#属性访问)。
+   无法处理的属性访问报 `OortAttributeError`，不支持的运算报 `OortTypeError`。
 
 成员、字段与类内运算符永远优先，扩展不能覆盖它们。内置运算符
 （`Int +`、`Object ==` 等）同样视为成员，不能被扩展覆盖；扩展只能填补

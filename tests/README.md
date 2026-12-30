@@ -141,6 +141,8 @@ REPL 按层次测试，不依赖手动输入：
 | 声明与解包 | `unit/runtime/test_declarations.py` |
 | 函数与闭包 | `unit/runtime/test_functions.py` |
 | 匿名 lambda 参数 | `unit/runtime/test_anonymous_params.py` |
+| DSL 声明、入口与名称解析 | `unit/frontend/test_dsl.py` |
+| object 接收者分派、闭包逃逸、重入与异常恢复 | `unit/runtime/test_dsl_receivers.py` |
 | 默认值/关键字/变长/块参数 | `unit/runtime/test_parameter_binding.py` |
 | 解释器运行时隔离 | `unit/runtime/test_runtime_isolation.py` |
 | `oort-core` 执行 | `unit/runtime/test_core_execution.py` |
