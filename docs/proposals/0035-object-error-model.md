@@ -1,6 +1,6 @@
 # OP 0035: 异常传播、显式捕获与跨方言 Result
 
-- **状态**：Accepted（已实现 F0 错误分类和 F1 保护调用，问号调用仍为候选）
+- **状态**：Accepted（已实现 F0～F2，问号调用仍为候选）
 - **作者**：Oort 设计讨论
 - **创建日期**：2026-12-30
 - **相关提案**：[OP 0005 类型系统](0005-type-system.md)、[OP 0015 文件与进程](0015-minimal-io-and-process.md)、[OP 0028 跨方言边界](0028-object-core-boundary.md)、[OP 0034 容器契约](0034-container-contracts.md)、[OP 0036 object 的 ADT](0036-object-adts.md)
@@ -15,7 +15,7 @@
 
 这项决定更新了 [OP 0005 的早期设想](0005-type-system.md#5-错误处理)。`Result` 和 `Option` 继续表达显式的返回约定。本文不要求实现 `?` 传播语法。
 
-以下用例还依赖 object 的 `match`。只需保存或打印结果时，参见[当前可运行的写法](../spec/08-stdlib.md#result)。
+以下示例在 object 中用 [`match` 处理保护调用的结果](../spec/08-stdlib.md#result)。
 
 ```oort
 #lang oort-object
@@ -30,9 +30,9 @@ def preview(paths) {
             result.Err(err) => {
                 if err.code == "io.not_found" {
                     print("缺文件", path)
-                    continue
+                } else {
+                    result.propagate(err)
                 }
-                result.propagate(err)
             }
         }
     }
@@ -96,7 +96,7 @@ print(x)
 
 **F0 已实现的范围**。两条 object 执行路径共用同一套原生调用处理。运行时区分操作失败、程序错误、宿主故障与导入错误。只有文件操作主动产生的 `OortOperationError` 带有可独立保存的只读记录。其他位置抛出同名系统异常也不会得到这份记录。现有诊断的 `recoverable` 标志不参与分类。退出和外部中断沿用原控制路径。
 
-[文件接口](../spec/08-stdlib.md#io)在未处理时仍会中止执行。F1 已能保护一次调用，结果解包留给 ADT1，跨方言异常协议留给 F5。
+[文件接口](../spec/08-stdlib.md#io)在未处理时仍会中止执行。F1 和 F2 已支持保护一次调用并解包结果。跨方言异常协议留给 F5。
 
 ## 2. 首版接口和求值顺序
 
@@ -108,13 +108,13 @@ print(x)
 2. 标准库标记的操作失败到达这个保护范围时变成 `Err(error)`。若回调内部已捕获，该次失败不会再到达这里。`Fault` 和控制信号始终穿过 `attempt`。
 3. 读取结果、执行补救代码或稍后调用逃逸闭包时，原保护范围已经结束。嵌套保护只处理自己执行期间发生的失败，不跟随闭包保存。
 4. `result.propagate(error)` 只接受本模块捕获的操作错误，保留原错误码和首次失败位置，向当前外层传播。传入普通字符串或 core 业务载荷报类型错误。
-5. 沿用普通函数返回和循环规则。`return` 只返回当前闭包，不能从保护块直接跳出外层循环。需要 `continue` 时像开头那样在循环体里判断结果。
+5. `return` 只返回当前闭包，不能从保护块直接跳出外层循环。当前 object 的 `match` 分支也不能跳到外层循环。可以让分支返回布尔值，再在循环体里判断是否 `continue`。
 
 首版只允许标准库产生这类操作失败。`attempt` 是把限定种类的异常转成值的函数。后续增加 `try/catch` 时仍保留它的范围，新增异常种类不会自动被它捕获。应用自定义异常、`finally` 和 `?` 的范围另行评审。
 
 ### 2.2 在 object 里读结果
 
-后续采用 [OP 0036 的模式匹配](0036-object-adts.md)。`result.Ok(text)` 和 `result.Err(err)` 按预置声明及分支身份解包。无需先调用 `is_ok` 再取值。`is_ok`、`value`、`error` 暂不列为首版必需接口。不能用结果的真假判断成功或失败。
+采用 [OP 0036 的模式匹配](0036-object-adts.md)。`result.Ok(text)` 和 `result.Err(err)` 按预置声明及分支身份解包。无需先调用 `is_ok` 再取值。`is_ok`、`value`、`error` 暂不列为首版必需接口。不能用结果的真假判断成功或失败。
 
 **谁应当提供类型标注？** 直接构造泛型值的人负责提供完整标注。调用 `attempt` 的人只接收结果，无需重写库的返回类型。F1 使用预置 `Result`，由标准库固定两个类型实参。内部名称为 `<object>::Dynamic` 和 `<result>::OperationError`。前者保存任意 object 返回值，后者只接受第 2.3 节的操作错误。两者都由库预先规定，不从本次成功或失败猜出另一侧的类型。
 
@@ -240,8 +240,8 @@ val r = result.attempt() do { io.read_file(resolve_path(name)) }
 以下是建议的验证顺序。先验证 A 的小范围用法，再逐步实现 C。
 
 1. **F0，区分错误来源（已实现）**。见[上面的对照程序](#12-为什么不能直接捕获现有的运行期错误)和 `tests/unit/runtime/test_runtime_errors.py`。
-2. **F1，object 保护调用（已实现）**。`tests/unit/runtime/test_result_module.py` 覆盖读写、非法编码、只执行一次、嵌套、失败后继续与重试。测试通过专用辅助函数取出载荷，核对 `result.propagate` 保留错误码与首次失败位置。ADT1 开放后再用纯脚本验证这一步。
-3. **F2 由 [OP 0036 的 ADT1](0036-object-adts.md#7-实现与验收顺序) 承接**。通过 `match` 验证保护结果与 core 预置结果，用未命中反例确认 `MatchFault` 穿过 `attempt`。同名用户枚举和可变载荷的扩展测试归 ADT2。
+2. **F1，object 保护调用（已实现）**。`tests/unit/runtime/test_result_module.py` 覆盖读写、非法编码、只执行一次、嵌套、失败后继续与重试。
+3. **F2，结果解包（已实现）**。由 [OP 0036 的 ADT1](0036-object-adts.md#7-实现与验收顺序) 承接。纯脚本在 `Err` 分支调用 `result.propagate`，核对错误码与首次失败位置。未命中时 `MatchFault` 穿过 `attempt`。
 4. **F3，显式传播**。验证重新抛出、包装原因和用户异常的范围，禁止脚本伪造宿主退出。
 5. **F4，object 的词法保护区**。验证内层优先、处理器自身失败、显式捕获 `Fault`、接收者恢复、重入、跳转和清理顺序。
 6. **F5，跨方言传播**。先覆盖上表三个失败点。反向调用开放后，再加入 object → core → object 的展开、回调失败与临时根验证。

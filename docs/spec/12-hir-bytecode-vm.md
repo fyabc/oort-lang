@@ -229,7 +229,8 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
   `(value, valid:Bool)` 二元组，value=None→null，valid 写标志寄存器。
 - **match**：逐 arm 匹配模式（wildcard 恒真；name 绑定；constructor 校验 variant 与
   payload 元数），命中后以绑定值为实参调 arm 闭包；全失配抛
-  `OortRuntimeError("No match arm matched value ...")`。
+  `MatchFault`。object 预置模式的 constructor 名携带声明来源和类型名，例如
+  `<core-prelude>::Result::Ok`。VM 先核对声明，再读字段，`.obc` 沿用原有字符串字段。
 - **模块**：每模块独立全局环境；`IMPORT` 经共享 ModuleLoader（路径解析、缓存、循环
   检测）；object → core 走[单向函数边界](07-modules.md#跨方言函数调用)，core → object 仍拒绝；两种形式都
   激活被导入模块的顶层扩展。

@@ -35,6 +35,10 @@ class OortRuntimeError(OortException):
     kind = RuntimeErrorKind.FAULT
 
 
+class MatchFault(OortRuntimeError):
+    """An object match exhausted its arms without selecting a result."""
+
+
 class OortOperationError(OortRuntimeError):
     """Only explicitly classified failures carry an operation record."""
 

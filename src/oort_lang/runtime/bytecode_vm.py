@@ -35,6 +35,7 @@ from ..diagnostics.runtime_errors import (
     OortTypeError,
 )
 from ..source.source_position import SourcePosition
+from .adt import constructor_fields, match_fault
 from .call_protocol import (
     ArgKind,
     ArgumentBindingError,
@@ -672,10 +673,7 @@ class BytecodeVM:
                     registers[a] = closure.invoke(args, position)
                     break
                 else:
-                    raise OortRuntimeError(
-                        f"No match arm matched value {scrutinee!r}.",
-                        position,
-                    )
+                    raise match_fault(scrutinee, position)
                 pc += 1
             elif op is Op.BUILD_CLASS:
                 spec = constants[decoded.bx]
@@ -1067,15 +1065,10 @@ class BytecodeVM:
             bindings[pattern.name] = value
             return True
         if pattern.kind == "constructor":
-            if not isinstance(value, OortADT) or value.variant != pattern.name:
+            fields = constructor_fields(pattern.name, len(pattern.args), value, position)
+            if fields is None:
                 return False
-            if len(value.values) != len(pattern.args):
-                raise OortTypeError(
-                    f"Constructor {pattern.name!r} expects {len(value.values)} "
-                    f"argument(s), got {len(pattern.args)}.",
-                    position,
-                )
-            for subpattern, payload in zip(pattern.args, value.values, strict=True):
+            for subpattern, payload in zip(pattern.args, fields, strict=True):
                 if not self._match_pattern(subpattern, payload, bindings, position):
                     return False
             return True

@@ -196,7 +196,7 @@ class NamePattern(Pattern):
 
 
 class ConstructorPattern(Pattern):
-    def __init__(self, context: ParserRuleContext, name: str, args: Iterable[Pattern]):
+    def __init__(self, context: NodeContext, name: str, args: Iterable[Pattern]):
         super().__init__(context)
         self.name = name
         self.args = list(args)

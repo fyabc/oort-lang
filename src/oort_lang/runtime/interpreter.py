@@ -18,6 +18,7 @@ from ..diagnostics.runtime_errors import (
     OortTypeError,
 )
 from ..source.source_position import SourcePosition
+from .adt import constructor_fields, match_fault
 from .builtins import setup_builtins
 from .call_args import ArgumentBindingError, EvaluatedArgument
 from .control_flow_exceptions import OortBreak, OortContinue, OortReturn
@@ -1143,10 +1144,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             finally:
                 self.env = prev
 
-        raise OortRuntimeError(
-            f"No match arm matched value {value!r}.",
-            node.position,
-        )
+        raise match_fault(value, node.position)
 
     def _match_pattern(
         self,
@@ -1201,15 +1199,10 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             bindings[pattern.name] = value
             return True
         if isinstance(pattern, nodes.ConstructorPattern):
-            if not isinstance(value, OortADT) or value.variant != pattern.name:
+            fields = constructor_fields(pattern.name, len(pattern.args), value, pattern.position)
+            if fields is None:
                 return False
-            if len(value.values) != len(pattern.args):
-                raise OortTypeError(
-                    f"Constructor {pattern.name!r} expects {len(value.values)} "
-                    f"argument(s), got {len(pattern.args)}.",
-                    pattern.position,
-                )
-            for subpattern, payload in zip(pattern.args, value.values):
+            for subpattern, payload in zip(pattern.args, fields, strict=True):
                 if not self._match_pattern(subpattern, payload, bindings):
                     return False
             return True

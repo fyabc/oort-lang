@@ -22,6 +22,7 @@ from ..hir.typed import (
     IrTypeLike,
     adt_runtime_name,
 )
+from ..runtime.adt import copy_boundary_value
 from ..runtime.functions import OortNativeFunction
 from ..runtime.native import NativeMode
 from ..runtime.objects import (
@@ -127,34 +128,6 @@ def _guard(
         raise fail()
 
 
-def _copy_value(value: OortObject) -> OortObject:
-    """Copy containers across the boundary; scalars are immutable and shared."""
-
-    if type(value) is OortADT:
-        return OortADT(
-            value.type,
-            value.variant,
-            tuple(_copy_value(item) for item in value.values),
-        )
-    if type(value) is OortList:
-        return OortList([_copy_value(item) for item in value.value])
-    if type(value) is OortTuple:
-        return OortTuple(tuple(_copy_value(item) for item in value.value))
-    if type(value) is OortSet:
-        return OortSet({_copy_value(item) for item in value.value})
-    if type(value) is OortDict:
-        return OortDict({_copy_value(key): _copy_value(item) for key, item in value.value.items()})
-    if isinstance(
-        value,
-        (OortInt, OortFloat, OortBool, OortString, OortNull),
-    ):
-        return value
-    raise OortTypeError(
-        f"Boundary cannot copy value of type {_value_kind(value)}.",
-        _BOUNDARY_POSITION,
-    )
-
-
 _RustFunction = Callable[[tuple[OortObject, ...]], OortObject]
 
 
@@ -235,7 +208,7 @@ class TypedBoundaryFunction(OortNativeFunction):
 
         # Native exports are callables. Only the Python fallback has a VM to invoke.
         if not callable(self.callee):
-            copied = [_copy_value(arg) for arg in arguments]
+            copied = [copy_boundary_value(arg, _BOUNDARY_POSITION) for arg in arguments]
             result = self.callee.invoke(self.proto, copied, position)
         else:
             try:
@@ -247,7 +220,7 @@ class TypedBoundaryFunction(OortNativeFunction):
 
         return_type = self.proto.types[self.proto.ret_type]
         _guard(return_type, result, f"'{self.proto.name}' return value", position)
-        return result if callable(self.callee) else _copy_value(result)
+        return result if callable(self.callee) else copy_boundary_value(result, _BOUNDARY_POSITION)
 
 
 def execute_core_module(

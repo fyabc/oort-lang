@@ -11,8 +11,10 @@
 - `oort-object` 的解释器和字节码 VM 在内部区分文件操作失败、程序错误、导入失败和宿主故障。
   文件操作失败保留原路径及读写位置，未捕获时沿用原诊断。
 - `oort-object` 新增 `result.attempt do { ... }`，将正常返回值或文件操作失败装入 `Ok` 或 `Err`。
-  结果可保存、打印和传递，暂不支持用 `match` 解包。
   使用 `from "std/result" import attempt` 可避免占用变量名 `result`。
+- `oort-object` 可用 `match` 解包 `std/result` 和 `std/option` 的预置分支。
+  支持别名、嵌套和 `_`。未命中会报告 `MatchFault`，`attempt` 不会捕获它。
+  从 `Err` 取出的操作错误可交给 `result.propagate` 按原位置重新抛出。
 - 两种方言支持声明式 DSL 接收者块。用 `@[Dsl(组名)]`、`@[Member]` 和 `@[Builder(入口, 层名)]` 登记操作后，
   可在 `@书 do { ... }` 内省略这些操作的接收者。只有尾随块时可省略空括号。
   编译器会检查错层和同名歧义。

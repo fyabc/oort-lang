@@ -1,0 +1,13 @@
+# 成功时检查文本，失败时指出哪条路径出了问题，然后继续。
+import "std/io"
+import "std/os"
+from "std/result" import attempt, Ok, Err
+
+val paths = if len(os.args) == 0 { [os.script] } else { os.args }
+for path in paths {
+    val read = attempt do { io.read_file(path) }
+    match read {
+        Ok(text) => print("nonempty", len(text) > 0)
+        Err(error) => print(error.code, error.path)
+    }
+}

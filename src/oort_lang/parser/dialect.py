@@ -33,7 +33,7 @@ class DialectFeatures:
     class_body_vars: bool = False
     #: Whether semantic analysis runs the independent static checker.
     type_checking: bool = False
-    #: Whether ADT declarations and `match` are enabled.
+    #: Whether full enum declarations and static pattern checking are enabled.
     adt: bool = False
     #: Bind a trailing lambda as the last positional argument, without a
     #: separate block channel for signatures that accept `&block`.

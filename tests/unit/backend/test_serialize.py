@@ -113,8 +113,15 @@ def test_round_trip_execution(source, tmp_path):
     assert _run(restored) == _run(program)
 
 
-def test_standard_imports_keep_full_path_and_bind_leaf_after_round_trip(tmp_path):
-    program = _compile('import "std/math"\nfrom "std/math" import sqrt\nmath.floor(sqrt(10))\n')
+@pytest.mark.parametrize(
+    "source",
+    [
+        'import "std/math"\nfrom "std/math" import sqrt\nmath.floor(sqrt(10))\n',
+        'from "std/result" import attempt, Ok\nmatch attempt do { 3 } { Ok(x) => x }\n',
+    ],
+)
+def test_standard_imports_keep_full_path_and_bind_leaf_after_round_trip(tmp_path, source):
+    program = _compile(source)
     path = tmp_path / "stdlib.obc"
     write_obc(program, path)
     restored = read_obc(path)

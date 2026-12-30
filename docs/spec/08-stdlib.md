@@ -2,7 +2,7 @@
 
 > 本页描述 `oort-object` v1 的最小标准库（[OP 0012](../proposals/0012-standard-library.md)、
 > [OP 0015](../proposals/0015-minimal-io-and-process.md)）。
-> 集合助手是全局内建。五个标准库模块从 `std/` 导入。
+> 集合助手是全局内建。六个标准库模块从 `std/` 导入。
 > 所有集合助手都是**急切**的：返回新的 List，不返回惰性迭代器。
 > 用户定义的可迭代对象遵循 [09-iterators.md](09-iterators.md)；助手会接受
 > 有限用户迭代器并立即 drain 成 List。
@@ -124,13 +124,16 @@ import "std/io"
 import "std/result"
 
 for path in ["draft.txt", "notes.txt"] {
-    val checked = result.attempt do { len(io.read_file(path)) > 0 }
-    print(path, checked)
+    val checked = result.attempt do { io.read_file(path) }
+    match checked {
+        result.Ok(text) => print(path, len(text))
+        result.Err(err) => print(err.code, err.path)
+    }
 }
 ```
 
 - `result.attempt(f)` 同步调用 `f()` 一次。也可以写成 `result.attempt() do { ... }`。
-  正常返回的值原样装入 `Ok`。空文件得到 `Ok(false)`，成功写文件得到 `Ok(null)`。
+  正常返回的值原样装入 `Ok`。上例读取空文件得到 `Ok("")`，成功写文件得到 `Ok(null)`。
   如果回调已经返回一个 `Err(e)`，外层得到 `Ok(Err(e))`。
 - 只有回调执行期间由 `io` 标记的操作失败才产生 `Err`。错误码为 `io.not_found`、
   `io.permission_denied`、`io.decode`、`io.encode` 或 `io.other`。
@@ -139,9 +142,23 @@ for path in ["draft.txt", "notes.txt"] {
   参数类型错误、除零、导入失败、宿主资源耗尽和 `os.exit` 都会穿过保护范围。
 - 可以保存、打印或传递结果。库已固定结果的两个类型实参，调用者无需标注。
   不能把它直接传给要求 `Result[Int, String]` 等具体类型的 core 函数。
-- object 还不能用 `match` 解包结果。`result.propagate(error)` 只接受从失败分支取出的
+- `result.propagate(error)` 只接受从 `attempt` 的失败分支取出的
   操作错误，按首次失败的位置重新抛出。传入整个 `Err` 或字符串会报类型错误。
-  纯脚本要等[模式匹配](../proposals/0036-object-adts.md)开放后才能取出这个参数。
+  上例可将 `print(err.code, err.path)` 换成 `result.propagate(err)`，让调用方处理失败。
+
+### 在 object 中匹配 Result 和 Option
+
+`import "std/result"` 提供 `result.Ok(x)` 和 `result.Err(e)` 模式。
+`import "std/option" as opt` 提供 `opt.Some(x)` 和 `opt.None`。
+也可按名导入，例如 `from "std/result" import attempt, Ok, Err as Failed`。
+这些模式只用来读取已有值。object 尚不能直接调用构造器，`std/option` 也没有普通值导出。
+
+- `match` 只计算一次输入，按书写顺序选择第一个匹配的分支。分支的结果就是表达式的值。
+  `_` 匹配任何值，普通字段名只在当前分支内绑定。允许嵌套，如 `Ok(Failed(e))`。
+- 按枚举声明和分支匹配，同名属性或字典键不会命中。模式不区分类型实参，原值仍保留实参。
+  `attempt` 成功时保留原对象。解包来自 core 的可变载荷会递归复制，修改副本不影响原值。
+- 可以省略兜底。全部未命中时在 `match` 处报告 `MatchFault`，`attempt` 不捕获它。
+  已命中的分支抛错时直接向外传播，不再尝试下一分支。其他限制见[支持矩阵](06-conformance.md)。
 
 ## `os`
 
@@ -169,7 +186,7 @@ if len(os.args) != 1 {
 
 ## 原生标准库模块
 
-- `import "std/io"`、`import "std/math"`、`import "std/os"`、`import "std/result"`、`import "std/string"`、
+- `import "std/io"`、`import "std/math"`、`import "std/option"`、`import "std/os"`、`import "std/result"`、`import "std/string"`、
   `from "std/math" import sqrt` 等工作方式与普通模块一致；模块对象只读，重复导入
   返回同一对象。
 - 标准库导入必须带 `std/`。裸名 `math` 仍能作为变量名，也可用于导入项目文件。

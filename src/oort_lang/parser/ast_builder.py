@@ -379,14 +379,21 @@ class ASTBuilder(ExpressionParsingMixin, ParameterParsingMixin, OortVisitor):
             return WildcardPattern(ctx)
         return NamePattern(ctx, name)
 
+    def visitQualifiedPattern(self, ctx: OortParser.QualifiedPatternContext) -> Pattern:
+        name = ".".join(part.getText() for part in ctx.identifier())
+        return self._constructor_pattern(ctx, name)
+
     def visitConstructorPattern(self, ctx: OortParser.ConstructorPatternContext) -> Pattern:
+        return self._constructor_pattern(ctx, ctx.identifier().getText())
+
+    def _constructor_pattern(self, ctx, name: str) -> Pattern:
         pattern_list = ctx.patternList()
         args = (
             []
             if pattern_list is None
             else [self.visit(pattern) for pattern in pattern_list.pattern()]
         )
-        return ConstructorPattern(ctx, ctx.identifier().getText(), args)
+        return ConstructorPattern(ctx, name, args)
 
     def parseClassName(self, ctx: OortParser.ClassNameContext) -> list[str]:
         if ctx is None:

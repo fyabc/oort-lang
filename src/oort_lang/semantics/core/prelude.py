@@ -10,9 +10,9 @@ across modules even though each module owns its own injected template.
 
 from ...ast import nodes
 from ...ast.nodes.declarations import VarianceKind
+from ...source.prelude import CORE_PRELUDE_ORIGIN
 from ...source.source_position import SourcePosition
 
-CORE_PRELUDE_ORIGIN = "<core-prelude>"
 CORE_PRELUDE_TYPES = frozenset({"Option", "Result"})
 CORE_PRELUDE_CONSTRUCTORS = frozenset({"Some", "None", "Ok", "Err"})
 

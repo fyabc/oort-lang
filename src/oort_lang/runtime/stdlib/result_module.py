@@ -1,15 +1,11 @@
 """Protected object calls. Only a marked operation failure becomes an Err."""
 
 from ...diagnostics.runtime_errors import OortOperationError, OperationFailure
+from ..adt import ATTEMPT_RESULT_NAME, OPERATION_ERROR_NAME
 from ..functions import OortNativeFunction
 from ..native import NativeContext, NativeMode
 from ..objects import OortADT, OortModule, OortNativeMixin, OortObject, wrap_value
 from ..type_system import OortType
-
-# Use the prelude declaration with two private, fully qualified arguments.
-# Neither argument is a wildcard when a value is passed back to core.
-_ERROR_NAME = "<result>::OperationError"
-_RESULT_NAME = f"<core-prelude>::Result[<object>::Dynamic, {_ERROR_NAME}]"
 
 
 class _OperationErrorValue(OortNativeMixin):
@@ -31,9 +27,8 @@ class _OperationErrorValue(OortNativeMixin):
 def build_result_module(interpreter, module_name: str) -> OortModule:
     with interpreter.runtime.activate():
         env = interpreter.create_module_env(module_name)
-        error_type = OortType.create_type_object(_ERROR_NAME)
-        result_type = OortType.create_type_object(_RESULT_NAME)
-        result_type.adt_variants = {"Ok": 1, "Err": 1}
+        error_type = OortType.create_type_object(OPERATION_ERROR_NAME)
+        result_type = OortType.create_type_object(ATTEMPT_RESULT_NAME)
 
         def attempt(ctx: NativeContext, *args: OortObject) -> OortADT:
             if len(args) != 1:

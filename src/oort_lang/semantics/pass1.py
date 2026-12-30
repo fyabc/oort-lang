@@ -15,6 +15,7 @@ from ..source.source_position import SourcePosition
 from .decl import OutsideDeclType
 from .dsl import DslFrontend, Resolver
 from .functions import FunctionResolverMixin
+from .object_patterns import ObjectPatterns
 from .resolution import ScopeResolverMixin
 
 T = TypeVar("T")
@@ -45,6 +46,8 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
 
         # All scopes (except <global>)
         self.scopes = []
+        self.patterns = None if dialect.features.adt else ObjectPatterns(self._unsupported)
+        self._arm_context: list[tuple[nodes.FunctionDef | None, nodes.ASTNode | None]] = []
 
         self._current_decl = OutsideDeclType.NONE
         self._current_func: nodes.FunctionDef | None = None
@@ -55,6 +58,8 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
         return node.accept(self)
 
     def visit_module(self, node: nodes.ModuleNode) -> T | None:
+        if self.patterns:
+            self.patterns.prepare(node)
         self.dsl.prepare(node)
         # Skip extra scope for `body`.
         return self.visit_children(node.body)
@@ -179,6 +184,11 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
             )
 
     def visit_return_expr(self, node: nodes.ReturnExpr) -> T | None:
+        if self._arm_context and self._current_func is self._arm_context[-1][0]:
+            self._unsupported(
+                "Cannot return from an enclosing function inside an object match arm.", node
+            )
+            return None
         if not self._current_decl.is_function:
             self.error_handler.add(
                 OortSyntaxError("Return outside function.", node.position),
@@ -193,6 +203,9 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
             node.value.accept(self)
 
     def visit_continue_expr(self, node: nodes.ContinueExpr) -> T | None:
+        if self._arm_context and self._current_loop is self._arm_context[-1][1]:
+            self._unsupported("Cannot jump to an enclosing loop inside an object match arm.", node)
+            return None
         if self._current_loop is None:
             self.error_handler.add(
                 OortSyntaxError("Continue outside loop.", node.position),
@@ -200,6 +213,9 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
             )
 
     def visit_break_expr(self, node: nodes.BreakExpr) -> T | None:
+        if self._arm_context and self._current_loop is self._arm_context[-1][1]:
+            self._unsupported("Cannot jump to an enclosing loop inside an object match arm.", node)
+            return None
         if self._current_loop is None:
             self.error_handler.add(
                 OortSyntaxError("Break outside loop.", node.position),
@@ -285,11 +301,15 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
         return None
 
     def visit_match_expr(self, node: nodes.MatchExpr) -> T | None:
-        if not self.dialect.features.adt:
-            self._unsupported("match is only supported in oort-core yet.", node)
-            return None
         node.scrutinee.accept(self)
         for arm in node.arms:
+            if self.patterns:
+                arm.pattern = self.patterns.resolve(arm.pattern)
+                if arm.guard is not None:
+                    self._unsupported(
+                        "Match guards are not supported in oort-object yet.", arm.guard
+                    )
+                self._arm_context.append((self._current_func, self._current_loop))
             self.begin_scope()
             try:
                 bindings = self._pattern_bindings(arm.pattern)
@@ -302,6 +322,8 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
                 arm.body.accept(self)
             finally:
                 self.end_scope()
+                if self.patterns:
+                    self._arm_context.pop()
         return None
 
     def _pattern_bindings(self, pattern: nodes.Pattern) -> list[tuple[str, SourcePosition]]:
@@ -317,6 +339,10 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
             if isinstance(current, nodes.NamePattern):
                 names.append((current.name, current.position))
             elif isinstance(current, nodes.ConstructorPattern):
+                if not self.patterns and "." in current.name:
+                    self._unsupported(
+                        "Qualified patterns are not supported in oort-core yet.", current
+                    )
                 for arg in current.args:
                     walk(arg)
             elif isinstance(current, nodes.TuplePattern):

@@ -222,6 +222,7 @@ pattern
 patternPrimary
     : patternLiteral                     # LiteralPattern
     | LPA patternList? RPA               # TuplePattern
+    | identifier DOT identifier (LPA patternList? RPA)? # QualifiedPattern
     | identifier LPA patternList? RPA    # ConstructorPattern
     | identifier                         # NamePattern
     ;

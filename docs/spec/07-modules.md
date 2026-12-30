@@ -110,7 +110,9 @@ oort --module-path ./libs main.ort
   读取，支持 `import "m"` / `from "m" import ...` 与再导出。详见
   [11-core-probe.md](11-core-probe.md)。
 - `oort-object` 可以导入 `oort-core` 的导出函数，反向导入被拒绝。
-- 当前五个 `std/` 模块仅支持 `oort-object`。core 的预置类型仍可直接使用。
+- 当前六个 `std/` 模块仅支持 `oort-object`。core 的预置类型仍可直接使用。
+- `std/result`、`std/option` 的[模式名](08-stdlib.md#result)只在本模块的模式中有效。
+  支持模块别名和选择性导入别名，不产生可调用或可再导出的值。
 
 ### 跨方言函数调用
 
@@ -123,6 +125,7 @@ oort --module-path ./libs main.ort
 - `List`、`Tuple`、`Set` 和 `Dict` 递归检查并按值复制。任一侧修改容器都不会改变另一侧的原值。
 - 动态侧可以持有、打印和回传 core 返回的 ADT。回传时核对声明模块、类型名与类型实参，
   复制载荷。不同模块中同名的 ADT 不能互换。
+  对预置 `Result` 和 `Option` 还能用 `match` 解包，修改取出的副本不影响原值。
 - 该导入路径拒绝库中的顶层 `val`/`var`、类和接口声明。动态函数不能作为回调传入 core。
 - 参数检查失败时定位到动态调用点，报告函数名和不匹配的参数。函数体中的错误定位到
   core 源码。切换执行后端不改变这些规则。

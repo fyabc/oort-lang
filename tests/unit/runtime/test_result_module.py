@@ -1,21 +1,18 @@
 """Protected object calls, with independent expectations for both execution paths."""
 
 import errno
-from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
 
 from oort_lang.diagnostics.runtime_errors import (
+    MatchFault,
     OortHostError,
     OortOperationError,
     OortRuntimeError,
     OortTypeError,
 )
 from oort_lang.driver.compiler import CompilerError
-from oort_lang.runtime import stdlib
-from oort_lang.runtime.functions import OortNativeFunction
-from oort_lang.runtime.native import NativeMode
 from oort_lang.runtime.objects import OortADT
 from oort_lang.runtime.stdlib import io_module
 from oort_lang.semantics.core.prelude import CORE_PRELUDE_ORIGIN
@@ -240,33 +237,13 @@ def test_attempt_does_not_swallow_exit_or_host_failure(target):
     assert isinstance(error, OortHostError)
 
 
-@pytest.fixture
-def expose_payload(monkeypatch):
-    # ADT1 will expose pattern bindings. Until then, use a test-only native
-    # extractor to exercise real object code with a genuine operation error.
-    descriptor = stdlib.STANDARD_MODULES["std/result"]
-
-    def build(interpreter, name):
-        module = descriptor.build(interpreter, name)
-        with interpreter.runtime.activate():
-            module.env.define(
-                "test_payload",
-                OortNativeFunction(lambda r: r.values[0], mode=NativeMode.VALUE),
-            )
-        return module
-
-    monkeypatch.setitem(stdlib.STANDARD_MODULES, descriptor.name, replace(descriptor, build=build))
-
-
-def test_propagate_preserves_original_failure(
-    target, tmp_path, monkeypatch, expose_payload, run_source
-):
+def test_propagate_preserves_original_failure(target, tmp_path, monkeypatch, run_source):
     monkeypatch.chdir(tmp_path)
     source = """\
 import "std/result"
 import "std/io"
 val failed = result.attempt do { io.read_file("missing") }
-val err = result.test_payload(failed)
+val err = match failed { result.Err(e) => e }
 """
     first, second = run_source(
         source + "val outer = result.attempt do { result.propagate(err) }\n(failed, outer)",
@@ -325,3 +302,42 @@ def divide(n: Int) -> Int { 12 // n }
     arithmetic = failure(target, imports + "result.attempt do { lib.divide(0) }")
     assert type(arithmetic) is OortRuntimeError
     assert arithmetic.position.filename.endswith("lib.ort")
+
+
+@pytest.mark.parametrize(
+    ("body", "actual"),
+    [
+        ("match 1 { result.Ok(x) => x }", "Int"),
+        ("match result.attempt do { false } { result.Err(e) => e }", "variant Ok"),
+        ('match result.attempt do { io.read_file("bad") } { result.Ok(x) => x }', "variant Err"),
+        ("match null {}", "Null"),
+    ],
+)
+def test_match_fault_escapes_attempt(target, tmp_path, monkeypatch, body, actual):
+    monkeypatch.chdir(tmp_path)
+    source = 'import "std/io"\nimport "std/result"\nresult.attempt do {\n    ' + body + "\n}"
+    error = failure(target, source)
+    assert type(error) is MatchFault
+    assert error.position.start_line == 4 and error.position.start_column == 4
+    assert actual in error.msg
+
+
+def test_branch_failure_is_not_a_mismatch(target, tmp_path, monkeypatch, run_source):
+    monkeypatch.chdir(tmp_path)
+    run = run_source(
+        """\
+from "std/result" import attempt, Ok, Err
+import "std/io"
+val result = attempt do {
+    match attempt do { 42 } {
+        Ok(n) => io.read_file("missing")
+        _ => print("wrong fallback")
+    }
+}
+match result {
+    Err(e) => print(e.code, e.operation, e.path, e.line)
+}
+""",
+        target,
+    )
+    assert run.stdout == "io.not_found io.read_file missing 5\n"

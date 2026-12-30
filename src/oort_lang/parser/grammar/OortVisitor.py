@@ -304,6 +304,11 @@ class OortVisitor(ParseTreeVisitor):
         return self.visitChildren(ctx)
 
 
+    # Visit a parse tree produced by OortParser#QualifiedPattern.
+    def visitQualifiedPattern(self, ctx:OortParser.QualifiedPatternContext):
+        return self.visitChildren(ctx)
+
+
     # Visit a parse tree produced by OortParser#ConstructorPattern.
     def visitConstructorPattern(self, ctx:OortParser.ConstructorPatternContext):
         return self.visitChildren(ctx)

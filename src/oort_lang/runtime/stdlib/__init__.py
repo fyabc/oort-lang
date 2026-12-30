@@ -29,11 +29,17 @@ class StandardModule:
     dialects: tuple[str, ...] = ("oort-object",)
 
 
+def _build_option_module(interpreter: ASTInterpreter, name: str) -> OortModule:
+    # Some and None are patterns only. There are no callable exports yet.
+    return interpreter.new_module(name, interpreter.create_module_env(name))
+
+
 STANDARD_MODULES = {
     module.name: module
     for module in (
         StandardModule("std/io", build_io_module),
         StandardModule("std/math", build_math_module),
+        StandardModule("std/option", _build_option_module),
         StandardModule("std/os", build_os_module),
         StandardModule("std/result", build_result_module),
         StandardModule("std/string", build_string_module),
