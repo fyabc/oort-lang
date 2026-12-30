@@ -118,6 +118,8 @@ def test_round_trip_execution(source, tmp_path):
     [
         'import "std/math"\nfrom "std/math" import sqrt\nmath.floor(sqrt(10))\n',
         'from "std/result" import attempt, Ok\nmatch attempt do { 3 } { Ok(x) => x }\n',
+        'from "std/result" import attempt, Ok\n'
+        "match attempt do { 3 } { Ok(x) if x < 2 => 0, Ok(x) if x > 2 => x }\n",
     ],
 )
 def test_standard_imports_keep_full_path_and_bind_leaf_after_round_trip(tmp_path, source):

@@ -45,7 +45,7 @@
 | [集合助手](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_00_collections.ort) | `map` / `filter` / `sorted` / `zip` |
 | [math 与 string](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_01_math_string.ort) | 原生标准库模块 |
 | [逐个检查文本文件](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_02_result_attempt.ort) | `result.attempt` 让批处理在读取失败后继续 |
-| [分别处理读取成功和失败](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_03_result_match.ort) | `match` 解包 `Ok` 和 `Err`，报告缺失路径后继续 |
+| [分别处理读取成功和失败](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_03_result_match.ort) | `match` 用守卫区分空文件和非空文件，报告读取失败后继续 |
 | [查询文件信息](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_04_file_info.ort) | `io.stat` 查看种类和字节数，跳过缺失路径，其他操作错误按原位置传播 |
 
 ## `oort-core` 薄探针

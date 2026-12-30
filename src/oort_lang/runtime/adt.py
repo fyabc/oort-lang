@@ -21,6 +21,13 @@ OPERATION_ERROR_NAME = "<result>::OperationError"
 ATTEMPT_RESULT_NAME = f"{CORE_PRELUDE_ORIGIN}::Result[<object>::Dynamic, {OPERATION_ERROR_NAME}]"
 
 
+def check_match_guard(value: OortObject, position: SourcePosition) -> bool:
+    """Match guards require Bool even where ordinary conditions allow truthiness."""
+    if not isinstance(value, OortBool):
+        raise OortTypeError(f"Match guard must be a Bool, got {value.type.name!r}.", position)
+    return value.value
+
+
 def match_fault(value: OortObject, position: SourcePosition) -> MatchFault:
     # Formatting arbitrary values could run user code or traverse a cyclic graph.
     actual = value.type.name

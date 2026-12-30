@@ -909,7 +909,7 @@ class HirLowerer:
             lhs = self._require_value(node.lhs)
             rhs = self._require_value(node.rhs)
             dst = self._alloc(node.position)
-            self._emit(BinOp(node.position, dst, node.op.text, lhs, rhs))
+            self._emit(BinOp(SourcePosition.from_token(node.op), dst, node.op.text, lhs, rhs))
             return dst
         if isinstance(node, nodes.IfExpr):
             return self._lower_if(node)

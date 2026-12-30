@@ -18,7 +18,7 @@ from ..diagnostics.runtime_errors import (
     OortTypeError,
 )
 from ..source.source_position import SourcePosition
-from .adt import constructor_fields, match_fault
+from .adt import check_match_guard, constructor_fields, match_fault
 from .builtins import setup_builtins
 from .call_args import ArgumentBindingError, EvaluatedArgument
 from .control_flow_exceptions import OortBreak, OortContinue, OortReturn
@@ -1138,7 +1138,9 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             prev = self.env
             try:
                 self.env = arm_env
-                if arm.guard is not None and not _is_truthy(arm.guard.accept(self)):
+                if arm.guard is not None and not check_match_guard(
+                    arm.guard.accept(self), arm.guard.position
+                ):
                     continue
                 return arm.body.accept(self)
             finally:

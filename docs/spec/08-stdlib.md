@@ -178,10 +178,31 @@ for path in ["draft.txt", "notes.txt"] {
 
 - `match` 只计算一次输入，按书写顺序选择第一个匹配的分支。分支的结果就是表达式的值。
   `_` 匹配任何值，普通字段名只在当前分支内绑定。允许嵌套，如 `Ok(Failed(e))`。
+- 可以在模式后加 `if 条件`，称为守卫。模式匹配后才计算一次守卫，守卫和分支体共用本次绑定。
+  守卫必须返回 `Bool`。`true` 执行分支体，`false` 继续检查下一分支。
+  即使普通 `if` 接受整数，`_ if 1 => ...` 也会在 `1` 处报类型错误。
+  守卫抛错时直接向外传播，已经发生的副作用不会回滚。
 - 按枚举声明和分支匹配，同名属性或字典键不会命中。模式不区分类型实参，原值仍保留实参。
-  `attempt` 成功时保留原对象。解包来自 core 的可变载荷会递归复制，修改副本不影响原值。
+  `attempt` 成功时保留原对象。每个分支解包来自 core 的可变载荷时都会递归复制，
+  守卫修改的副本只供本分支使用，下一分支重新从原值解包。
 - 可以省略兜底。全部未命中时在 `match` 处报告 `MatchFault`，`attempt` 不捕获它。
   已命中的分支抛错时直接向外传播，不再尝试下一分支。其他限制见[支持矩阵](06-conformance.md)。
+
+例如，查询路径时可以单独处理文件缺失，让调用方处理权限不足等其他失败。
+
+```oort
+import "std/io"
+import "std/result"
+
+def describe(path) {
+    match result.attempt do { io.stat(path) } {
+        result.Ok(info) if info.kind == "file" => "普通文件"
+        result.Ok(_) => "其他类型"
+        result.Err(e) if e.code == "io.not_found" => "路径不存在"
+        result.Err(e) => result.propagate(e)
+    }
+}
+```
 
 ## `os`
 

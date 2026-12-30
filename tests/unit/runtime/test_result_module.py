@@ -311,6 +311,7 @@ def divide(n: Int) -> Int { 12 // n }
         ("match result.attempt do { false } { result.Err(e) => e }", "variant Ok"),
         ('match result.attempt do { io.read_file("bad") } { result.Ok(x) => x }', "variant Err"),
         ("match null {}", "Null"),
+        ("match 1 { _ if false => 0 }", "Int"),
     ],
 )
 def test_match_fault_escapes_attempt(target, tmp_path, monkeypatch, body, actual):
@@ -320,6 +321,58 @@ def test_match_fault_escapes_attempt(target, tmp_path, monkeypatch, body, actual
     assert type(error) is MatchFault
     assert error.position.start_line == 4 and error.position.start_column == 4
     assert actual in error.msg
+
+
+@pytest.mark.parametrize(
+    ("expr", "actual"),
+    [("1", "Int"), ("0", "Int"), ('""', "String"), ("null", "Null"), ("[1]", "List")],
+)
+def test_guard_requires_bool_at_guard_position(target, expr, actual):
+    source = f"""\
+from "std/result" import attempt, Ok
+attempt do {{
+    match attempt do {{ {expr} }} {{
+        Ok(x) if x => 1
+        _ => 2
+    }}
+}}
+"""
+    error = failure(target, source)
+    assert type(error) is OortTypeError
+    assert error.msg == f"Match guard must be a Bool, got '{actual}'."
+    assert (error.position.start_line, error.position.start_column) == (4, 17)
+
+
+def test_guard_error_distinguishes_result_from_inner_failure(target):
+    source = "match 0 {\n    _ if 1 + 2 => 0\n    _ => 1\n}"
+    error = failure(target, source)
+    assert type(error) is OortTypeError
+    assert (error.position.start_line, error.position.start_column, error.position.stop_column) == (
+        2,
+        9,
+        13,
+    )
+    error = failure(target, source.replace("1 + 2", "1 // 0 == 1"))
+    assert type(error) is OortRuntimeError
+    assert (error.position.start_line, error.position.start_column) == (2, 11)
+
+
+def test_guard_failure_is_not_a_mismatch(target, tmp_path, monkeypatch, run_source):
+    monkeypatch.chdir(tmp_path)
+    source = """\
+import "std/io"
+from "std/result" import attempt, Ok, Err
+val outcome = attempt do {
+    match attempt do { "missing" } {
+        Ok(path) if io.stat(path).kind == "file" => print("wrong body")
+        _ => print("wrong fallback")
+    }
+}
+match outcome {
+    Err(e) if e.code == "io.not_found" => print(e.operation, e.path, e.line)
+}
+"""
+    assert run_source(source, target).stdout == "io.stat missing 5\n"
 
 
 def test_branch_failure_is_not_a_mismatch(target, tmp_path, monkeypatch, run_source):

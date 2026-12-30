@@ -18,7 +18,7 @@ UNSUPPORTED_CASES = [
     ("def f() { await g() }", "Async/await"),
     ("class C[T] {}", "Generic classes"),
     ("enum E { A }", "Enums are only supported in oort-core yet."),
-    ("match 1 { _ if true => 1 }", "Match guards are not supported in oort-object yet."),
+    ("match 1 { 1 if true => 1 }", "Only Result, Option"),
     ("def f { $0 }", "Anonymous parameters"),
     ("@[]", "Compiler attributes"),
     ('print(f"{1}")', "Formatted string"),

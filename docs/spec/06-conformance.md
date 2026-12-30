@@ -29,7 +29,7 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 | 模块 | `.ort` 文件模块；`import "m" [as x]`、`from "m" import a, b as c`；相对/裸名解析、`-I` 搜索路径、规范路径缓存、急切初始化与循环诊断；模块命名空间只读、导入名可再导出；`std/io` / `std/math` / `std/option` / `std/os` / `std/result` / `std/string` 内置原生模块 |
 | 内建 | `print`、`clock`、`type`、`len`、`range`、`str`、`repr`、`int`、`float`、`bool`；集合助手 `map`、`filter`、`zip`、`enumerate`、`sorted` |
 | 标准库 | 原生模块 [`std/io`](08-stdlib.md#io)（UTF-8 整文件读写、`stat` 与只读 `FileInfo`）、`std/math`（常量/数学函数）、`std/os`（参数、脚本路径、退出码）、`std/option`（预置模式）、`std/result`（保护调用与预置模式）与 `std/string`（切分/连接/大小写/查找/替换/`ord`/`chr`）；仅 `std/` 访问标准库，裸名按文件查找 |
-| object 匹配 | [`match`](08-stdlib.md#result) 读取预置 `Result` 与 `Option`，支持限定名、按名导入、别名、按位置嵌套解包和 `_`。无分支命中抛出 `MatchFault` |
+| object 匹配 | [`match`](08-stdlib.md#在-object-中匹配-result-和-option) 读取预置 `Result` 与 `Option`，支持限定名、按名导入、别名、按位置嵌套解包、`_` 和严格要求 `Bool` 的守卫。无分支命中抛出 `MatchFault` |
 
 ## 可解析但被拒绝
 
@@ -52,7 +52,7 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 | 非穷尽 | 缺少嵌套构造器/字面量/元组组合 | Match is not exhaustive; missing: <witness>. |
 | object 枚举声明 | `enum E { A }` | Enums are only supported in oort-core yet. |
 | object 未导入、拼错或字段数错误的模式 | `match x { Ok(n) => n }`（未导入） | Unknown object pattern / expects ... field(s) |
-| object 守卫、字面量、元组、或模式 | `match x { _ if true => 1 }` | Match guards are not supported / Only Result, Option ... |
+| object 字面量、元组、或模式 | `match x { 1 if true => 1 }` | Only Result, Option ... |
 | object 分支跨层跳转 | 分支内 `return` 到外层函数或 `break`、`continue` 到外层循环 | Cannot return / Cannot jump ... |
 | core 模块限定模式 | `match x { m.Ok(n) => n }` | Qualified patterns are not supported in oort-core yet. |
 | 无效编译器属性 | `@[]`、未识别的属性、连续标记、没有目标的属性 | Compiler attributes ... |

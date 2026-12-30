@@ -305,10 +305,6 @@ class Pass1Analyzer(ScopeResolverMixin, FunctionResolverMixin, ASTVisitor[T]):
         for arm in node.arms:
             if self.patterns:
                 arm.pattern = self.patterns.resolve(arm.pattern)
-                if arm.guard is not None:
-                    self._unsupported(
-                        "Match guards are not supported in oort-object yet.", arm.guard
-                    )
                 self._arm_context.append((self._current_func, self._current_loop))
             self.begin_scope()
             try:

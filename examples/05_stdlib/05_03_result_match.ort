@@ -7,7 +7,8 @@ val paths = if len(os.args) == 0 { [os.script] } else { os.args }
 for path in paths {
     val read = attempt do { io.read_file(path) }
     match read {
-        Ok(text) => print("nonempty", len(text) > 0)
+        Ok(text) if len(text) == 0 => print("empty", path)
+        Ok(_) => print("nonempty")
         Err(error) => print(error.code, error.path)
     }
 }

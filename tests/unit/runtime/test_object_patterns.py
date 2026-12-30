@@ -1,4 +1,4 @@
-"""ADT1: object pattern imports, nominal matching and propagation."""
+"""Object pattern imports, nominal matching, guards and propagation."""
 
 import pytest
 
@@ -85,6 +85,56 @@ print(xs, x is xs)
     assert run_source(code, target).stdout == "[42] true\n"
 
 
+def test_guard_order_scope_and_escaping_bindings(target, run_source):
+    code = """\
+from "std/result" import attempt, Ok, Err
+val x = "outer"
+val saved = [null]
+def read() {
+    print("read")
+    attempt do { attempt do { 7 } }
+}
+def reject(f) {
+    saved[0] = f
+    print("reject", f())
+    false
+}
+def choose(limit) {
+    match read() {
+        Ok(Err(e)) if print("wrong shape") => 0
+        Ok(Ok(x)) if reject(do { x }) => print("rejected")
+        Ok(Ok(n)) if n > limit => {
+            print("accept", x)
+            n
+        }
+        _ if print("too late") => 0
+    }
+}
+print(choose(6), saved[0](), x)
+print(match null { _ if false => 1, _ if true => 2 })
+print(if 1 { "ordinary" } else { "unexpected" })
+"""
+    assert (
+        run_source(code, target).stdout == "read\nreject 7\naccept outer\n7 7 outer\n2\nordinary\n"
+    )
+
+
+def test_guard_does_not_roll_back_dynamic_mutations(target, run_source):
+    code = """\
+from "std/result" import attempt, Ok
+def touch(xs, accept) {
+    xs[0] = xs[0] + 1
+    accept
+}
+val data = [0]
+match attempt do { data } {
+    Ok(xs) if touch(xs, false) => print("wrong")
+    Ok(xs) if touch(xs, true) => print(xs[0], xs is data)
+}
+"""
+    assert run_source(code, target).stdout == "2 true\n"
+
+
 def test_objects_never_impersonate_variants(target, run_source):
     code = """\
 import "std/result"
@@ -120,8 +170,8 @@ import "std/option" as opt
 from "std/option" import Some as Present, None as Empty
 import "./lib"
 print(match lib.some() { opt.None => 0, Present(n) => n })
-print(match lib.empty() { Empty => "empty" })
-print(match lib.nested() { Ok(opt.Some(n)) => n })
+print(match lib.empty() { Empty if true => "empty" })
+print(match lib.nested() { Ok(opt.Some(n)) if n > 0 => n })
 print(match lib.other() { Ok(s) => s })
 print(match attempt do { lib.bad() } { Ok(Err(msg)) => msg })
 """
@@ -144,11 +194,20 @@ def inspect(r: Result[List[List[Int]], String]) -> Int {
 import "./lib"
 from "std/result" import Ok
 val r = lib.rows()
+def change(rows, accept) {
+    print(rows[0][0])
+    rows[0][0] = "guard"
+    accept
+}
+match r {
+    Ok(xs) if change(xs, false) => print("wrong")
+    Ok(xs) if change(xs, true) => print(xs[0][0])
+}
 val xs = match r { Ok(rows) => rows }
 xs[0][0] = "changed"
 print(xs[0][0], lib.inspect(r), match r { Ok(ys) => ys[0][0] })
 """
-    assert run_source(code, target).stdout == "changed 7 7\n"
+    assert run_source(code, target).stdout == "7\n7\nguard\nchanged 7 7\n"
 
 
 @pytest.mark.parametrize(

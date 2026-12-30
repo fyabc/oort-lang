@@ -197,7 +197,9 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
   wildcard/name/constructor/literal_int/literal_float/literal_string/
   literal_bool/tuple/or（递归）；literal kind 带值 `value`，MatchArmSpec 带
   `guard_index`（守卫函数索引，None 表示无守卫）。守卫函数参数为 pattern 绑定，
-  返回 Bool；守卫为假时继续下一个 arm。
+  返回 Bool。守卫为假时继续下一个 arm。object 在运行时检查返回值类型，
+  非 Bool 的诊断使用守卫函数末尾 `RET` 记录的守卫表达式位置。
+  从带位置的 `.obc` 重新加载时，只保留起始行和列。
 - `ImportSpec`：module_path、alias、names、is_from（一个 IMPORT 承载两种 import）。
 - `ExtensionSpec`：name、function_index、symbol、operand_count、receiver_name。
 

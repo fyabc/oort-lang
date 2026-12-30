@@ -35,7 +35,7 @@ from ..diagnostics.runtime_errors import (
     OortTypeError,
 )
 from ..source.source_position import SourcePosition
-from .adt import constructor_fields, match_fault
+from .adt import check_match_guard, constructor_fields, match_fault
 from .call_protocol import (
     ArgKind,
     ArgumentBindingError,
@@ -655,7 +655,12 @@ class BytecodeVM:
                             env,
                         )
                         guard_args = [bindings[name] for name in guard.proto.params]
-                        if not self.interpreter.is_truthy(guard.invoke(guard_args, position)):
+                        # The synthetic RET covers the whole guard expression.
+                        guard_positions = guard.proto.positions
+                        guard_position = guard_positions[-1] if guard_positions else position
+                        if not check_match_guard(
+                            guard.invoke(guard_args, guard_position), guard_position
+                        ):
                             continue
                     if not 0 <= arm.function_index < len(module.functions):
                         raise OortTypeError(
