@@ -240,8 +240,8 @@ exclude_dirs = ["src/oort_lang/parser/grammar"]
 skips = ["B101"]
 
 [tool.deptry]
-# The GC checks import a sibling script and our locally built PyO3 extension.
-known_first_party = ["rust_vm_check", "_oort_boundary"]
+# Build/check scripts import sibling scripts and our locally built PyO3 extension.
+known_first_party = ["build_grammar", "rust_vm_check", "_oort_boundary"]
 extend_exclude = ["src/oort_lang/parser/grammar"]
 
 [tool.deptry.per_rule_ignores]

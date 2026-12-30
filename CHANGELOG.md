@@ -8,6 +8,8 @@
 
 ### 新增
 
+- 文件与 `-c` 支持[可选 Rust 语法解析器](README.md#可选-rust-语法解析器)。
+  用 `--parser rust` 或 `OORT_PARSER=rust` 启用。默认继续走 Python，分词和错误诊断保持不变。
 - `oort-object` 新增 `io.stat(path)`。只读 `FileInfo` 快照提供 `kind` 和 `size_bytes`。
   查询跟随符号链接，可用 `result.attempt` 处理失败。见 [OP 0038](docs/proposals/0038-file-metadata.md)。
 - `oort-object` 的解释器和字节码 VM 在内部区分文件操作失败、程序错误、导入失败和宿主故障。

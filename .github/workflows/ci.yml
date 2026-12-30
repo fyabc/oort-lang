@@ -135,6 +135,35 @@ jobs:
           OORT_CORE_VM: rust
         run: uv run --frozen --with hypothesis python -m pytest tests/property/test_rust_semantics.py -q -m ""
 
+  rust-parser:
+    name: Optional Rust parser
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Build the pinned parser and check the generated vocabulary and ATN
+        run: |
+          uv sync --frozen --extra dev
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/antlr-rust.jar" \
+            https://github.com/antlr4rust/antlr4/releases/download/v0.6.0/antlr4-4.13.3-SNAPSHOT-complete.jar
+          uv run --frozen python scripts/build_rust_parser.py --jar "$RUNNER_TEMP/antlr-rust.jar"
+      - name: Check the parser worker
+        working-directory: rust/oort-parser
+        run: |
+          cargo fmt -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Compare example trees and verify Python fallback
+        env:
+          OORT_PARSER: rust
+        run: uv run --frozen python -m pytest tests/unit/frontend tests/integration/test_cli.py -q
+
   slow:
     name: Slow tests
     runs-on: ubuntu-latest

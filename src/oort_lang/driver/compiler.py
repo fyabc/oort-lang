@@ -30,6 +30,7 @@ from ..parser.dialect import (
 )
 from ..parser.grammar.OortLexer import OortLexer
 from ..parser.grammar.OortParser import OortParser
+from ..parser.rust_backend import RustParser
 from ..parser.token_processor import _CLOSER_TEXT, _OPEN_TO_CLOSE, TokenizedInput, tokenize
 from ..runtime.interpreter import ASTInterpreter
 from ..runtime.modules import CompiledModule, ModuleLoader, resolve_module
@@ -110,10 +111,20 @@ class Compiler:
         self._entry_path: Path | None = None
         self._unit_cache: dict[Path, CompiledUnit] = {}
         self._compile_stack: list[Path] = []
+        self._rust_parser: RustParser | None = None
 
     def _run_input(self, input_info: InputInfo) -> Any:
-        """Run a single input."""
+        """Share the optional worker with imports, never across program runs."""
+        if getattr(self.args, "parser", "python") != "rust":
+            return self._run_program(input_info)
+        self._rust_parser = RustParser()
+        try:
+            return self._run_program(input_info)
+        finally:
+            self._rust_parser.close()
+            self._rust_parser = None
 
+    def _run_program(self, input_info: InputInfo) -> Any:
         # An entry's vocabulary depends on the declarations in all its layers.
         # Share resolved modules within a run, never across edits between runs.
         self._unit_cache.clear()
@@ -578,7 +589,17 @@ class Compiler:
     ) -> ASTNode | None:
         start_errors = self.error_handler.error_count
         start_entries = self.error_handler.pending_count
-        tree = parser.startRule()
+        tree = None
+        if (
+            self._rust_parser is not None
+            and tokenized is not None
+            and not tokenized.incomplete
+            and not tokenized.unmatched_closers
+            and not start_errors
+        ):
+            tree = self._rust_parser.parse(parser)
+        if tree is None:
+            tree = parser.startRule()
         self._report_delimiter_diagnostic(tokenized, input_info, start_entries)
         self._report_brace_literal_hint(tokenized, input_info, start_entries)
         hinted = self._report_habit_hints(tokenized, input_info, start_entries)

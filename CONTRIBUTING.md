@@ -177,6 +177,41 @@ uv run --frozen --with "mkdocs-material>=9.6" mkdocs build --strict
 Mutmut/`cosmic-ray` 变异测试是偶尔进行的本地检查，而不是每次推送的门禁；
 在修改解释器核心时，针对 `src/oort_lang/runtime` 运行它。
 
+### 可选 Rust 语法解析器
+
+源码试用需要 JDK 17+、稳定版 Rust 和社区 [antlr4rust v0.6.0 生成器](https://github.com/antlr4rust/antlr4/releases/tag/v0.6.0)。
+下载该版本的 `antlr4-4.13.3-SNAPSHOT-complete.jar`，把下面的路径换成本机文件。
+普通 Python 安装和 Rust VM 的构建都不需要这一步。
+
+```bash
+uv run --frozen python scripts/build_rust_parser.py --jar /path/to/antlr4-4.13.3-SNAPSHOT-complete.jar
+uv run --frozen oort --parser rust -l DEBUG -c "print(1 + 2 * 3)"
+```
+
+脚本先校验生成器的 SHA-256，再从同一份 `grammars/Oort.g4` 生成 Rust 代码，
+核对词元编号和 ANTLR 预测表，并为每种语法节点生成记录子节点和标签的监听器。
+生成物只放在独立的 `rust/oort-parser/target` 下。改文法时先照常更新 Python 生成文件，再重跑构建脚本。
+更新生成器时检查标签写入所用的 `unsafe` 代码、监听器字段和错误恢复差异。
+
+源码运行时会查找 `rust/oort-parser/target/release/oort-parser`（Windows 加 `.exe`）。
+也可将 `OORT_PARSER_BIN` 设为受信任的可执行文件绝对路径。Python 包不附带二进制文件。
+程序不会自动下载工具或搜索当前目录。子进程协议和 Python 生成文件的指纹必须匹配。
+
+每次运行只启动一个解析进程，入口和导入模块共用。Python 处理换行、括号和行尾续接，
+只发送词元类别。Rust 按顺序返回语法树节点及其在词元表中的位置。
+Python 用原始词元还原语法树，继续执行现有 AST 构造、运算符优先级处理和语义分析。
+这里依赖文法只按词元类别做判断。若增加读取文本或位置的语义谓词，必须重新评估协议。
+
+- 词法出错、括号不完整或超过 50,000 个词元（含 EOF）时直接走 Python。
+  Rust 报语法错误时丢弃恢复树，由 Python 从头处理该模块。只解析两次，不重复执行。
+- 单模块通信超时（10 秒）、回复超过 16 MiB、版本不匹配、进程缺失或异常退出时，
+  本次运行余下的模块改用 Python。下次运行可重新尝试。上述限制只控制可选加速路径。
+
+在构建后设置 `OORT_PARSER=rust`，运行
+`uv run --frozen python -m pytest tests/unit/frontend tests/integration/test_cli.py -q`。
+测试会逐个核对样例的语法树、源码范围及标签，并验证成功路径没有悄悄回退。
+独立 crate 可在 `rust/oort-parser` 下运行 `cargo test --locked`。
+
 ### Rust VM 与跨方言调用
 
 改动字节码、链接器或 VM 时，按 [CI 的 `rust` 任务](.github/workflows/ci.yml)复查。

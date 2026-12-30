@@ -1,0 +1,13 @@
+[package]
+name = "oort-parser"
+version = "0.0.1"
+edition = "2021"
+publish = false
+description = "Optional ANTLR parser worker for the Oort Python frontend"
+
+# The VM workspace builds without Java or generated parser sources.
+[workspace]
+
+[dependencies]
+antlr4rust = "=0.6.0"
+serde_json = "1"

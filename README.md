@@ -123,6 +123,16 @@ oort test.ort -t eval     # 回退到树遍历解释器
 oort --explain-types examples/08_core/08_24_generic_functions.ort
 ```
 
+### 可选 Rust 语法解析器
+
+文件和 `-c` 默认用 Python 解析。源码用户可[构建独立的 Rust 解析器](CONTRIBUTING.md#可选-rust-语法解析器)，
+用 `oort --parser rust test.ort` 试用。也可以设置环境变量 `OORT_PARSER=rust`，
+供调用 Oort CLI 的工具继承。命令行选项优先，`--parser python` 可临时切回。
+
+两个方言共用此选项。Python 仍负责分词和报错。遇到语法错误会用 Python 重新解析该模块，
+解析进程不可用时会警告并回退。用 `-l DEBUG` 查看哪些模块实际用了 Rust。
+REPL 继续用 Python。此选项与执行目标 `-t` 和跨方言调用的 `OORT_CORE_VM` 相互独立。
+
 ### 从源码使用 pip
 
 ```bash

@@ -60,6 +60,11 @@ def get_main_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"Oort {__version__}")
     parser.add_argument(
+        "--parser",
+        choices=("python", "rust"),
+        help="Program parser (default: OORT_PARSER or python). Rust falls back to Python.",
+    )
+    parser.add_argument(
         "-l",
         "--logging-level",
         type=str,
@@ -164,6 +169,10 @@ def parse_main_args(
     else:
         arg_list = list(argv)
     args = parser.parse_args(arg_list)
+    if args.parser is None:
+        args.parser = os.environ.get("OORT_PARSER") or "python"
+        if args.parser not in ("python", "rust"):
+            parser.error("OORT_PARSER must be python or rust")
     if args.target is None:
         args.target = "types" if args.explain_types else "vm"
     if args.target == "types":
