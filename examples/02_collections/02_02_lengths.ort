@@ -1,0 +1,12 @@
+# 同一份借阅记录可以有不同的计数方式。
+val loans = ["甲", "乙", "甲"]
+val readers = {. "甲", "乙", "甲" .}
+val counts = {: "甲": 2, "乙": 1 :}
+val first = ("甲", "星图")
+
+# List、Set、Dict 和 Tuple 都有 length() 方法。
+print(loans.length(), readers.length())  # 借阅次数、不同读者数
+print(counts.length(), first.length())   # 键数、元组元素数
+
+# 全局 len 也适用于字符串，按 Unicode 码点计数。
+print(len(loans) == loans.length(), len("A😀甲"))

@@ -1,0 +1,16 @@
+# 以脚本所在目录为基准，输出相对路径，避免依赖启动目录。
+import "std/os"
+import "std/path"
+
+val root = path.parent(os.script)
+for name in ["05_08_path.ort", "../outside.ort"] {
+    # 先检查路径文字，再检查解析后的实际位置。
+    if not path.is_local(name) {
+        print("跳过", name)
+        continue
+    }
+    val file = path.resolve(name, root)
+    if path.is_within(file, root) {
+        print(path.relative(file, root))
+    }
+}

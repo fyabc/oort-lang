@@ -3,8 +3,9 @@
 # Usage:
 #   oort examples/07_showcase/07_00_json.ort [file.json]
 #
-# Without a file it parses an embedded sample. Errors are reported through
-# `JsonParser.error` (Oort has no user-level exceptions yet) and exit code 1.
+# Without a file it parses an embedded sample. This hand-written parser
+# records syntax errors in `JsonParser.error` and the CLI exits with code 1.
+# For the standard JSON API, see ../05_stdlib/05_07_json.ort.
 
 import "std/io"
 import "std/os"

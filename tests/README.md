@@ -127,9 +127,10 @@ uv run --frozen --with hypothesis python -m pytest tests/property/test_rust_sema
   或参数列表 `get_compiler(["NOT_EXIST", "-t", "eval", "-I", str(path)])`。
   语法/语义错误通过 `SystemExit` 结束；运行期/导入错误通过 `CompilerError` 结束。
 - 未实现特性的诊断放在 `unit/frontend/test_unsupported.py`，用参数化列表维护。
-- 新增示例时，在 `integration/test_examples.py` 的 `EXPECTED_OUTPUTS` 中登记输出；
-  非确定性输出（如计时）单独处理。示例目录中的辅助模块不匹配
-  `NN_NN_` 命名，因此不会被当作独立示例运行。
+- [示例索引](../docs/examples.md)与 `NN_NN_` 编号入口一一对应。`integration/test_examples.py` 按词法单元核对直接导入的公开标准库路径，
+  不把注释或字符串中的伪代码算成导入。导入检查只保证模块有入口，具体用法和输出仍需评审。
+  将手写预期登记到 `EXPECTED_OUTPUTS`。计时和手写 JSON 解析器单独核对，辅助模块不加编号。
+  Markdown 标题示例同时验证可选解析器缺失时的提示。跨方言示例在 Rust CI 也用 PyO3 执行。
 - 测试文件按**被测子系统**命名，而不是按实现文件命名。
 
 ## REPL 测试

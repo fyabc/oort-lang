@@ -1,0 +1,16 @@
+# 取出 Markdown 文档中的标题，忽略正文。
+# 解析需要 markdown-it-py，导入模块时还不会加载它。
+import "std/markdown"
+
+val text = "# 星图\n\n观测记录\n\n## 春季\n\n## 夏季\n"
+try {
+    val tokens = markdown.parse(text)
+    for i, token in enumerate(tokens) {
+        if token["type"] == "heading_open" {
+            # 标题的下一个标记是 inline，content 保留行内原文。
+            print(token["tag"], tokens[i + 1]["content"])
+        }
+    }
+} catch (e: OperationError) if e.code == "markdown.unavailable" {
+    print("请安装 markdown-it-py")
+}

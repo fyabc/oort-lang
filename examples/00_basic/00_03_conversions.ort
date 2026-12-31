@@ -1,0 +1,11 @@
+# 把文本输入转换为数值，再拼出一行报价。
+val copies = int("3")
+val price = float("2.5")
+print(type(copies) == Int, type(price) == Float)
+print(str(copies) + " 本合计 " + str(copies * price) + " 元")
+
+# repr 保留字符串的引号，便于看清空串和空格。
+# bool 判断字符串是否非空，不会把文本 "false" 解析成布尔值。
+for text in ["", " ", "false"] {
+    print(repr(text), bool(text))
+}

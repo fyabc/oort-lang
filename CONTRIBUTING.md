@@ -155,8 +155,11 @@ uv run --frozen --with "mkdocs-material>=9.6" mkdocs build --strict
 
 - 在 `tests/unit/` 下为你所改动的子系统添加或扩展测试。
 - CLI/REPL/示例行为应放在 `tests/integration/`。
-- 新示例必须注册到 `tests/integration/test_examples.py`
-  （如果需要昂贵的初始化，可放到专门的测试模块）。
+- 新增或修改公开标准库、内置函数、内置类型方法时，检查[示例索引](docs/examples.md)。每个公开模块至少有一处可运行的导入和典型用法。
+  内置函数和方法按使用场景组织，优先补充已有示例。仅由测试注入的候选 API 留在 `tests/`。
+- 新入口按 `NN_NN_主题.ort` 命名，在 `docs/examples.md` 登记，配套模块不带编号。示例默认应能独立运行，避免写入用户文件或依赖本机路径。
+  在 `tests/integration/test_examples.py` 登记预期输出，验证 eval 和 vm。耗时初始化可单列测试。适用时复验 typed 或跨方言后端。
+  可选依赖需写明运行办法并测试缺失时的行为。
 - 耗时超过几秒的测试应使用 `@pytest.mark.slow`；
   它们被排除在默认运行之外，由 CI 的 slow 任务执行。
 - 核心代码应保持在 CI 覆盖率阈值（87%）以上。

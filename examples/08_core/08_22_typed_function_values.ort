@@ -67,7 +67,7 @@ def use_adder() -> Int {
     add10(5)
 }
 
-# 共享写入：闭包释放后仍可反复推进计数器。
+# counter 返回后，调用同一个闭包会继续更新它捕获的计数器。
 def counter() -> () -> Int {
     var n = 0
     do() -> Int { n = n + 1; n }
@@ -78,7 +78,7 @@ def use_counter() -> Int {
     c() + c() + c()
 }
 
-# 创建闭包后再赋值：闭包看到的是最新的值，而不是快照。
+# 创建闭包后再给 k 赋值，闭包会读到最新的值。
 def reassign_after_capture() -> Int {
     var k = 1
     val f = do(x: Int) -> Int { x + k }

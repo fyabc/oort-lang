@@ -3,7 +3,7 @@
 # 类型化 IR 子集（S3）：Dict / Set 字面量、下标、len、相等与 for 迭代。
 # - Dict 保持插入顺序，打印/迭代顺序稳定；Set 的迭代/打印顺序不作保证；
 # - Dict 的 for 迭代键，Set 的 for 迭代元素；
-# - 空字面量必须靠变量标注提供类型；当前没有 `in`、下标赋值或集合运算；
+# - 空字面量在这里用变量标注提供类型。成员测试、Dict 写入和 Set 运算见 08_21_typed_collection_surface.ort。
 # - 由 `-t tvm` 执行，并参与 Rust typed VM 差分。
 
 # Dict 迭代键；通过 `scores[key]` 读取值。Dict 的键类型固定为 String。

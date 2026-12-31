@@ -73,8 +73,9 @@ Oort 的命名来自天文学中的“[奥尔特云](https://en.wikipedia.org/wi
 
 ## 样例
 
-各种样例参见 [examples](./examples)，包括一个可读取文件的
-[JSON 解析/格式化 CLI](./examples/07_showcase/07_00_json.ort)。
+[示例索引](docs/examples.md)按主题列出可运行的程序。处理 JSON 可从
+[标准库读写书单](./examples/05_stdlib/05_07_json.ort)入手，学习递归下降解析可看
+[手写 JSON 解析与格式化 CLI](./examples/07_showcase/07_00_json.ort)。
 
 ## 文档
 

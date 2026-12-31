@@ -1,0 +1,10 @@
+# core 函数返回 Option[Int]，object 通过 std/option 提供的模式解包。
+import "std/option" as opt
+from "./seats" import first_free
+
+for occupied in [[true, false, false], [true, true]] {
+    match first_free(occupied) {
+        opt.Some(number) => print("空座", number)
+        opt.None => print("满座")
+    }
+}

@@ -1,7 +1,14 @@
 # 示例
 
 示例源码位于仓库的 [`examples/`](https://github.com/fyabc/oort-lang/tree/main/examples)
-目录；每个文件都可以直接用 `oort <file>.ort` 运行。
+目录。文件名以 `NN_NN_` 开头的是示例入口，可用 `oort <file>.ort` 运行。其余源码由入口导入。
+请保留目录结构，例如 `05_11_option.ort` 会导入同目录的 `seats.ort`。
+
+## 怎样选择示例
+
+- 初学者可以从[基础](#基础)开始，再看[容器与迭代](#容器与迭代)。`print`、`len`、`range` 和类型转换等全局内置函数可直接使用。
+- 在 object 中，`map`、`filter`、`zip`、`enumerate`、`sorted` 也是全局内置函数。分模块的功能要先导入，例如 `import "std/string"` 后调用 `string.startswith(text, prefix)`。
+- 在 core 中，`print`、`len` 和 `sorted` 按静态规则检查。`Option` 与 `Result` 已预置。参见[静态方言示例](#静态方言)和[标准库规范](spec/08-stdlib.md)。
 
 ## 基础
 
@@ -10,22 +17,25 @@
 | [Hello, world](https://github.com/fyabc/oort-lang/blob/main/examples/00_basic/00_00_hello_world.ort) | 最小程序与 `print` |
 | [控制流](https://github.com/fyabc/oort-lang/blob/main/examples/00_basic/00_01_control_flow.ort) | `if` / `while` / `for` |
 | [方言指令](https://github.com/fyabc/oort-lang/blob/main/examples/00_basic/00_02_lang_directive.ort) | `#lang oort-object` |
+| [文本转换与显示](https://github.com/fyabc/oort-lang/blob/main/examples/00_basic/00_03_conversions.ort) | 用 `int`、`float`、`str`、`type` 处理报价，用 `repr` 和 `bool` 区分空串与非空文本 |
 
 ## 函数与参数
 
 | 示例 | 内容 |
 |---|---|
-| [斐波那契](https://github.com/fyabc/oort-lang/blob/main/examples/01_functions/01_00_fibonacci.ort) | 递归与计时 |
+| [斐波那契](https://github.com/fyabc/oort-lang/blob/main/examples/01_functions/01_00_fibonacci.ort) | 递归与 `clock` 计时 |
 | [尾随块调用](https://github.com/fyabc/oort-lang/blob/main/examples/01_functions/01_01_call_with_block.ort) | `&block` 与 lambda |
 | [闭包](https://github.com/fyabc/oort-lang/blob/main/examples/01_functions/01_02_closure.ort) | 捕获变量绑定 |
 | [参数绑定](https://github.com/fyabc/oort-lang/blob/main/examples/01_functions/01_03_parameters.ort) | 默认值、关键字、变长与块参数 |
+| [接收者块](https://github.com/fyabc/oort-lang/blob/main/examples/01_functions/01_04_receiver_blocks.ort) | 书稿和章节如何通过 `@[Dsl]` 与 `@[Member]` 登记子块 |
 
 ## 容器与迭代
 
 | 示例 | 内容 |
 |---|---|
 | [容器字面量](https://github.com/fyabc/oort-lang/blob/main/examples/02_collections/02_00_literals.ort) | List / Tuple / Dict / Set、切片 |
-| [for 循环](https://github.com/fyabc/oort-lang/blob/main/examples/02_collections/02_01_for_loop.ort) | 解包与字典遍历 |
+| [for 循环](https://github.com/fyabc/oort-lang/blob/main/examples/02_collections/02_01_for_loop.ort) | `range`、解包与字典遍历 |
+| [统计借阅记录](https://github.com/fyabc/oort-lang/blob/main/examples/02_collections/02_02_lengths.ort) | 四种容器的 `length()` 方法，`len` 与字符串码点数 |
 | [用户迭代器](https://github.com/fyabc/oort-lang/blob/main/examples/06_iterators/06_00_user_iterators.ort) | `__iter__` 与 `(value, valid)` |
 
 ## 类与扩展
@@ -42,15 +52,26 @@
 | 示例 | 内容 |
 |---|---|
 | [模块导入](https://github.com/fyabc/oort-lang/blob/main/examples/04_modules/04_00_imports.ort) | `import` / `from`、模块属性 |
-| [集合助手](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_00_collections.ort) | `map` / `filter` / `sorted` / `zip` |
-| [math 与 string](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_01_math_string.ort) | 原生标准库模块 |
-| [逐个检查文本文件](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_02_result_attempt.ort) | `result.attempt` 让批处理在读取失败后继续 |
+| [集合助手](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_00_collections.ort) | `map` / `filter` / `sorted` / `zip` / `enumerate` |
+| [math 与 string](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_01_math_string.ort) | `std/math` 取整，`std/string` 拆分、连接、判断前后缀和查找码点位置 |
+| [逐个检查文本文件](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_02_result_attempt.ort) | `std/result` 的 `result.attempt` 让批处理在读取失败后继续 |
 | [分别处理读取成功和失败](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_03_result_match.ort) | `match` 用守卫区分空文件和非空文件，报告读取失败后继续 |
-| [查询文件信息](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_04_file_info.ort) | `io.stat` 查看种类和字节数，跳过缺失路径，其他操作错误按原位置传播 |
-| [逐份读取原稿](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_05_try_catch.ort) | 用 `try/catch` 包装读取错误，报告原因后继续下一份 |
+| [查询文件信息](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_04_file_info.ort) | `std/os` 读取参数，`std/io` 的 `io.stat` 查询文件种类和字节数 |
+| [逐份读取原稿](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_05_try_catch.ort) | 用 `std/errors` 包装读取错误，报告原因后继续下一份 |
 | [区分可选原稿缺失和其他错误](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_06_catch_guards.ort) | 用 `catch` 守卫跳过缺失的原稿，其他错误记录后用 `throw` 原样重抛 |
+| [书单与 JSON](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_07_json.ort) | `std/json` 解码、生成摘要、处理重复键 |
+| [按脚本目录解析路径](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_08_path.ort) | `std/path` 检查路径和目录包含关系，输出相对文件名 |
+| [提取 Markdown 标题](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_09_markdown.ort) | `std/markdown` 从标记列表提取标题，处理解析器缺失 |
+| [比较两版目录](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_10_diff.ort) | `std/diff` 生成统一差异文本，判断内容是否相同 |
+| [寻找空座](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_11_option.ort) | core 返回 `Option[Int]`，object 用 `std/option` 的 `Some` 和 `None` 模式区分空座与满座 |
 
-## `oort-core` 薄探针
+提取标题需要 `markdown-it-py`。若运行环境缺少它，可从仓库根目录执行以下命令。
+
+```bash
+uv run --frozen --with markdown-it-py oort examples/05_stdlib/05_09_markdown.ort
+```
+
+## 静态方言
 
 | 示例 | 内容 |
 |---|---|
@@ -103,7 +124,7 @@ oort examples/09_boundary/09_00_object_calls_core.ort
 
 | 示例 | 内容 |
 |---|---|
-| [JSON 解析/格式化 CLI](https://github.com/fyabc/oort-lang/blob/main/examples/07_showcase/07_00_json.ort) | `io` / `os`、递归下降解析、`\uXXXX`、pretty-print、错误退出码 |
+| [JSON 解析/格式化 CLI](https://github.com/fyabc/oort-lang/blob/main/examples/07_showcase/07_00_json.ort) | 手写递归下降解析器、`\uXXXX`、格式化和错误退出码。直接处理 JSON 可看上面的书单示例 |
 
 ```bash
 oort examples/07_showcase/07_00_json.ort examples/07_showcase/sample.json

@@ -3,7 +3,7 @@
 # 类型化 IR 子集（S2b）：List / Tuple / String 的 for 迭代与集合操作。
 # - List/Set 的 for 迭代元素；Dict 迭代键；String 迭代单字符 String；
 # - Tuple 只有在元素类型齐次时才能直接 for 迭代；
-# - 集合操作只读：核心检查器尚未开放 `xs[i] = v`、`in` 和集合运算；
+# - 本例只读取集合。下标写入、`in` 和集合运算见 08_21_typed_collection_surface.ort。
 # - 由 `-t tvm` 执行，并参与 Rust typed VM 差分。
 
 # List 求和：元素固定为 Int。
@@ -13,7 +13,7 @@ def sum(xs: List[Int]) -> Int {
     total
 }
 
-# 元素类型齐次的 Tuple 也可以迭代；异质 Tuple 只能按下标访问。
+# 元素类型齐次的 Tuple 可以直接迭代。异质 Tuple 可按常量下标读取。
 def tuple_sum(xs: Tuple[Int, Int, Int]) -> Int {
     var total: Int = 0
     for x in xs { total = total + x }

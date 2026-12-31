@@ -1,0 +1,11 @@
+#lang oort-core
+
+# 座位从 1 开始编号。core 已预置 Option 和它的两个构造器。
+def first_free(occupied: List[Bool]) -> Option[Int] {
+    var number = 1
+    for taken in occupied {
+        if not taken { return Some(number) }
+        number = number + 1
+    }
+    None
+}

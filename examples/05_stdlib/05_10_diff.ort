@@ -1,0 +1,10 @@
+# 比较两版目录。文件名只用于显示，内容直接来自字符串。
+import "std/diff"
+from "std/string" import rstrip
+
+val draft = "前言\n春季\n"
+val final_text = "前言\n春季星图\n"
+val changes = diff.unified(draft, final_text, "draft.txt", "final.txt")
+# print 会补一个换行，先去掉差异文本末尾的换行。
+print(rstrip(changes, "\n"))
+print(diff.unified(draft, draft, "a", "b") == "")
