@@ -14,14 +14,18 @@ from ..ast import nodes
 from ..diagnostics.runtime_errors import OortImportError, OortRuntimeError
 from ..parser.dialect import DEFAULT_DIALECT_NAME
 from ..source.module_name import SourceModule, import_binding_name
-from .stdlib import STANDARD_MODULES, StandardModule
+from .functions import OortCallableMixin
+from .objects import OortModule, OortObject
+from .stdlib import STANDARD_MODULES, MixedModule, StandardModule
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
     from ..source.source_position import SourcePosition
     from .environment import Environment
-    from .objects import OortModule, OortObject
+
+
+ResolvedModule = Path | StandardModule | SourceModule | MixedModule
 
 
 def _split_spec(spec: str) -> PurePosixPath:
@@ -52,7 +56,7 @@ def resolve_module(
     search_paths: Sequence[Path],
     position: SourcePosition,
     dialect_name: str,
-) -> Path | StandardModule | SourceModule:
+) -> ResolvedModule:
     """Classify before path normalization: ./std/x is a file, std/x never is."""
     if spec.startswith(("std/", "std\\")):
         if not re.fullmatch(r"std(?:/[a-z][a-z0-9_]*)+", spec):
@@ -66,6 +70,11 @@ def resolve_module(
             raise OortImportError(f"Unknown standard library module {spec!r}.", position)
         if module.name != spec:
             raise OortImportError(f"Invalid standard library registration for {spec!r}.", position)
+        if isinstance(module, MixedModule):
+            try:
+                module.validate()
+            except ValueError as exc:
+                raise OortImportError(f"Invalid mixed module {spec!r}: {exc}.", position) from exc
         if dialect_name not in module.dialects:
             raise OortImportError(
                 f"Standard library module {spec!r} is not available in {dialect_name}.", position
@@ -170,14 +179,15 @@ class ModuleLoader:
         self._prepare_core_module = prepare_core_module
         self._prepared: dict[Path | SourceModule, CompiledModule] = {}
         self._initializers: dict[Path | SourceModule, Callable[[Environment], None]] = {}
-        self._resolved: dict[tuple[Path, str], Path | StandardModule | SourceModule] = {}
+        self._resolved: dict[tuple[Path, str], ResolvedModule] = {}
         self._make_environment = make_environment
         self._make_module = make_module
         self.entry_dir = entry_dir.resolve()
         self.search_paths = tuple(path.resolve() for path in search_paths)
         self._load_standard = load_standard
         self._compile_source = compile_source
-        self._standard_cache: dict[str, OortModule] = {}
+        self._standard_cache: dict[tuple[str, str], OortModule] = {}
+        self._mixed_states: dict[tuple[str, str], ModuleState] = {}
         self._records: dict[Path, ModuleRecord] = {}
         self._frames: list[ImportFrame] = []
 
@@ -220,7 +230,7 @@ class ModuleLoader:
 
     def _resolve(
         self, spec: str, directory: Path, dialect: str, position: SourcePosition
-    ) -> Path | StandardModule | SourceModule:
+    ) -> ResolvedModule:
         if dialect == "oort-object" and (directory, spec) in self._resolved:
             return self._resolved[directory, spec]
         return resolve_module(
@@ -256,14 +266,21 @@ class ModuleLoader:
             self._resolved[directory, spec] = path
             if isinstance(path, StandardModule):
                 continue
+            mixed = path if isinstance(path, MixedModule) else None
+            if isinstance(path, MixedModule):
+                if self._load_standard is None:
+                    raise OortImportError(f"No host loader for {spec!r}.", position)
+                path = path.source
             if isinstance(path, SourceModule):
                 if isinstance(stmt, nodes.ImportFromStmt):
-                    exports = dict(path.exports)
+                    exports = {name for name, _ in path.exports}
+                    if mixed:
+                        exports.update(name for name, _ in mixed.host_exports)
                     missing = [name for name in stmt.names if name not in exports]
                     if missing:
                         names = ", ".join(repr(name) for name in missing)
                         raise OortImportError(f"Module {spec!r} does not export {names}.", position)
-                if path.name in self._standard_cache:
+                if ("oort-object", path.name) in self._standard_cache:
                     continue
             elif path in self._records:
                 continue
@@ -278,7 +295,14 @@ class ModuleLoader:
             # The typed linker checks all core dependencies transitively.
             if self._prepare_core_module is None:
                 raise OortImportError(f"No core boundary for {spec!r}.", position)
-            self._initializers[path] = self._prepare_core_module(compiled.ast, path)
+            try:
+                self._initializers[path] = self._prepare_core_module(compiled.ast, path)
+            except OortRuntimeError as exc:
+                if not mixed:
+                    raise
+                raise OortImportError(
+                    f"Cannot prepare core functions for {spec!r}: {exc.msg}", position
+                ) from exc
 
     def _run_core(self, ast: nodes.ModuleNode, path: Path | SourceModule, env: Environment) -> None:
         assert self._prepare_core_module is not None
@@ -294,33 +318,112 @@ class ModuleLoader:
             error.catchable = None
             raise
 
+    def _load_source(
+        self, module: MixedModule | SourceModule, dialect: str, position: SourcePosition
+    ) -> OortModule:
+        """Build in a private environment, then publish the complete namespace."""
+        key = dialect, module.name
+        if key in self._standard_cache:
+            return self._standard_cache[key]
+        if key in self._mixed_states:
+            loading = self._mixed_states[key] is ModuleState.LOADING
+            reason = "is initializing" if loading else "failed to initialize"
+            raise OortImportError(f"Mixed module {module.name!r} {reason}.", position)
+        if isinstance(module, MixedModule):
+            self._mixed_states[key] = ModuleState.LOADING
+        try:
+            result = self._initialize_source(module, dialect, position)
+        except BaseException:
+            if isinstance(module, MixedModule):
+                self._mixed_states[key] = ModuleState.FAILED
+            raise
+        self._standard_cache[key] = result
+        self._mixed_states.pop(key, None)
+        return result
+
+    def _initialize_source(
+        self, module: MixedModule | SourceModule, dialect: str, position: SourcePosition
+    ) -> OortModule:
+        path = module.source if isinstance(module, MixedModule) else module
+        compiled = self._prepared.pop(path, None) or self._compile_dependency(
+            path, path.name, position
+        )
+        env = self._make_environment(path.name)
+        if dialect == path.definition:
+            self._execute_module(compiled.ast, env)
+        elif dialect == "oort-object" and self._prepare_core_module is not None:
+            try:
+                self._run_core(compiled.ast, path, env)
+            except OortRuntimeError as exc:
+                if not isinstance(module, MixedModule):
+                    raise
+                raise OortImportError(
+                    f"Cannot initialize core functions for {path.name!r}: {exc.msg}", position
+                ) from exc
+        else:
+            raise OortImportError(f"No core boundary for {path.name!r}.", position)
+        if isinstance(module, MixedModule):
+            # Erased core functions close over prelude bindings. Keep them in the
+            # original environment and publish only the checked interface.
+            public = self._make_environment(path.name)
+            for name, _ in path.exports:
+                binding = env.values.get(name)
+                if binding is None or not isinstance(binding.value, OortCallableMixin):
+                    raise OortImportError(
+                        f"Invalid core export {name!r} for {path.name!r}.", position
+                    )
+                public.define(name, binding.value)
+            if dialect == "oort-object":
+                if env.values.keys() != public.values.keys():
+                    raise OortImportError(f"Core export mismatch for {path.name!r}.", position)
+                self._add_host_exports(module, public, position)
+            env = public
+        return self._make_module(path.name, env)
+
+    def _add_host_exports(
+        self, module: MixedModule, env: Environment, position: SourcePosition
+    ) -> None:
+        if self._load_standard is None:
+            raise OortImportError(f"No host loader for {module.name!r}.", position)
+        try:
+            host = self._load_standard(module.host)
+        except Exception as exc:
+            raise OortImportError(
+                f"Host factory for {module.name!r} failed: {exc}", position
+            ) from exc
+        if not isinstance(host, OortModule) or host.module_name != module.name:
+            raise OortImportError(f"Invalid host module for {module.name!r}.", position)
+        actual = {
+            name: "function" if isinstance(entry.value, OortCallableMixin) else "constant"
+            for name, entry in host.env.values.items()
+        }
+        expected = dict(module.host_exports)
+        if actual != expected:
+            raise OortImportError(
+                f"Host export mismatch for {module.name!r}: expected {expected}, got {actual}.",
+                position,
+            )
+        for name, entry in host.env.values.items():
+            if entry.mutable or not isinstance(entry.value, OortObject):
+                raise OortImportError(
+                    f"Invalid host binding {name!r} in {module.name!r}.", position
+                )
+            env.define(name, entry.value)
+
     def _load_module(self, spec: str, position: SourcePosition) -> OortModule:
         importer_frame = self._frames[-1] if self._frames else None
         importer_dir = importer_frame.directory if importer_frame else self.entry_dir
         importer_dialect = importer_frame.dialect_name if importer_frame else DEFAULT_DIALECT_NAME
         path = self._resolve(spec, importer_dir, importer_dialect, position)
-        if isinstance(path, SourceModule):
-            if path.name not in self._standard_cache:
-                compiled = self._prepared.pop(path, None) or self._compile_dependency(
-                    path, spec, position
-                )
-                ast = compiled.ast
-                env = self._make_environment(path.name)
-                if importer_dialect == path.definition:
-                    self._execute_module(ast, env)
-                elif importer_dialect == "oort-object" and self._prepare_core_module is not None:
-                    self._run_core(ast, path, env)
-                else:
-                    raise OortImportError(f"No core boundary for {spec!r}.", position)
-                self._standard_cache[path.name] = self._make_module(path.name, env)
-            return self._standard_cache[path.name]
-
+        if isinstance(path, (MixedModule, SourceModule)):
+            return self._load_source(path, importer_dialect, position)
         if isinstance(path, StandardModule):
             if self._load_standard is None:
                 raise OortImportError(f"No standard library loader for {spec!r}.", position)
-            if path.name not in self._standard_cache:
-                self._standard_cache[path.name] = self._load_standard(path)
-            return self._standard_cache[path.name]
+            key = importer_dialect, path.name
+            if key not in self._standard_cache:
+                self._standard_cache[key] = self._load_standard(path)
+            return self._standard_cache[key]
 
         record = self._records.get(path)
         if record is not None:

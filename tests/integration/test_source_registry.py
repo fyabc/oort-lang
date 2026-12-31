@@ -19,7 +19,7 @@ from oort_lang.runtime.stdlib import STANDARD_MODULES
 from oort_lang.source.module_name import SourceModule
 from scripts.rust_vm_check import DEFAULT_RUST_BIN, _frontend, python_program_stdout, rust_stdout
 from tests.helpers import get_compiler
-from tests.integration.source_sample import RATIO
+from tests.integration.source_sample import RATIO, mixed_sample
 
 BOTH = pytest.mark.parametrize(
     ("dialect", "target"),
@@ -57,9 +57,11 @@ def test_prelude_not_exported(registered, dialect, target, run_source, caplog):
     assert "Module 'std/integer' does not export 'Some'" in caplog.text
 
 
-@pytest.fixture
-def collision(registered, tmp_path, monkeypatch):
+@pytest.fixture(params=["source", "mixed"])
+def collision(registered, tmp_path, monkeypatch, request):
     library = replace(registered, exports=(("helper", "() -> Int"), ("value", "() -> Int")))
+    if request.param == "mixed":
+        library = mixed_sample(library, [])
     monkeypatch.setitem(STANDARD_MODULES, library.name, library)
     reads = []
 

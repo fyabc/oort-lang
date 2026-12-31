@@ -69,6 +69,12 @@ class ModuleType(Type):
     name: str
     exports: tuple[tuple[str, Type], ...]
     type_exports: tuple[tuple[str, Type | AdtTemplate], ...] = ()
+    unavailable: tuple[str, ...] = ()
+
+    def missing_export(self, name: str) -> str:
+        if name in self.unavailable:
+            return f"Export {name!r} of module {self.name!r} is not available in oort-core."
+        return f"Module {self.name!r} does not export {name!r}."
 
     def get(self, name: str) -> Type | None:
         for export_name, export_type in self.exports:
@@ -91,6 +97,7 @@ class CoreModuleInfo:
     dialect_name: str
     exports: tuple[tuple[str, Type], ...]
     type_exports: tuple[tuple[str, Type | AdtTemplate], ...] = ()
+    unavailable: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

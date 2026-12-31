@@ -46,7 +46,7 @@ uv run --frozen python -m pytest -v tests/unit/backend/test_source_stdlib_identi
 要验证全部六条执行路径，先构建上文的 release CLI，再按[进程内 Rust 边界](../docs/implementation/10-typed-backend.md#b3-进程内-rust-边界)构建 PyO3 扩展并设置 `PYTHONPATH`。
 
 ```bash
-uv run --frozen python -m pytest -q tests/integration/test_source_library.py tests/integration/test_source_registry.py
+uv run --frozen python -m pytest -q tests/integration/test_source_library.py tests/integration/test_source_registry.py tests/integration/test_mixed_stdlib.py
 uv run --frozen python -m pytest -q tests/unit/runtime/test_builtin_method_lookup.py
 ```
 
@@ -55,6 +55,8 @@ uv run --frozen python -m pytest -q tests/unit/runtime/test_builtin_method_looku
 - [S1b](../docs/design/25-stdlib-layers.md#s1b-来源解析与函数绑定)只在测试中登记包资源。交换同名文件和库的导入顺序，核对库内调用与别名，复验 Python 和 Rust 产物。
 - [S1c](../docs/design/25-stdlib-layers.md#s1c-检查与交付)用包资源复跑六条路径，核对实际后端、错误位置、冷缓存与热缓存、只改库函数体后的重新链接和初始化顺序。
   Rust CLI 在仅含 bundle 的目录中运行。
+- [S1d](../docs/design/29-mixed-stdlib.md#s1d-混合模块验证)用同一条测试登记组合宿主与源码，覆盖清单冲突、方言隔离、完整预检、失败后不发布、再导出及菱形依赖。
+  同名文件、直接链接、bundle 和缓存回归同时运行纯源码与混合登记两种配置。
 - [M0](../docs/design/28-builtin-methods.md#m0-方法查找回归)区分三个字符串方法的当前缺失行为和长期兼容要求。
   新方法交付时只调整获准开放的缺失预期，保留同名用户扩展、导入歧义、绑定值和求值顺序的回归。
 - [M1](../docs/design/28-builtin-methods.md#m1-验证-object-默认方法)在测试中启用 String 的 `startswith`，对照旧的扩展、模块函数和错误路径。

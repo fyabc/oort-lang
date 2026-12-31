@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from .diff_module import build_diff_module
 from .errors_module import build_errors_module
@@ -35,12 +35,53 @@ class StandardModule:
     dialects: tuple[str, ...] = ("oort-object",)
 
 
+@dataclass(frozen=True)
+class MixedModule:
+    """One public name, with object-only host bindings and shared core functions."""
+
+    host: StandardModule
+    host_exports: tuple[tuple[str, Literal["function", "constant"]], ...]
+    source: SourceModule
+
+    @property
+    def name(self) -> str:
+        return self.source.name
+
+    @property
+    def dialects(self) -> tuple[str, ...]:
+        return self.source.dialects
+
+    def validate(self) -> None:
+        """Check both manifests even for callers that cannot access the host."""
+        if self.host.name != self.name or not callable(self.host.build):
+            raise ValueError("invalid host factory or module name")
+        if self.host.dialects != ("oort-object",):
+            raise ValueError("host exports must be object-only")
+        if self.source.definition != "oort-core" or sorted(self.dialects) != [
+            "oort-core",
+            "oort-object",
+        ]:
+            raise ValueError("source functions must be core definitions shared by both dialects")
+        if not self.host_exports or not self.source.exports:
+            raise ValueError("both host and source exports are required")
+        names: set[str] = set()
+        for name, kind in self.host_exports:
+            if kind not in ("function", "constant"):
+                raise ValueError(f"invalid host export kind for {name!r}")
+        for name, _ in (*self.host_exports, *self.source.exports):
+            if not name.isidentifier():
+                raise ValueError(f"invalid export name {name!r}")
+            if name in names:
+                raise ValueError(f"duplicate export {name!r}")
+            names.add(name)
+
+
 def _build_option_module(interpreter: ASTInterpreter, name: str) -> OortModule:
     # Some and None are patterns only. There are no callable exports yet.
     return interpreter.new_module(name, interpreter.create_module_env(name))
 
 
-STANDARD_MODULES: dict[str, StandardModule | SourceModule] = {
+STANDARD_MODULES: dict[str, StandardModule | SourceModule | MixedModule] = {
     module.name: module
     for module in (
         StandardModule("std/diff", build_diff_module),

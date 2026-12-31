@@ -34,7 +34,7 @@ from ..parser.rust_backend import RustParser
 from ..parser.token_processor import _CLOSER_TEXT, _OPEN_TO_CLOSE, TokenizedInput, tokenize
 from ..runtime.interpreter import ASTInterpreter
 from ..runtime.modules import CompiledModule, ModuleLoader, resolve_module
-from ..runtime.stdlib import StandardModule
+from ..runtime.stdlib import MixedModule, StandardModule
 from ..semantics.analyzer import SemanticAnalyzer, create_semantic_analyzer
 from ..semantics.core.explain import TypeExplanation
 from ..semantics.core.prelude import inject_core_prelude
@@ -99,6 +99,7 @@ class CompiledUnit:
     exports: tuple[tuple[str, Type], ...] = ()
     type_exports: tuple[tuple[str, Type | AdtTemplate], ...] = ()
     dsl_entries: dict[str, DslEntry] = dataclasses.field(default_factory=dict)
+    unavailable: tuple[str, ...] = ()
 
 
 class Compiler:
@@ -348,6 +349,8 @@ class Compiler:
                 search_paths=self.module_paths,
                 position=position,
             )
+            if isinstance(dep_path, MixedModule):
+                dep_path = dep_path.source
             if isinstance(dep_path, SourceModule):
                 return dep_path, self._source_ast(dep_path, position)
             if isinstance(dep_path, StandardModule):
@@ -967,6 +970,7 @@ class Compiler:
             dialect_name=unit.dialect.name,
             exports=unit.exports,
             type_exports=unit.type_exports,
+            unavailable=unit.unavailable,
         )
 
     def _resolve_dsl_module(
@@ -998,6 +1002,11 @@ class Compiler:
                 search_paths=self.module_paths,
                 position=position,
             )
+            if isinstance(path, MixedModule):
+                source_unit = self._source_unit(path.source, position)
+                return dataclasses.replace(
+                    source_unit, unavailable=tuple(name for name, _ in path.host_exports)
+                )
             if isinstance(path, SourceModule):
                 return self._source_unit(path, position)
         except OortImportError as error:

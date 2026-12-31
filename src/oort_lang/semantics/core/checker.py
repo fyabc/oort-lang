@@ -3243,7 +3243,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
                     )
                 else:
                     self._error(
-                        f"Module {node.module_path!r} does not export {source_name!r}.",
+                        module_type.missing_export(source_name),
                         node.position,
                     )
                 continue
@@ -3284,7 +3284,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
                 node.position,
             )
             return None
-        return ModuleType(info.name, info.exports, info.type_exports)
+        return ModuleType(info.name, info.exports, info.type_exports, info.unavailable)
 
     def visit_attribute(self, node: nodes.Attribute) -> Type:
         if isinstance(node.value, nodes.ImplicitSuperExpr):
@@ -3296,7 +3296,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
             export_type = value_type.get(node.attribute)
             if export_type is None:
                 self._error(
-                    f"Module {value_type.name!r} does not export {node.attribute!r}.",
+                    value_type.missing_export(node.attribute),
                     node.position,
                 )
                 return self._record(node, UNKNOWN)
