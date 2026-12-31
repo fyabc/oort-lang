@@ -2,7 +2,8 @@
 
 """The native `string` standard-library module."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
 
 from ..functions import OortNativeFunction
 from ..native import NativeTypeError, NativeValueError
@@ -105,6 +106,20 @@ _FUNCTIONS: dict[str, Callable] = {
     "ord": _ord,
     "chr": _chr,
 }
+
+
+def _default_methods(*names: str) -> Mapping[str, Callable]:
+    """Only explicitly reviewed String operations may be bound without an import."""
+    methods: dict[str, Callable] = {}
+    for name in names:
+        if name in methods:
+            raise ValueError(f"Duplicate default String method {name!r}")
+        methods[name] = _FUNCTIONS[name]
+    return MappingProxyType(methods)
+
+
+# OP 0043 is enabled only by isolated tests.
+DEFAULT_METHODS = _default_methods()
 
 
 def build_string_module(interpreter, module_name: str) -> OortModule:

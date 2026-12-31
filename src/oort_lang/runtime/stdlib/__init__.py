@@ -21,6 +21,7 @@ from .string_module import build_string_module
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from ...source.module_name import SourceModule
     from ..interpreter import ASTInterpreter
     from ..objects import OortModule
 
@@ -39,7 +40,7 @@ def _build_option_module(interpreter: ASTInterpreter, name: str) -> OortModule:
     return interpreter.new_module(name, interpreter.create_module_env(name))
 
 
-STANDARD_MODULES = {
+STANDARD_MODULES: dict[str, StandardModule | SourceModule] = {
     module.name: module
     for module in (
         StandardModule("std/diff", build_diff_module),

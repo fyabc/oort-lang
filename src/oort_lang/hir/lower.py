@@ -1350,8 +1350,8 @@ def is_lambda_function_name(name: str) -> bool:
 
 
 def exported_function_name(name: str) -> str:
-    """A class factory has a module-qualified runtime symbol and a public class name."""
-    return name.rsplit(":", 1)[1][:-1] if name.startswith("<class:") else name
+    """Recover the source name of a module-qualified factory or library function."""
+    return name.rsplit(":", 1)[1][:-1] if name.startswith(("<class:", "<stdlib:")) else name
 
 
 def is_internal_function_name(name: str) -> bool:

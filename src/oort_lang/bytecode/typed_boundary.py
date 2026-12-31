@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import os
 import re
+import threading
+from collections import deque
 from collections.abc import Callable
 from importlib import import_module
 from typing import TYPE_CHECKING
@@ -202,6 +204,44 @@ def _guard(
 _RustFunction = Callable[[tuple[OortObject, ...]], OortObject]
 
 
+class _NativeExports(threading.local):
+    """Keep PyO3's unsendable functions on the thread that loaded their VM."""
+
+    def __init__(self) -> None:
+        self.functions: dict[object, _RustFunction] = {}
+        self.pending: deque[object] = deque()
+
+    def drain(self) -> None:
+        while self.pending:
+            self.functions.pop(self.pending.popleft(), None)
+
+
+_native = _NativeExports()
+
+
+class _NativeExport:
+    """GC may collect the Oort environment on a parser I/O thread."""
+
+    def __init__(self, function: _RustFunction) -> None:
+        self.key = object()
+        self.pending = _native.pending
+        _native.functions[self.key] = function
+
+    def __call__(self, arguments: tuple[OortObject, ...]) -> OortObject:
+        if self.pending is not _native.pending:
+            raise OortHostError("Core function called from another thread.", _BOUNDARY_POSITION)
+        _native.drain()
+        return _native.functions[self.key](arguments)
+
+    def __del__(self) -> None:
+        # Foreign threads can only enqueue an opaque token. Even if the owner
+        # exits first, its local dictionary owns every actual native reference.
+        if self.pending is _native.pending:
+            _native.functions.pop(self.key, None)
+        else:
+            self.pending.append(self.key)
+
+
 def _core_error(program: TypedProgram, error: RuntimeError) -> OortRuntimeError:
     """Map the VM's logical module and 1-based location to the original source."""
     diagnostic = str(error)
@@ -248,7 +288,9 @@ def _rust_exports(
             if isinstance(ty, AdtType) and ty not in types:
                 types[ty] = (i, slot, adt_types[ty])
     try:
-        return extension.load(encode_linked_bundle(program), list(types.values()))
+        _native.drain()
+        functions = extension.load(encode_linked_bundle(program), list(types.values()))
+        return {name: _NativeExport(fn) for name, fn in functions.items()}
     except RuntimeError as exc:
         raise _core_error(program, exc) from exc
 

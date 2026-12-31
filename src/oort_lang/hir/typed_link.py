@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 from ..ast import nodes
 from ..diagnostics.syntax_errors import UnsupportedSyntax
 from ..semantics.core.prelude import CORE_PRELUDE_ORIGIN
-from ..source.module_name import import_binding_name
+from ..source.module_name import SourceModule, import_binding_name
 from ..source.source_position import SourcePosition
 from .lower import exported_function_name, is_internal_function_name
 from .typed import (
@@ -38,7 +38,9 @@ from .typed import (
 if TYPE_CHECKING:
     from ..semantics.core.explain import TypeExplanation
 
-ResolveModule = Callable[[str, Path | None, SourcePosition], tuple[Path, nodes.ModuleNode] | None]
+ResolveModule = Callable[
+    [str, Path | None, SourcePosition], tuple[Path | SourceModule, nodes.ModuleNode] | None
+]
 
 IMPORT_KINDS = ("module", "function", "adt", "constructor")
 
@@ -128,7 +130,7 @@ def _find_constructor(module: TypedModule, name: str) -> ConstructorRef | None:
 
 def load_typed_units(
     root_ast: nodes.ModuleNode,
-    root_path: Path | None,
+    root_path: Path | SourceModule | None,
     resolve: ResolveModule,
     *,
     allow_top_level: bool = True,
@@ -148,13 +150,15 @@ def load_typed_units(
 
     # An object entry can load the same declaration both directly and through
     # another core module. Give those independent links a common naming root.
-    root_dir = module_root or (root_path.parent if root_path is not None else None)
-    loaded: dict[Path, TypedUnit] = {}
-    active: set[Path] = set()
+    root_dir = module_root or (root_path.parent if isinstance(root_path, Path) else None)
+    loaded: dict[Path | SourceModule, TypedUnit] = {}
+    active: set[Path | SourceModule] = set()
     units: list[TypedUnit] = []
     class_modules: dict[str, str] = {}
 
-    def load(ast: nodes.ModuleNode, path: Path | None, *, is_root: bool) -> TypedUnit:
+    def load(
+        ast: nodes.ModuleNode, path: Path | SourceModule | None, *, is_root: bool
+    ) -> TypedUnit:
         if path is not None and path in loaded:
             return loaded[path]
         if path is not None:
@@ -175,6 +179,10 @@ def load_typed_units(
                 )
             if not isinstance(stmt, (nodes.ImportStmt, nodes.ImportFromStmt)):
                 continue
+            if isinstance(path, SourceModule):
+                raise UnsupportedSyntax(
+                    "Source libraries cannot import dependencies.", stmt.position
+                )
             resolved = resolve(stmt.module_path, path, stmt.position)
             if resolved is None:
                 raise UnsupportedSyntax(f"Typed import failed: {stmt.module_path}", stmt.position)
@@ -231,7 +239,16 @@ def load_typed_units(
                     stmt.position,
                 )
 
-        module_id = _module_id(path, root_dir)
+        definition_symbols: dict[str, str] = {}
+        if isinstance(path, SourceModule):
+            module_id = path.module_id
+            # Boundary roots are standalone programs with public host exports.
+            # Dependencies share a global table with user-defined functions.
+            if not is_root:
+                for name, _ in path.exports:
+                    definition_symbols[name] = f"<stdlib:{path.name}:{name}>"
+        else:
+            module_id = _module_id(path, root_dir)
         for stmt in ast.body.statements:
             if isinstance(stmt, nodes.ClassDef):
                 class_modules[stmt.metadata["class_type"].origin] = module_id
@@ -260,10 +277,11 @@ def load_typed_units(
             explanation=explanation,
             class_modules=class_modules,
             symbols=symbols,
+            definition_symbols=definition_symbols,
         )
         functions, constructors, adts = _exports(module)
         unit = TypedUnit(
-            path,
+            path if isinstance(path, Path) else None,
             module_id,
             ast,
             module,

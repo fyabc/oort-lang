@@ -245,6 +245,9 @@ uv run --frozen python -m pytest tests/integration/test_boundary.py -q
 - **错误与输出**。参数错误指向动态调用点，core 执行错误按模块 id 和行列映射回源码。
   经 B3 调用的 core 函数使用 Python 输出流。Rust 的 `Module` 嵌入接口仍禁用内置 `print`。
   初始化或执行失败不会切换到另一个 VM 重试，避免重复副作用。
+- **线程与释放**。PyO3 导出函数只能在创建它的线程调用和释放。Python 边界把实际函数保存在该线程的表中，
+  动态环境只持有对应的标识。其他线程调用会失败。若解析器 I/O 线程触发循环回收，只把失效标识排入队列，
+  创建线程在下次装载或调用 Rust 导出时清理。若没有后续调用，线程退出时释放余下的函数。
 - **重入**。PyO3 适配器从读取参数到构造完返回值都拒绝再次调用同一实例的导出函数，
   报 `RuntimeError("reentrant core call")`。回调可以调用其他实例。外层调用成功或失败后
   原实例均可再次使用。见 [PyO3 边界转换与重入验证](../design/22-gc-roots-safepoints.md#65-pyo3-边界转换与重入)。

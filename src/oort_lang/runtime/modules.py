@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from ..diagnostics.runtime_errors import OortImportError, OortRuntimeError
 from ..parser.dialect import DEFAULT_DIALECT_NAME
-from ..source.module_name import import_binding_name
+from ..source.module_name import SourceModule, import_binding_name
 from .stdlib import STANDARD_MODULES, StandardModule
 
 if TYPE_CHECKING:
@@ -52,7 +52,7 @@ def resolve_module(
     search_paths: Sequence[Path],
     position: SourcePosition,
     dialect_name: str,
-) -> Path | StandardModule:
+) -> Path | StandardModule | SourceModule:
     """Classify before path normalization: ./std/x is a file, std/x never is."""
     if spec.startswith(("std/", "std\\")):
         if not re.fullmatch(r"std(?:/[a-z][a-z0-9_]*)+", spec):
@@ -64,6 +64,8 @@ def resolve_module(
         module = STANDARD_MODULES.get(spec)
         if module is None:
             raise OortImportError(f"Unknown standard library module {spec!r}.", position)
+        if module.name != spec:
+            raise OortImportError(f"Invalid standard library registration for {spec!r}.", position)
         if dialect_name not in module.dialects:
             raise OortImportError(
                 f"Standard library module {spec!r} is not available in {dialect_name}.", position
@@ -157,7 +159,9 @@ class ModuleLoader:
         entry_dir: Path,
         search_paths: Sequence[Path] = (),
         load_standard: Callable[[StandardModule], OortModule] | None = None,
-        execute_core_module: Callable[[nodes.ModuleNode, Environment, Path], None] | None = None,
+        compile_source: Callable[[SourceModule, SourcePosition], nodes.ModuleNode] | None = None,
+        execute_core_module: Callable[[nodes.ModuleNode, Environment, Path | SourceModule], None]
+        | None = None,
     ):
         self._compile_module = compile_module
         self._execute_module = execute_module
@@ -167,6 +171,7 @@ class ModuleLoader:
         self.entry_dir = entry_dir.resolve()
         self.search_paths = tuple(path.resolve() for path in search_paths)
         self._load_standard = load_standard
+        self._compile_source = compile_source
         self._standard_cache: dict[str, OortModule] = {}
         self._records: dict[Path, ModuleRecord] = {}
         self._frames: list[ImportFrame] = []
@@ -224,6 +229,21 @@ class ModuleLoader:
             position=position,
             dialect_name=importer_dialect,
         )
+        if isinstance(path, SourceModule):
+            if path.name not in self._standard_cache:
+                if self._compile_source is None:
+                    raise OortImportError(f"No source library loader for {spec!r}.", position)
+                ast = self._compile_source(path, position)
+                env = self._make_environment(path.name)
+                if importer_dialect == path.definition:
+                    self._execute_module(ast, env)
+                elif importer_dialect == "oort-object" and self._execute_core_module is not None:
+                    self._execute_core_module(ast, env, path)
+                else:
+                    raise OortImportError(f"No core boundary for {spec!r}.", position)
+                self._standard_cache[path.name] = self._make_module(path.name, env)
+            return self._standard_cache[path.name]
+
         if isinstance(path, StandardModule):
             if self._load_standard is None:
                 raise OortImportError(f"No standard library loader for {spec!r}.", position)

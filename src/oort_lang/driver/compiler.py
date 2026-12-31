@@ -38,9 +38,10 @@ from ..runtime.stdlib import StandardModule
 from ..semantics.analyzer import SemanticAnalyzer, create_semantic_analyzer
 from ..semantics.core.explain import TypeExplanation
 from ..semantics.core.prelude import inject_core_prelude
-from ..semantics.core.types import AdtTemplate, CoreModuleInfo, Type
+from ..semantics.core.types import AdtTemplate, CoreModuleInfo, Type, describe_type
 from ..source.input_info import FileInputInfo, InputInfo, StringInputInfo
-from ..source.source_position import SourcePosition
+from ..source.module_name import SourceModule
+from ..source.source_position import AbstractSourcePosition, SourcePosition
 from .arguments import resolve_cache_dir
 
 if TYPE_CHECKING:
@@ -114,6 +115,7 @@ class Compiler:
         self._entry_dir: Path | None = None
         self._entry_path: Path | None = None
         self._unit_cache: dict[Path, CompiledUnit] = {}
+        self._libraries: dict[str, CompiledUnit] = {}
         self._compile_stack: list[Path] = []
         self._rust_parser: RustParser | None = None
         self.ast_cache: AstCache | None = None
@@ -148,6 +150,7 @@ class Compiler:
         # An entry's vocabulary depends on the declarations in all its layers.
         # Share resolved modules within a run, never across edits between runs.
         self._unit_cache.clear()
+        self._libraries.clear()
         self.error_handler.register_input(input_info)
         self._entry_dir = input_info.module_dir
         self._entry_path = input_info.module_path
@@ -344,6 +347,8 @@ class Compiler:
                 search_paths=self.module_paths,
                 position=position,
             )
+            if isinstance(dep_path, SourceModule):
+                return dep_path, self._source_ast(dep_path, position)
             if isinstance(dep_path, StandardModule):
                 raise UnsupportedSyntax(
                     "Typed standard library linking is not supported.", position
@@ -382,7 +387,37 @@ class Compiler:
 
         return TypedArtifactCache(directory, max_size=getattr(self.args, "cache_max_size", None))
 
-    def compile_unit_details(self, input_info: InputInfo) -> CompiledUnit | None:
+    def _source_ast(self, library: SourceModule, position: SourcePosition) -> nodes.ModuleNode:
+        return self._source_unit(library, position).ast
+
+    def _source_unit(self, library: SourceModule, position: SourcePosition) -> CompiledUnit:
+        """Share one checked snapshot across resolution, linking and execution."""
+        cached = self._libraries.get(library.name)
+        if cached is not None:
+            return cached
+        try:
+            source = library.read_source()
+        except (OSError, ImportError, UnicodeError, TypeError) as exc:
+            raise OortImportError(
+                f"Cannot read standard library resource {library.name!r}.", position
+            ) from exc
+        info = StringInputInfo(source, name=library.name)
+        unit = self.compile_unit_details(info, library=library)
+        if unit is None:
+            raise OortImportError(f"Failed to compile standard library {library.name!r}.", position)
+        actual = {name: describe_type(t) for name, t in unit.exports}
+        expected = dict(library.exports)
+        if len(expected) != len(library.exports) or actual != expected or unit.type_exports:
+            raise OortImportError(
+                f"Standard library {library.name!r} export mismatch: expected {expected}, got {actual}.",
+                position,
+            )
+        self._libraries[library.name] = unit
+        return unit
+
+    def compile_unit_details(
+        self, input_info: InputInfo, *, library: SourceModule | None = None
+    ) -> CompiledUnit | None:
         """Compile one module and return its AST, dialect and static exports."""
         self.error_handler.register_input(input_info)
         if self._entry_dir is None:
@@ -401,6 +436,27 @@ class Compiler:
         if parsed is None or self.error_handler.error_count > start:
             return None
         dialect, syntax = parsed
+
+        if library is not None:
+            if library.definition != "oort-core" or dialect.name != library.definition:
+                raise OortImportError(
+                    f"Standard library {library.name!r} must define an oort-core module.",
+                    syntax.position,
+                )
+            # Validate before prelude injection and before resolving any imports.
+            for stmt in syntax.body.statements:
+                if not (
+                    isinstance(stmt, nodes.FunctionDef)
+                    and len(stmt.names) == 1
+                    and not stmt.type_params
+                    and stmt.ret_type is not None
+                    and all(param.type_expr is not None for param in stmt.params)
+                ):
+                    raise OortImportError(
+                        f"Standard library {library.name!r} requires only fully typed, "
+                        "non-generic top-level functions.",
+                        stmt.position,
+                    )
 
         if dialect.features.type_checking:
             inject_core_prelude(syntax)
@@ -432,7 +488,11 @@ class Compiler:
         return None if result is None else result.ast
 
     def _execute_core_module(
-        self, interpreter: ASTInterpreter, ast: nodes.ModuleNode, env: Environment, path: Path
+        self,
+        interpreter: ASTInterpreter,
+        ast: nodes.ModuleNode,
+        env: Environment,
+        path: Path | SourceModule,
     ) -> None:
         from ..bytecode.typed_boundary import execute_core_module
         from ..hir.typed_link import load_typed_units
@@ -440,7 +500,9 @@ class Compiler:
         units = load_typed_units(
             ast,
             path,
-            self._make_typed_resolver(path.parent),
+            self._make_typed_resolver(
+                path.parent if isinstance(path, Path) else self._entry_dir or Path.cwd()
+            ),
             allow_top_level=False,
             module_root=self._entry_dir,
         )
@@ -472,6 +534,7 @@ class Compiler:
         return ModuleLoader(
             compile_module=compile_module,
             execute_module=execute_module,
+            compile_source=self._source_ast,
             execute_core_module=partial(self._execute_core_module, interpreter),
             make_environment=interpreter.create_module_env,
             make_module=interpreter.new_module,
@@ -492,6 +555,7 @@ class Compiler:
         return ModuleLoader(
             compile_module=compile_module,
             execute_module=interpreter.run_module,
+            compile_source=self._source_ast,
             execute_core_module=partial(self._execute_core_module, interpreter),
             make_environment=interpreter.create_module_env,
             make_module=interpreter.new_module,
@@ -934,8 +998,10 @@ class Compiler:
                 search_paths=self.module_paths,
                 position=position,
             )
+            if isinstance(path, SourceModule):
+                return self._source_unit(path, position)
         except OortImportError as error:
-            self._add_import_diagnostic(error.msg, position)
+            self._add_import_diagnostic(error.msg, error.position or position)
             return None
 
         if isinstance(path, StandardModule):
@@ -955,7 +1021,7 @@ class Compiler:
             self._compile_stack.pop()
         return unit
 
-    def _add_import_diagnostic(self, message: str, position: SourcePosition) -> None:
+    def _add_import_diagnostic(self, message: str, position: AbstractSourcePosition) -> None:
         input_info = self.error_handler.input_info_for(position)
         if input_info is not None:
             self.error_handler.add(

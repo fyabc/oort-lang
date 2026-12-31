@@ -1525,6 +1525,7 @@ def lower_typed_module(
     explanation: TypeExplanation | None = None,
     class_modules: dict[str, str] | None = None,
     symbols: dict[str, str] | None = None,
+    definition_symbols: dict[str, str] | None = None,
 ) -> TypedModule:
     """Lower a checked ``oort-core`` module to typed HIR.
 
@@ -1560,6 +1561,7 @@ def lower_typed_module(
     lowerer = _TypedHirLowerer(adt_decls, constructors, module_functions)
     lowerer.class_modules = class_modules or {}
     lowerer.symbols = dict(symbols or {})
+    lowerer.symbols.update(definition_symbols or {})
     # A class factory always has a private runtime symbol, even when a
     # standalone lowering is later wrapped in a linked bundle.
     for stmt in module.body.statements:
@@ -1581,6 +1583,10 @@ def lower_typed_module(
         recorded = lowerer.register_types.get(function.name, {})
         _infer_control_register_types(function, recorded)
         register_types = _filled_register_types(function, recorded)
+        # References already use the resolved symbol. Keep the checked AST reusable
+        # when this library becomes the root of an independent boundary program.
+        if definition_symbols and function.name in definition_symbols:
+            function = dataclasses.replace(function, name=definition_symbols[function.name])
         typed_functions.append(TypedFunction(function, param_types, ret_type, register_types))
 
     main_recorded = lowerer.register_types.get(hir.main.name, {})

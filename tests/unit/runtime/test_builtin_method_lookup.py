@@ -1,12 +1,27 @@
-"""M0: current dispatch behavior before standard methods (Design 28 / OP 0043)."""
+"""M0/M1: preserve dispatch with and without a default method (Design 28 / OP 0043)."""
 
 import pytest
 
 from oort_lang.driver.compiler import CompilerError
+from oort_lang.runtime.stdlib import string_module
 
 OBJECT = pytest.mark.parametrize("target", ["eval", "vm"])
 CORE = pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
 METHODS = pytest.mark.parametrize("name", ["startswith", "endswith", "find"])
+
+
+@pytest.fixture
+def defaults(monkeypatch):
+    monkeypatch.setattr(
+        string_module, "DEFAULT_METHODS", string_module._default_methods("startswith")
+    )
+
+
+@pytest.fixture(params=[False, True], ids=["baseline", "with-default"])
+def lookup_mode(request):
+    """Run compatibility checks with and without the M1 candidate."""
+    if request.param:
+        request.getfixturevalue("defaults")
 
 
 # Only these missing attributes are expected to change if OP 0043 ships.
@@ -26,7 +41,7 @@ print("Oort".{name}(argument()))
 
 @CORE
 @METHODS
-def test_core_missing_string_method(name, target, run_source, caplog):
+def test_core_missing_string_method(lookup_mode, name, target, run_source, caplog):
     with pytest.raises(SystemExit) as exc:
         run_source(f'#lang oort-core\nval s = "Oort"\nprint(s.{name}("Oo"))\n', target)
     assert exc.value.code == 1
@@ -52,7 +67,7 @@ def test_core_missing_string_method(name, target, run_source, caplog):
     ],
 )
 def test_core_does_not_gain_imports_or_user_extensions(
-    source, category, message, target, run_source, caplog
+    lookup_mode, source, category, message, target, run_source, caplog
 ):
     with pytest.raises(SystemExit) as exc:
         run_source(f"#lang oort-core\n{source}\n", target)
@@ -62,7 +77,7 @@ def test_core_does_not_gain_imports_or_user_extensions(
 
 
 @OBJECT
-def test_qualified_module_functions(target, run_source):
+def test_qualified_module_functions(lookup_mode, target, run_source):
     source = """\
 import "std/string"
 print(string.startswith("Oort", "Oo"))
@@ -73,7 +88,9 @@ print(string.find("A😀甲", "甲"))
 
 
 @OBJECT
-def test_explicit_function_and_user_extension_choose_different_targets(target, run_source):
+def test_explicit_function_and_user_extension_choose_different_targets(
+    lookup_mode, target, run_source
+):
     source = """\
 import "std/string"
 from "std/string" import startswith as standard
@@ -87,19 +104,19 @@ print(standard("Oort", "Oo"))
 
 @OBJECT
 @METHODS
-def test_user_extension_without_import(name, target, run_source):
+def test_user_extension_without_import(lookup_mode, name, target, run_source):
     source = f'def String.{name}(arg) {{ false }}\nprint("Oort".{name}("Oo"))\n'
     assert run_source(source, target).stdout == "false\n"
 
 
 @OBJECT
-def test_member_still_beats_extension(target, run_source):
+def test_member_still_beats_extension(lookup_mode, target, run_source):
     source = "def List.length() { 99 }\nprint([1, 2].length())\n"
     assert run_source(source, target).stdout == "2\n"
 
 
 @OBJECT
-def test_saved_method_captures_receiver(target, run_source):
+def test_saved_method_captures_receiver(lookup_mode, target, run_source):
     source = """\
 import "std/string"
 def String.startswith(prefix) { string.startswith(this, prefix) }
@@ -114,7 +131,7 @@ print(f("oo"))
 
 @OBJECT
 @pytest.mark.parametrize("name", ["tag", "startswith"])
-def test_saved_method_keeps_lexical_target(name, target, run_source):
+def test_saved_method_keeps_lexical_target(lookup_mode, name, target, run_source):
     source = f"""\
 def String.{name}() {{ "outer" }}
 val f = "x".{name}
@@ -129,7 +146,7 @@ use()
 
 
 @OBJECT
-def test_receiver_then_argument_once(target, run_source):
+def test_receiver_then_argument_once(lookup_mode, target, run_source):
     source = """\
 import "std/string"
 def String.startswith(prefix) { string.startswith(this, prefix) }
@@ -141,7 +158,7 @@ print(text().startswith(prefix()))
 
 
 @OBJECT
-def test_wrong_arity_does_not_retry_another_target(target, run_source, caplog, capsys):
+def test_wrong_arity_does_not_retry_another_target(lookup_mode, target, run_source, caplog, capsys):
     source = """\
 def String.startswith() { false }
 print("Oort".startswith("Oo"))
@@ -174,13 +191,13 @@ def modules(tmp_path):
         ('from "std/string" import upper\nimport "./a"', "false"),
     ],
 )
-def test_import_priority(modules, imports, expected, target, run_file):
+def test_import_priority(lookup_mode, modules, imports, expected, target, run_file):
     modules.write_text(f'{imports}\nprint("Oort".startswith("Oo"))\n', encoding="utf-8")
     assert run_file(modules, target).stdout == expected + "\n"
 
 
 @OBJECT
-def test_ambiguous_extension_fails_at_use(modules, target, run_file, caplog, capsys):
+def test_ambiguous_extension_fails_at_use(lookup_mode, modules, target, run_file, caplog, capsys):
     modules.write_text(
         'import "./a"\nimport "./b"\nprint("loaded")\nprint("Oort".startswith("Oo"))\n',
         encoding="utf-8",
@@ -190,3 +207,125 @@ def test_ambiguous_extension_fails_at_use(modules, target, run_file, caplog, cap
     assert capsys.readouterr().out == "loaded\n"
     assert "main.ort:4:7:" in caplog.text
     assert "Ambiguous extension method 'startswith' for type 'String'" in caplog.text
+
+
+@OBJECT
+@pytest.mark.parametrize(
+    "imports",
+    [
+        "",
+        'import "std/string" as text',
+        'from "std/string" import upper',
+        'from "std/string" import startswith as prefix',
+    ],
+)
+def test_default_needs_no_import(defaults, target, run_source, imports):
+    source = (
+        imports
+        + """
+print("Oort".startswith("Oo"))
+print("Oort".startswith("oo"))
+"""
+    )
+    assert run_source(source, target).stdout == "true\nfalse\n"
+
+
+@OBJECT
+def test_default_and_module_agree(defaults, target, run_source):
+    source = """\
+import "std/string" as text
+from "std/string" import startswith as standard
+def check(s, p) {
+    val method = s.startswith
+    print(s.startswith(p), method(p), text.startswith(s, p), standard(s, p))
+}
+check("", "")
+check("abc", "")
+check("", "a")
+check("😀甲", "😀")
+check("é", "é")
+check("Oort", "o")
+"""
+    assert run_source(source, target).stdout == (
+        "true true true true\n" * 2
+        + "false false false false\n"
+        + "true true true true\n"
+        + "false false false false\n" * 2
+    )
+
+
+@OBJECT
+def test_default_order_and_escaping_method(defaults, target, run_source):
+    source = """\
+def text() { print("text"); "Oort" }
+def arg() { print("arg"); "Oo" }
+print(text().startswith(arg()))
+def save() {
+    var s = text()
+    val saved = s.startswith
+    s = "changed"
+    saved
+}
+val test = save()
+def use(f) {
+    def String.startswith(p) { false }
+    print(f("Oo"), "Oort".startswith("Oo"))
+}
+use(test)
+"""
+    assert run_source(source, target).stdout == "text\narg\ntrue\ntext\ntrue false\n"
+
+
+@OBJECT
+@pytest.mark.parametrize("args", ["", "1", '"O", "o"', 'prefix = "O"'])
+@pytest.mark.parametrize("method", [False, True])
+def test_default_and_module_errors(defaults, target, run_source, caplog, capsys, args, method):
+    call = (
+        f'"Oort".startswith({args})'
+        if method
+        else ('text.startswith("Oort"' + (", " + args if args else "") + ")")
+    )
+    with pytest.raises(CompilerError):
+        run_source(f'import "std/string" as text\nprint("before")\n{call}\n', target)
+    assert capsys.readouterr().out == "before\n"
+    assert ":3:1: error[OortTypeError]" in caplog.text
+    if args == "1":
+        assert "string functions expect String values" in caplog.text
+    elif "=" in args:
+        assert "does not accept keyword arguments" in caplog.text
+
+
+@OBJECT
+@pytest.mark.parametrize(
+    ("source", "error"),
+    [
+        ('print("Oort".endswith("rt"))', "OortAttributeError"),
+        ('print("Oort".find("or"))', "OortAttributeError"),
+        ('print("Oort".upper())', "OortAttributeError"),
+        ('print(String.startswith("Oort", "Oo"))', "OortAttributeError"),
+        ('class String {}\nprint(String().startswith("Oo"))', "OortAttributeError"),
+        ('print([1].startswith("O"))', "OortAttributeError"),
+        ('print(startswith("Oort", "O"))', "OortNameError"),
+    ],
+)
+def test_default_does_not_widen_other_lookups(defaults, target, source, error, run_source, caplog):
+    with pytest.raises(CompilerError):
+        run_source(source + "\n", target)
+    assert error in caplog.text
+
+
+@OBJECT
+def test_throwing_extension_is_not_retried(defaults, run_source, capsys, caplog, target):
+    source = """\
+def String.startswith(p) { print("chosen"); 1 // 0 }
+print("a".startswith("a"))
+"""
+    with pytest.raises(CompilerError):
+        run_source(source, target)
+    assert capsys.readouterr().out == "chosen\n"
+    assert "error[OortRuntimeError]" in caplog.text
+
+
+def test_duplicate_default_registration_is_invalid():
+    with pytest.raises(ValueError, match="Duplicate default String method"):
+        string_module._default_methods("startswith", "startswith")

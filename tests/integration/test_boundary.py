@@ -2,13 +2,17 @@
 
 """Object -> core calls through the Python and optional Rust backends."""
 
+import gc
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
 from oort_lang.bytecode import typed_boundary
+from oort_lang.diagnostics.runtime_errors import OortHostError
 from oort_lang.driver.compiler import CompilerError
 from tests.helpers import get_compiler
 
@@ -332,6 +336,37 @@ def radius(s: Shape) -> Int { match s { Circle(r) => r } }
 def boundary_main(tmp_path):
     _write(tmp_path, "lib.ort", "#lang oort-core\ndef f() -> Int { 1 }\n")
     return _write(tmp_path, "main.ort", '#lang oort-object\nimport "./lib"\nprint(lib.f())\n')
+
+
+def test_native_exports_are_released_by_the_owner():
+    owner = threading.get_ident()
+    released = []
+
+    class Function:
+        def __call__(self, args):
+            return args
+
+        def __del__(self):
+            released.append(threading.get_ident())
+
+    # Retain the callables in a cycle, like bound methods in a module environment.
+    cycle = [typed_boundary._NativeExport(Function())]
+    cycle.append(cycle)
+    live = typed_boundary._NativeExport(lambda args: args)
+
+    def collect_on_worker():
+        with pytest.raises(OortHostError, match="another thread"):
+            live(())
+        # Drop the last outside reference on this thread and collect the cycle.
+        nonlocal cycle
+        cycle = None
+        gc.collect()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(collect_on_worker).result()
+    assert released == []
+    assert live(()) == ()
+    assert released == [owner]
 
 
 def test_missing_extension_only_falls_back_in_auto(boundary_main, monkeypatch, caplog, run_file):

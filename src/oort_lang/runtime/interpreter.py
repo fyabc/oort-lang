@@ -62,6 +62,7 @@ from .objects import (
     OortSuperProxy,
     OortTuple,
 )
+from .stdlib import string_module
 from .stdlib.errors_module import catch_category, caught_value, check_catch_guard, throw_value
 from .suggestions import name_suggestion, operator_suggestion
 from .type_system import OortType, Runtime, SlotDefinition
@@ -648,6 +649,12 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             raise OortAttributeError.fault(self._ambiguous_extension_message(lookup), position)
         if lookup.match is not None:
             return _bind_extension_method(value, lookup.match.func, lookup.match.target)
+
+        # Only a genuine miss reaches the independent standard candidates.
+        if type(value) is OortString and value.type is OortString.get_type_object():
+            method = string_module.DEFAULT_METHODS.get(name)
+            if method is not None:
+                return OortNativeMethod(value, method, name=name)
 
         if isinstance(value, OortInstance) and not isinstance(value, OortType):
             receiver_id = id(value)

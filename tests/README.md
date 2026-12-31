@@ -46,14 +46,16 @@ uv run --frozen python -m pytest -v tests/unit/backend/test_source_stdlib_identi
 要验证全部六条执行路径，先构建上文的 release CLI，再按[进程内 Rust 边界](../docs/implementation/10-typed-backend.md#b3-进程内-rust-边界)构建 PyO3 扩展并设置 `PYTHONPATH`。
 
 ```bash
-uv run --frozen python -m pytest -q tests/integration/test_source_library.py
+uv run --frozen python -m pytest -q tests/integration/test_source_library.py tests/integration/test_source_registry.py
 uv run --frozen python -m pytest -q tests/unit/runtime/test_builtin_method_lookup.py
 ```
 
 - [S1a](../docs/design/25-stdlib-layers.md#s1a-普通文件回归)将 `tests/assets/ratio.ort` 作为普通文件导入。
   每条路径核对 64 个结果。测试会分别指定跨方言后端，同时检查错误位置和失败前的输出。
+- [S1b](../docs/design/25-stdlib-layers.md#s1b-来源解析与函数绑定)只在测试中登记包资源。交换同名文件和库的导入顺序，核对库内调用与别名，复验 Python 和 Rust 产物。
 - [M0](../docs/design/28-builtin-methods.md#m0-方法查找回归)区分三个字符串方法的当前缺失行为和长期兼容要求。
   新方法交付时只调整获准开放的缺失预期，保留同名用户扩展、导入歧义、绑定值和求值顺序的回归。
+- [M1](../docs/design/28-builtin-methods.md#m1-验证-object-默认方法)在测试中启用 String 的 `startswith`，对照旧的扩展、模块函数和错误路径。
 
 ## VM 差分模糊测试
 

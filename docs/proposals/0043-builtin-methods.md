@@ -1,6 +1,6 @@
 # OP 0043: 内置类型成员与标准库扩展方法
 
-- **状态**：Draft
+- **状态**：Accepted
 - **作者**：Oort 设计讨论
 - **创建日期**：2026-12-31
 - **相关提案**：[OP 0012](0012-standard-library.md)、[OP 0014](0014-extension-methods.md)、[OP 0037](0037-stdlib-namespace.md)、[OP 0041](0041-source-stdlib.md)、[OP 0042](0042-stdlib-scope.md)
@@ -156,6 +156,9 @@ print(string.startswith("Oort", "Oo"))
    再以同一规则验证 `endswith` 与 `find`。缺失绑定在用户副作用前拒绝，独立记录未支持的后端。
 4. **M3 评审交付**。比较旧源码、旧产物、缓存、交互会话及干净安装。同步 Spec 02、06、08、10、11 和受影响的后端说明。
    通过相应验收后再对外开放。若出现静默改派、重复求值或两种执行形式语义分歧，停止扩大范围。
+
+[M1 的 object 验证](../design/28-builtin-methods.md#m1-验证-object-默认方法)只在测试中启用 `startswith`。
+采纳查找顺序和分阶段验证方案。默认开放哪些名字仍以 M2、M3 的检查和交付评审为准。
 
 ## 未解决问题
 
