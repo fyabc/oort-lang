@@ -12,6 +12,7 @@ from .io_module import build_io_module
 from .json_module import build_json_module
 from .math_module import build_math_module
 from .os_module import build_os_module
+from .path_module import build_path_module
 from .result_module import build_result_module
 from .string_module import build_string_module
 
@@ -45,6 +46,7 @@ STANDARD_MODULES = {
         StandardModule("std/math", build_math_module),
         StandardModule("std/option", _build_option_module),
         StandardModule("std/os", build_os_module),
+        StandardModule("std/path", build_path_module),
         StandardModule("std/result", build_result_module),
         StandardModule("std/string", build_string_module),
     )

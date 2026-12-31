@@ -323,9 +323,34 @@ if len(os.args) != 1 {
 - `exit` 接受 0–255；0 表示成功。它立即终止进程，不执行清理。
 - 模块是封闭原生的：`./os` / `./io` 可加载本地同名文件。
 
+## `path`
+
+```oort
+import "std/path"
+val base = path.resolve("works")
+val file = path.resolve("sample/intro.md", base)
+print(path.parent(file))
+print(path.is_within(file, base))  # true
+```
+
+按宿主系统的路径规则处理字符串。相对路径默认以当前工作目录为基准。
+
+| 函数 | 返回值 |
+| --- | --- |
+| `parent(name)` | 字面路径的父目录。单个相对文件名的父目录为 `"."` |
+| `is_local(name)` | 路径不含根、驱动器和独立的 `..` 分量时返回真。仅检查路径文字 |
+| `resolve(name[, base])` | 先按宿主规则将 name 拼到可选的 base 上，再解析绝对路径和已有的符号链接。绝对路径可替代 base。允许末端不存在 |
+| `is_within(name, root)` | 分别解析两个路径，按路径分量判断前者是否等于后者或位于其下 |
+
+`is_local` 无法检测指向目录外的链接。限制读取范围时，先检查相对文件名，再用 `resolve` 和 `is_within` 核对实际路径。
+解析采用宿主的非严格模式，检查和打开文件是两个操作，不能用来隔离恶意程序或抵御并发替换。
+
+参数类型或数量错误产生 `OortTypeError`。空路径和含 NUL 的路径产生 `io.invalid_path`，解析失败产生 `io.other`。
+这两种操作错误的 `operation` 为对应的 `path.*` 函数名。
+
 ## 原生标准库模块
 
-- `import "std/errors"`、`import "std/io"`、`import "std/json"`、`import "std/math"`、`import "std/option"`、`import "std/os"`、`import "std/result"`、`import "std/string"`、
+- `import "std/errors"`、`import "std/io"`、`import "std/json"`、`import "std/math"`、`import "std/option"`、`import "std/os"`、`import "std/path"`、`import "std/result"`、`import "std/string"`、
   `from "std/math" import sqrt` 等工作方式与普通模块一致；模块对象只读，重复导入
   返回同一对象。
 - 标准库导入必须带 `std/`。裸名 `math` 仍能作为变量名，也可用于导入项目文件。
