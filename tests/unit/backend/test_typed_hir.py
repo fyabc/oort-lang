@@ -869,3 +869,17 @@ def test_typed_lowering_rejects_top_level_when_disabled():
     ast = build_ast("#lang oort-core\nval x: Int = 1\n")
     with pytest.raises(UnsupportedSyntax, match="top-level declarations in"):
         lower_typed_module(ast, allow_top_level=False)
+
+
+@pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
+def test_nullary_pattern_binds_matched_value_in_both_alternatives(target, run_source):
+    source = """#lang oort-core
+def combine(a: Option[Int], b: Option[Int]) -> Option[Int] {
+    match (a, b) {
+        (None, _) | (_, None) => None
+        (Some(x), Some(y)) => Some(x + y)
+    }
+}
+print(combine(None, Some(1)), combine(Some(1), None), combine(Some(2), Some(3)))
+"""
+    assert run_source(source, target).stdout == "None None Some(5)\n"

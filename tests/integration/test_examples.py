@@ -9,6 +9,7 @@ from itertools import pairwise
 import pytest
 from antlr4 import InputStream
 
+from oort_lang.parser.dialect import DEFAULT_DIALECT_NAME, parse_lang_directive
 from oort_lang.parser.grammar.OortLexer import OortLexer
 from oort_lang.runtime.stdlib import STANDARD_MODULES, markdown_module
 from tests.helpers import EXAMPLES_DIR, REPO_ROOT
@@ -62,6 +63,7 @@ EXPECTED_OUTPUTS = {
         "--- draft.txt\n+++ final.txt\n@@ -1,2 +1,2 @@\n 前言\n-春季\n+春季星图\ntrue\n"
     ),
     "05_stdlib/05_11_option.ort": "空座 2\n满座\n",
+    "05_stdlib/05_12_integer_math.ort": "砖边长 12 块数 35\n每边块数 5 剩余 10\n",
     "06_iterators/06_00_user_iterators.ort": ("3\n2\n1\n(a, true) (b, true) (null, false)\n1\n"),
     "08_core/08_00_core_basics.ort": "6\ntrue\ntrue\n",
     "08_core/08_01_core_functions.ort": "1\n120\ntrue\n",
@@ -110,8 +112,10 @@ EXPECTED_OUTPUTS = {
     "08_core/08_25_slices_and_keys.ort": (
         "[7, 5, 8, 3, 9] [9, 8, 7] (true, 2, a)\n[9, 3, 8, 5, 7] db\nA\nC\nB\n[9, 8, 7, 5, 3]\n"
     ),
+    "08_core/08_26_integer_math.ort": "共同刻度 6\n下次同步 36\n整数平方根 134217727\n",
     "09_boundary/09_00_object_calls_core.ort": "10\n0.6\n4\n3\n(7, x)\n",
     "09_boundary/09_01_object_calls_nested_core.ort": "10\n",
+    "09_boundary/09_02_shared_math.ort": "面积平方根 5.0\n总数 25 剩余 0\n总数 26 剩余 1\n总数无效 -1\n",
 }
 
 # The JSON showcase is covered by `test_json_example.py`, which compiles it
@@ -162,6 +166,7 @@ def test_examples_import_all_standard_modules():
     imports = set()
     for name in ALL_EXAMPLE_FILES:
         source = (EXAMPLES_DIR / name).read_text(encoding="utf-8")
+        dialect = parse_lang_directive(source).dialect_name or DEFAULT_DIALECT_NAME
         for keyword, path in pairwise(OortLexer(InputStream(source)).getAllTokens()):
             if (
                 keyword.type in (OortLexer.IMPORT, OortLexer.FROM)
@@ -169,8 +174,10 @@ def test_examples_import_all_standard_modules():
             ):
                 spec = path.text[1:-1]
                 if spec.startswith("std/"):
-                    imports.add(spec)
-    assert imports == set(STANDARD_MODULES)
+                    imports.add((dialect, spec))
+    assert imports == {
+        (dialect, name) for name, module in STANDARD_MODULES.items() for dialect in module.dialects
+    }
 
 
 def test_all_examples_have_expected_output():

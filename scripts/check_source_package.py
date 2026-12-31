@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCE = Path("oort_lang/runtime/stdlib/ratio.ort")
 SAMPLE = ROOT / "tests/assets/ratio.ort"
+MATH = RESOURCE.with_name("math.ort")
 REGISTRATION = """
 from ...source.module_name import SourceModule
 STANDARD_MODULES["std/integer"] = SourceModule(
@@ -46,11 +47,14 @@ def build(project: Path, work: Path, registered: bool) -> Path:
     (sdist,) = dist.glob("*.tar.gz")
     expected = [SAMPLE.read_bytes()] if registered else []
     with tarfile.open(sdist) as tar:
+        (math,) = (m for m in tar if m.name.endswith("/src/" + MATH.as_posix()))
+        assert tar.extractfile(math).read() == (ROOT / "src" / MATH).read_bytes()
         matches = [m for m in tar if m.name.endswith("/ratio.ort")]
         assert [tar.extractfile(m).read() for m in matches] == expected
     subprocess.run([*cmd, "--wheel", sdist], cwd=work, check=True)
     (wheel,) = dist.glob("*.whl")
     with zipfile.ZipFile(wheel) as archive:
+        assert archive.read(MATH.as_posix()) == (ROOT / "src" / MATH).read_bytes()
         names = [n for n in archive.namelist() if n.endswith("/ratio.ort")]
         assert names == ([RESOURCE.as_posix()] if registered else [])
         assert [archive.read(name) for name in names] == expected
@@ -91,27 +95,83 @@ def check_install(wheel: Path, work: Path, registered: bool) -> None:
     assert resource.exists() == registered
     if registered:
         assert resource.read_bytes() == SAMPLE.read_bytes()
+
+    def run(code: str, target: str, backend: str | None = None):
+        env = dict(os.environ, OORT_PARSER="python")
+        env.pop("OORT_CORE_VM", None)
+        if backend:
+            env["OORT_CORE_VM"] = backend
+        return subprocess.run(
+            [*command, "-m", "oort_lang", "--plain", "--no-cache", "-t", target, "-c", code],
+            cwd=cwd,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    math_resource = package.parent / MATH
+    assert math_resource.read_bytes() == (ROOT / "src" / MATH).read_bytes()
+    subprocess.run(
+        [
+            *command,
+            "-c",
+            "from importlib.util import find_spec; assert find_spec('_oort_boundary') is None",
+        ],
+        cwd=cwd,
+        check=True,
+    )
     with read_only(package):
+        for dialect, target in (
+            ("object", "eval"),
+            ("object", "vm"),
+            ("core", "eval"),
+            ("core", "vm"),
+            ("core", "tvm"),
+        ):
+            header = f"#lang oort-{dialect}\n"
+            if dialect == "object":
+                header += 'from "std/option" import Some, None\n'
+            result = run(
+                header
+                + """import "std/math"
+print(math.gcd(-48, 18), math.lcm(-12, 18))
+match math.isqrt(18014398509481983) { Some(r) => print(r), None => print(0) }
+""",
+                target,
+            )
+            assert result.returncode == 0 and result.stdout == "6 36\n134217727\n", result
+
+        host = 'from "std/math" import sqrt\nprint(sqrt(9))\n'
+        result = run(host, "vm")
+        assert result.returncode == 0 and result.stdout == "3.0\n", result
+        result = run(host, "vm", "rust")
+        assert result.returncode != 0 and not result.stdout, result
+        assert "Cannot load Rust core VM" in result.stderr and "std/math" in result.stderr, result
+
         for dialect, target in (("object", "eval"), ("object", "vm"), ("core", "tvm")):
             code = f"#lang oort-{dialect}\n"
             if dialect == "object":
                 code += 'from "std/option" import Some, None\n'
             code += 'import "std/integer"\n'
             code += "match integer.round_div_even(7, 2) { Some(x) => print(x), None => print(0) }"
-            result = subprocess.run(
-                [*command, "-m", "oort_lang", "--plain", "--no-cache", "-t", target, "-c", code],
-                cwd=cwd,
-                env=dict(os.environ, OORT_CORE_VM="python", OORT_PARSER="python"),
-                text=True,
-                capture_output=True,
-                check=False,
-            )
+            result = run(code, target)
             if registered:
                 assert result.returncode == 0 and result.stdout == "4\n", result
             else:
                 assert result.returncode != 0 and not result.stdout, result
                 assert "Unknown standard library module 'std/integer'" in result.stderr, result
-        assert not list(cwd.iterdir())
+    # Only damage our private copy, never the wheel or uv cache.
+    math_resource.write_bytes(b"\xff")
+    with read_only(package):
+        for code, target in (
+            (host, "eval"),
+            ('#lang oort-core\nimport "std/math"\nprint(1)', "tvm"),
+        ):
+            result = run(code, target)
+            assert result.returncode != 0 and not result.stdout, result
+            assert "Cannot read standard library resource 'std/math'" in result.stderr, result
+    assert not list(cwd.iterdir())
 
 
 def main() -> None:

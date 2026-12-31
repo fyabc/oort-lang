@@ -1,0 +1,13 @@
+#lang oort-object
+# 动态入口和静态库共用 std/math。浮点 sqrt 仅在动态入口使用。
+import "std/math" as math
+from "std/option" import Some, None
+from "./square_layout" import leftover
+
+print("面积平方根", math.sqrt(25))
+for count in [25, 26, -1] {
+    match leftover(count) {
+        Some(n) => print("总数", count, "剩余", n)
+        None => print("总数无效", count)
+    }
+}

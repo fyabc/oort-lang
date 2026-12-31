@@ -1,0 +1,9 @@
+#lang oort-core
+from "std/math" import isqrt
+
+def leftover(count: Int) -> Option[Int] {
+    match isqrt(count) {
+        Some(side) => Some(count - side * side)
+        None => None
+    }
+}

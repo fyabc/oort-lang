@@ -7,12 +7,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from ...source.module_name import SourceModule
 from .diff_module import build_diff_module
 from .errors_module import build_errors_module
 from .io_module import build_io_module
 from .json_module import build_json_module
 from .markdown_module import build_markdown_module
-from .math_module import build_math_module
+from .math_module import MATH_EXPORTS, build_math_module
 from .os_module import build_os_module
 from .path_module import build_path_module
 from .result_module import build_result_module
@@ -21,7 +22,6 @@ from .string_module import build_string_module
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ...source.module_name import SourceModule
     from ..interpreter import ASTInterpreter
     from ..objects import OortModule
 
@@ -89,7 +89,21 @@ STANDARD_MODULES: dict[str, StandardModule | SourceModule | MixedModule] = {
         StandardModule("std/io", build_io_module),
         StandardModule("std/json", build_json_module),
         StandardModule("std/markdown", build_markdown_module),
-        StandardModule("std/math", build_math_module),
+        MixedModule(
+            host=StandardModule("std/math", build_math_module),
+            host_exports=MATH_EXPORTS,
+            source=SourceModule(
+                "std/math",
+                __name__,
+                "math.ort",
+                ("oort-core", "oort-object"),
+                (
+                    ("gcd", "(Int, Int) -> Int"),
+                    ("lcm", "(Int, Int) -> Int"),
+                    ("isqrt", "(Int) -> Option[Int]"),
+                ),
+            ),
+        ),
         StandardModule("std/option", _build_option_module),
         StandardModule("std/os", build_os_module),
         StandardModule("std/path", build_path_module),

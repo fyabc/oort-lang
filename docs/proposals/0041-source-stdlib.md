@@ -1,6 +1,6 @@
 # OP 0041: 用 Oort 源码提供标准库模块
 
-- **状态**：Accepted
+- **状态**：Implemented
 - **作者**：Oort 设计讨论
 - **创建日期**：2026-12-31
 - **相关提案**：[OP 0012](0012-standard-library.md)、[OP 0027](0027-typed-modules.md)、[OP 0028](0028-object-core-boundary.md)、[OP 0030](0030-compilation-cache.md)、[OP 0037](0037-stdlib-namespace.md)
@@ -110,9 +110,8 @@
 [S1c 的交付试验](../design/25-stdlib-layers.md#s1c-检查与交付)覆盖两种 typed 后端、独立 bundle、只读安装、缓存替换和启动前的传递依赖检查。
 采纳范围限于机制，常规发行包不登记样例。
 
-[OP 0044](0044-mixed-stdlib.md)已采纳首批 `std/math` 整数函数及混合模块的完整预检规则，实际交付另行验收。
+[OP 0044](0044-mixed-stdlib.md)已通过 [`std/math`](../spec/08-stdlib.md#math) 交付首批共享整数函数，按当前方言完整预检。
 
 ## 未解决问题
 
-- 已有工具版本能否正确处理或明确拒绝带限定符号的模块产物？交付前是否需要升版？
 - 后续若支持单独分发动态产物，如何声明工具链版本、资源摘要与传递依赖？

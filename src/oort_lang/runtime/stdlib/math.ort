@@ -1,0 +1,30 @@
+#lang oort-core
+def gcd(a: Int, b: Int) -> Int {
+    var x = if a < 0 { -a } else { a }
+    var y = if b < 0 { -b } else { b }
+    while y != 0 {
+        val remainder = x % y
+        x = y
+        y = remainder
+    }
+    x
+}
+
+def lcm(a: Int, b: Int) -> Int {
+    if a == 0 or b == 0 { return 0 }
+    val product = (a // gcd(a, b)) * b
+    if product < 0 { -product } else { product }
+}
+
+def isqrt(n: Int) -> Option[Int] {
+    if n < 0 { return None }
+    if n < 2 { return Some(n) }
+    # Integer Newton iteration from above. Stop before a possible two-cycle.
+    var root = n
+    var next = (root + n // root) // 2
+    while next < root {
+        root = next
+        next = (root + n // root) // 2
+    }
+    Some(root)
+}

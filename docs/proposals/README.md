@@ -62,10 +62,10 @@
 | [0038](0038-file-metadata.md) | 文件元数据与只读 FileInfo | Implemented |
 | [0039](0039-caller-location.md) | 调用者源码位置与位置值 | Draft（暂缓） |
 | [0040](0040-package-management.md) | 工程依赖、包管理与源码分发 | Draft（暂缓实现） |
-| [0041](0041-source-stdlib.md) | 用 Oort 源码提供标准库模块 | Accepted |
+| [0041](0041-source-stdlib.md) | 用 Oort 源码提供标准库模块 | Implemented |
 | [0042](0042-stdlib-scope.md) | 标准库范围、组织与演进原则 | Draft |
 | [0043](0043-builtin-methods.md) | 内置类型成员与标准库扩展方法 | Accepted |
-| [0044](0044-mixed-stdlib.md) | 混合实现的标准库模块与首批整数函数 | Accepted |
+| [0044](0044-mixed-stdlib.md) | 混合实现的标准库模块与首批整数函数 | Implemented |
 | [0045](0045-overload-dispatch.md) | 函数重载、泛型与多重分派 | Accepted |
 
 ## 流程

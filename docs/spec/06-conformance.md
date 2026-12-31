@@ -30,9 +30,9 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 | 类 | 定义、实例化、`__init__`、方法、类方法、单/多重继承、C3 MRO、元类、`this`/`super`；开放字段袋、方法遮蔽检查、身份键哈希 |
 | 扩展 | 类外 `def C.f` 与 `def C.operator "<sym>"`；词法作用域、导入激活、调用点歧义、继承与 `super`（只查类成员） |
 | 迭代 | `__iter__` 返回 `(value, valid)` 迭代器；流式 `for`；内置 List/Tuple/Set/Dict/String 的原生 `__iter__`，`Iterator` 类型与手动迭代 |
-| 模块 | `.ort` 文件模块；`import "m" [as x]`、`from "m" import a, b as c`；相对/裸名解析、`-I` 搜索路径、规范路径缓存、急切初始化与循环诊断；模块命名空间只读、导入名可再导出；`std/errors` / `std/io` / `std/json` / `std/markdown` / `std/diff` / `std/math` / `std/option` / `std/os` / `std/path` / `std/result` / `std/string` 内置原生模块 |
+| 模块 | `.ort` 文件模块；`import "m" [as x]`、`from "m" import a, b as c`；相对/裸名解析、`-I` 搜索路径、规范路径缓存、急切初始化与循环诊断；模块命名空间只读、导入名可再导出；`std/errors` / `std/io` / `std/json` / `std/markdown` / `std/diff` / `std/math` / `std/option` / `std/os` / `std/path` / `std/result` / `std/string` 标准库模块 |
 | 内建 | `print`、`clock`、`type`、`len`、`range`、`str`、`repr`、`int`、`float`、`bool`；集合助手 `map`、`filter`、`zip`、`enumerate`、`sorted` |
-| 标准库 | 原生模块 [`std/errors`](08-stdlib.md#errors)（构造应用异常值与只读原因链）、[`std/io`](08-stdlib.md#io)（UTF-8 整文件读写、目录列举与创建、`stat` 与只读 `FileInfo`）、[`std/json`](08-stdlib.md#json)（JSON 编解码）、[`std/markdown`](08-stdlib.md#markdown)（可选的 Markdown 解析器）、[`std/diff`](08-stdlib.md#diff)（文本差异）、`std/math`（常量/数学函数）、`std/os`（参数、脚本路径、退出码）、[`std/path`](08-stdlib.md#path)（路径解析与目录范围检查）、`std/option`（预置模式）、`std/result`（保护调用与预置模式）与 `std/string`（切分/连接/大小写/字母数字判断/查找/替换/`ord`/`chr`）；仅 `std/` 访问标准库，裸名按文件查找 |
+| 标准库 | 标准模块 [`std/errors`](08-stdlib.md#errors)（构造应用异常值与只读原因链）、[`std/io`](08-stdlib.md#io)（UTF-8 整文件读写、目录列举与创建、`stat` 与只读 `FileInfo`）、[`std/json`](08-stdlib.md#json)（JSON 编解码）、[`std/markdown`](08-stdlib.md#markdown)（可选的 Markdown 解析器）、[`std/diff`](08-stdlib.md#diff)（文本差异）、[`std/math`](08-stdlib.md#math)（宿主函数与常量、两种方言共享的 `gcd`、`lcm`、`isqrt`）、`std/os`（参数、脚本路径、退出码）、[`std/path`](08-stdlib.md#path)（路径解析与目录范围检查）、`std/option`（预置模式）、`std/result`（保护调用与预置模式）与 `std/string`（切分/连接/大小写/字母数字判断/查找/替换/`ord`/`chr`）；仅 `std/` 访问标准库，裸名按文件查找 |
 | object 匹配 | [`match`](08-stdlib.md#在-object-中匹配-result-和-option) 读取预置 `Result` 与 `Option`，支持限定名、按名导入、别名、按位置嵌套解包、`_` 和严格要求 `Bool` 的守卫。无分支命中抛出 `MatchFault` |
 
 ## 可解析但被拒绝
@@ -103,7 +103,7 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 | 表达式 | 字面量、名字、块、`if`/`else`、调用、Int/Float 算术与 `/`、数值/String 比较、Bool 逻辑、集合字面量/下标读写/切片/`in`/Set 代数/`len`、`while`/`for`、`match`（字面量/元组/或/守卫/嵌套穷尽性）、lambda、`print` |
 | ADT | 单态与泛型 `enum`（`[T]`、`[out T]`/`[in T]` 声明处变型、构造器类型实参推断、载荷代换）、内建 `Option`/`Result`、字面量/元组/或/守卫模式、嵌套穷尽性（Maranget witness）、结构相等与 key-safe 键 |
 | 类 | 顶层 `class`、固定 `val`/`var` 槽、方法（参数标注、返回可推断、递归方法需标注）、`__init__`、`this`、单继承与覆盖、多接口实现、`super.__init__`/`super.method`、确定赋值与只读槽、子类型赋值、身份相等/键 |
-| 模块 | core→core `import` / `from`、值导出/再导出与独立类型导出（`m.Type`、类双命名空间、接口 type-only）；[object→core 单向函数调用](07-modules.md#跨方言函数调用)支持 Python 与 Rust 后端；core→object 与 native 导入被拒绝 |
+| 模块 | core→core `import` / `from`、值导出/再导出与独立类型导出（`m.Type`、类双命名空间、接口 type-only）；[object→core 单向函数调用](07-modules.md#跨方言函数调用)支持 Python 与 Rust 后端；core 可以导入 [`std/math` 的整数函数](07-modules.md#混合标准库模块)，仍拒绝 object 与宿主导出 |
 | 调试 | `-t ast` 跳过检查；`-t astm` 显示推断类型，`-t types` [解释检查过程](11-core-probe.md#执行与调试) |
 
 typed 后端支持同模块泛型函数的直接调用，尚不支持导入泛型函数或将泛型函数直接赋给变量。

@@ -1,0 +1,14 @@
+#lang oort-object
+# 把 84 × 60 的长方形铺满，尽量用最大的正方形砖。
+import "std/math"
+from "std/option" import Some, None
+
+val side = math.gcd(84, 60)
+val count = (84 // side) * (60 // side)
+print("砖边长", side, "块数", count)
+
+# 把这些砖重新摆成一个尽量大的正方形。
+match math.isqrt(count) {
+    Some(n) => print("每边块数", n, "剩余", count - n * n)
+    None => print("块数不能为负")
+}

@@ -8,7 +8,7 @@
 
 - 初学者可以从[基础](#基础)开始，再看[容器与迭代](#容器与迭代)。`print`、`len`、`range` 和类型转换等全局内置函数可直接使用。
 - 在 object 中，`map`、`filter`、`zip`、`enumerate`、`sorted` 也是全局内置函数。分模块的功能要先导入，例如 `import "std/string"` 后调用 `string.startswith(text, prefix)`。
-- 在 core 中，`print`、`len` 和 `sorted` 按静态规则检查。`Option` 与 `Result` 已预置。参见[静态方言示例](#静态方言)和[标准库规范](spec/08-stdlib.md)。
+- 在 core 中，`print`、`len` 和 `sorted` 按静态规则检查。`Option` 与 `Result` 已预置。两个方言都能从 `std/math` 导入 `gcd`、`lcm` 和 `isqrt`。参见[静态方言示例](#静态方言)和[标准库规范](spec/08-stdlib.md)。
 
 ## 基础
 
@@ -64,6 +64,7 @@
 | [提取 Markdown 标题](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_09_markdown.ort) | `std/markdown` 从标记列表提取标题，处理解析器缺失 |
 | [比较两版目录](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_10_diff.ort) | `std/diff` 生成统一差异文本，判断内容是否相同 |
 | [寻找空座](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_11_option.ort) | core 返回 `Option[Int]`，object 用 `std/option` 的 `Some` 和 `None` 模式区分空座与满座 |
+| [铺砖与拼方阵](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_12_integer_math.ort) | object 用 `gcd` 计算砖的边长，解包 `isqrt` 计算剩余块数 |
 
 提取标题需要 `markdown-it-py`。若运行环境缺少它，可从仓库根目录执行以下命令。
 
@@ -101,6 +102,7 @@ uv run --frozen --with markdown-it-py oort examples/05_stdlib/05_09_markdown.ort
 | [类型化排序](https://github.com/fyabc/oort-lang/blob/main/examples/08_core/08_23_typed_list_ordering.ort) | List `+`、字典序比较、`sorted` |
 | [泛型函数](https://github.com/fyabc/oort-lang/blob/main/examples/08_core/08_24_generic_functions.ort) | 类型参数推断、递归泛型；动态路径擦除、typed 路径单态化 |
 | [切片与排序键](https://github.com/fyabc/oort-lang/blob/main/examples/08_core/08_25_slices_and_keys.ort) | 步长读写、自身替换、按实例字段稳定降序 |
+| [同步周期与整数平方根](https://github.com/fyabc/oort-lang/blob/main/examples/08_core/08_26_integer_math.ort) | core 以别名导入 `lcm`，精确计算大整数的平方根下界 |
 
 ```bash
 oort examples/08_core/08_01_core_functions.ort
@@ -112,6 +114,7 @@ oort examples/08_core/08_01_core_functions.ort
 |---|---|
 | [object 调用 core](https://github.com/fyabc/oort-lang/blob/main/examples/09_boundary/09_00_object_calls_core.ort) | `oort-object` 导入 `oort-core` 库、参数守卫、容器复制 |
 | [object 调用嵌套 core](https://github.com/fyabc/oort-lang/blob/main/examples/09_boundary/09_01_object_calls_nested_core.ort) | core 库再导入 core；边界只绑定根模块导出 |
+| [两种方言共用数学库](https://github.com/fyabc/oort-lang/blob/main/examples/09_boundary/09_02_shared_math.ort) | object 调用 `sqrt`，静态库用 `isqrt` 并通过 `Option[Int]` 返回剩余块数 |
 
 ```bash
 oort examples/09_boundary/09_00_object_calls_core.ort

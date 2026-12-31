@@ -113,9 +113,21 @@ oort --module-path ./libs main.ort
   读取，支持 `import "m"` / `from "m" import ...` 与再导出。详见
   [11-core-probe.md](11-core-probe.md)。
 - `oort-object` 可以导入 `oort-core` 的导出函数，反向导入被拒绝。
-- 现有的 [`std/` 模块](08-stdlib.md#原生标准库模块)仅支持 `oort-object`。core 的预置类型仍可直接使用。
+- object 可使用全部[标准库模块](08-stdlib.md#标准库模块)。core 可导入 `std/math` 中的整数函数，预置类型仍可直接使用。
 - `std/result`、`std/option` 的[模式名](08-stdlib.md#result)只在本模块的模式中有效。
   支持模块别名和选择性导入别名，不产生可调用或可再导出的值。
+
+### 混合标准库模块
+
+`std/math` 在同一路径下提供宿主函数、常量和[源码整数函数](08-stdlib.md#math)。每个名字只有一个定义。
+`oort-core` 只看到 `gcd`、`lcm`、`isqrt`，不会初始化宿主工厂。`oort-object` 可使用三者以及原有宿主导出。
+
+导入前按当前方言检查完整模块及其依赖。按名导入也遵守此规则。即使只写 `from "std/math" import sqrt`，
+object 仍需读取随包分发的源码并准备 typed 执行器。默认配置在没有 Rust 扩展时使用 Python 执行器。
+资源损坏、签名不符或显式指定的执行器不可用时，在执行用户模块顶层语句之前报错，不会改查本地文件。
+
+实际初始化按导入顺序进行。两部分核验成功后才发布只读模块，失败不撤销此前其他模块的输出。
+同一会话内按方言与完整路径复用实例。别名和按名导入不会改变可见集合。
 
 ### 跨方言函数调用
 
@@ -158,4 +170,4 @@ oort --module-path ./libs main.ort
   `std/` 只开放已登记的标准库。
 - 目录包与包清单（`__init__.ort`、`oort.toml` 等）。
 - `import lazy` 惰性导入（设计笔记 06 的后续方向，文法尚未提供）。
-- 标准库的 `.ort` 源码模块；最小标准库见 [08-stdlib.md](08-stdlib.md)。
+- 通过项目文件替换标准库资源或向已登记模块追加导出。

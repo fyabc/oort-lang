@@ -46,7 +46,7 @@ uv run --frozen python -m pytest -v tests/unit/backend/test_source_stdlib_identi
 要验证全部六条执行路径，先构建上文的 release CLI，再按[进程内 Rust 边界](../docs/implementation/10-typed-backend.md#b3-进程内-rust-边界)构建 PyO3 扩展并设置 `PYTHONPATH`。
 
 ```bash
-uv run --frozen python -m pytest -q tests/integration/test_source_library.py tests/integration/test_source_registry.py tests/integration/test_mixed_stdlib.py
+uv run --frozen python -m pytest -q tests/integration/test_source_library.py tests/integration/test_source_registry.py tests/integration/test_mixed_stdlib.py tests/integration/test_integer_math.py
 uv run --frozen python -m pytest -q tests/unit/runtime/test_builtin_method_lookup.py
 ```
 
@@ -57,6 +57,7 @@ uv run --frozen python -m pytest -q tests/unit/runtime/test_builtin_method_looku
   Rust CLI 在仅含 bundle 的目录中运行。
 - [S1d](../docs/design/29-mixed-stdlib.md#s1d-混合模块验证)用同一条测试登记组合宿主与源码，覆盖清单冲突、方言隔离、完整预检、失败后不发布、再导出及菱形依赖。
   同名文件、直接链接、bundle 和缓存回归同时运行纯源码与混合登记两种配置。
+- [S1e](../docs/design/29-mixed-stdlib.md#s1e-整数函数交付)用正式 `std/math` 核对整数边界、大数、旧接口与加载契约。E3 分别核对两个方言的公开模块集合和跨方言示例。
 - [M0](../docs/design/28-builtin-methods.md#m0-方法查找回归)区分三个字符串方法的当前缺失行为和长期兼容要求。
   新方法交付时只调整获准开放的缺失预期，保留同名用户扩展、导入歧义、绑定值和求值顺序的回归。
 - [M1](../docs/design/28-builtin-methods.md#m1-验证-object-默认方法)在测试中启用 String 的 `startswith`，对照旧的扩展、模块函数和错误路径。
@@ -135,7 +136,7 @@ uv run --frozen --with hypothesis python -m pytest tests/property/test_rust_sema
   或参数列表 `get_compiler(["NOT_EXIST", "-t", "eval", "-I", str(path)])`。
   语法/语义错误通过 `SystemExit` 结束；运行期/导入错误通过 `CompilerError` 结束。
 - 未实现特性的诊断放在 `unit/frontend/test_unsupported.py`，用参数化列表维护。
-- [示例索引](../docs/examples.md)与 `NN_NN_` 编号入口一一对应。`integration/test_examples.py` 按词法单元核对直接导入的公开标准库路径，
+- [示例索引](../docs/examples.md)与 `NN_NN_` 编号入口一一对应。`integration/test_examples.py` 按方言和导入词法单元核对公开标准库路径，
   不把注释或字符串中的伪代码算成导入。导入检查只保证模块有入口，具体用法和输出仍需评审。
   将手写预期登记到 `EXPECTED_OUTPUTS`。计时和手写 JSON 解析器单独核对，辅助模块不加编号。
   Markdown 标题示例同时验证可选解析器缺失时的提示。跨方言示例在 Rust CI 也用 PyO3 执行。

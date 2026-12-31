@@ -1003,6 +1003,10 @@ class Compiler:
                 position=position,
             )
             if isinstance(path, MixedModule):
+                # Object callers here resolve DSL entries only. The shared core
+                # resource adds ordinary functions, never new DSL declarations.
+                if dialect_name == "oort-object":
+                    return path.host
                 source_unit = self._source_unit(path.source, position)
                 return dataclasses.replace(
                     source_unit, unavailable=tuple(name for name, _ in path.host_exports)

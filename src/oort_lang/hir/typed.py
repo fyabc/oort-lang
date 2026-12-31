@@ -1081,10 +1081,7 @@ class _TypedHirLowerer(HirLowerer):
 
     def _binding_types(self, pattern: nodes.Pattern, expected: Type) -> list[tuple[str, Type]]:
         if isinstance(pattern, nodes.NamePattern):
-            if isinstance(expected, CoreAdtType):
-                constructor = expected.constructor(pattern.name)
-                if constructor is not None:
-                    return []
+            # A bare nullary constructor tests its tag and binds the matched value.
             return [(pattern.name, expected)]
         if isinstance(pattern, nodes.ConstructorPattern):
             if not isinstance(expected, CoreAdtType):
@@ -1136,7 +1133,6 @@ class _TypedHirLowerer(HirLowerer):
                         if item.name == constructor.name
                     )
                     self._emit_tag_test(value, index, fail_label, pattern.position, tag_cache)
-                    return
             slot = None if bindings is None else bindings.get(pattern.name)
             if slot is None:
                 slot = self._declare_local(pattern.name, mutable=False, position=pattern.position)

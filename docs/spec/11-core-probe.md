@@ -21,7 +21,7 @@ print(add(1, 2))
 
 - 必须显式写 `#lang oort-core`；省略首行仍是 `oort-object`。
 - core 模块可以导入其他 core 模块（`import` / `from` 均可）；
-  core → object 与 native 模块导入仍被拒绝；object → core 由
+  [`std/math`](08-stdlib.md#math) 提供三个静态整数函数，core → object 与纯宿主模块导入仍被拒绝；object → core 由
   [Spec 07](07-modules.md#跨方言函数调用) 规定的单向函数边界提供。
 - REPL 固定使用 `oort-object`；在 REPL 输入 `#lang` 会报错。
 
@@ -173,7 +173,10 @@ print(match c { Red => "red", Green => "green" })
   `Module 'm' exports 'f' as a value, not a type.`。
 - import 与运行时一致，会被提升到模块正文之前；因此函数体可以引用
   稍后出现的 import。
-- 循环导入在编译期报错；缺失导出、缺失类型导出、从 core 导入 object 或原生模块也会报错。
+- 循环导入、缺失导出、缺失类型导出、从 core 导入 object 或纯宿主模块均在编译期报错。
+- [混合标准库模块](07-modules.md#混合标准库模块)的可见性同时适用于按名导入和限定访问。
+  `std/math` 仅开放 `gcd`、`lcm`、`isqrt`，支持别名。`isqrt` 返回预置的 `Option[Int]`。
+  检查器区分未开放的宿主名字与未知名字，擦除执行和 typed 链接遵守同一限制。
 
 ## 表达式
 
@@ -588,7 +591,9 @@ enum Result[out T, out E] {
 | 非法排序 | `sorted(xs, true)`、`sorted(xs, reverse=1)` | 键须为一元函数，降序标志须为 Bool |
 | Tuple 动态切片端点 | `pair[a:]` | `Tuple slice bounds must be integer literals...` |
 | 跨方言 import | core 导入 object 模块 | `Cannot import a 'oort-object' module...` |
-| native import | `import "std/math"` | `Standard library module 'std/math' is not available in oort-core.` |
+| 纯宿主模块 | `import "std/string"` | `Standard library module 'std/string' is not available in oort-core.` |
+| 不可见的宿主导出 | `from "std/math" import sqrt` | `Export 'sqrt' of module 'std/math' is not available in oort-core.` |
+| 未知数学函数 | `from "std/math" import gdc` | `Module 'std/math' does not export 'gdc'.` |
 | enum/接口类型名 from 导入 | `from "m" import E`、`from "m" import I` | `'E' is a type-only export; use 'm.E' to name the type.` |
 | 缺失/非法类型导出 | `m.Missing`、把值当类型 `m.f` | `Module 'm' does not export type...` / `... as a value, not a type.` |
 | 类型再导出 / `import type` | 尚不实现 | 类型导出只含本模块声明；后续提案 |

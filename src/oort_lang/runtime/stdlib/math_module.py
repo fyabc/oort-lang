@@ -1,13 +1,33 @@
 #! /usr/bin/env python
 
-"""The native `math` standard-library module."""
+"""Host exports of the mixed `std/math` module."""
 
 import math as _math
 from collections.abc import Callable
+from typing import Literal
 
 from ..functions import OortNativeFunction
 from ..native import NativeTypeError, checked_scalar
 from ..objects import OortFloat, OortModule
+
+MATH_EXPORTS: tuple[tuple[str, Literal["constant", "function"]], ...] = (
+    ("pi", "constant"),
+    ("e", "constant"),
+    ("tau", "constant"),
+    ("sqrt", "function"),
+    ("pow", "function"),
+    ("fabs", "function"),
+    ("floor", "function"),
+    ("ceil", "function"),
+    ("trunc", "function"),
+    ("exp", "function"),
+    ("log", "function"),
+    ("log10", "function"),
+    ("sin", "function"),
+    ("cos", "function"),
+    ("tan", "function"),
+    ("atan2", "function"),
+)
 
 
 def _number(value):

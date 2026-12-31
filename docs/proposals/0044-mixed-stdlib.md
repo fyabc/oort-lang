@@ -1,6 +1,6 @@
 # OP 0044: 混合实现的标准库模块与首批整数函数
 
-- **状态**：Accepted
+- **状态**：Implemented
 - **作者**：Oort 设计讨论
 - **创建日期**：2026-12-31
 - **相关提案**：[OP 0028](0028-object-core-boundary.md)、[OP 0029](0029-numeric-semantics.md)、[OP 0037](0037-stdlib-namespace.md)、[OP 0041](0041-source-stdlib.md)、[OP 0042](0042-stdlib-scope.md)、[OP 0043](0043-builtin-methods.md)
@@ -12,7 +12,7 @@
 各方言只获得获准使用的部分。首个采用该设计的模块是 `std/math`。保留 object 现有的 13 个宿主函数和 3 个常量，
 另用一份 core 源码向两种方言提供 `gcd`、`lcm` 和 `isqrt`。`isqrt` 返回 `Option[Int]`，负数返回 `None`。
 
-**[组合机制](../design/29-mixed-stdlib.md#s1d-混合模块验证)已在隔离登记中验证，尚未开放任何新接口。** 目前 core 仍不能导入 `std/math`。下面两段展示目标行为。
+**已实现。** [规范 08](../spec/08-stdlib.md#math) 规定公开契约，[Design 29](../design/29-mixed-stdlib.md#s1e-整数函数交付)记录兼容性验证。
 
 ```oort
 #lang oort-object
@@ -33,7 +33,7 @@ match m.isqrt(100) { Some(x) => print(x), None => print("无整数结果") }
 
 ## 动机
 
-[OP 0041](0041-source-stdlib.md) 已经验证两种方言可以共享源码。现有登记表每条路径只能选一种来源。
+[OP 0041](0041-source-stdlib.md) 已经验证两种方言可以共享源码。此前登记表每条路径只能选一种来源。
 [替换试验](../design/29-mixed-stdlib.md#为什么不能直接更换登记项)表明，直接把 `std/math` 换成源码登记项会使既有的 `sqrt` 消失。
 另开一个只为容纳源码实现的模块，用户就要记住哪些函数由哪种语言编写。今后更换实现还会影响导入路径。
 
@@ -152,6 +152,6 @@ core 由整模块拒绝变为部分可用，依赖旧诊断的测试要分别覆
    同步 [模块规范](../spec/07-modules.md)、[标准库](../spec/08-stdlib.md)、[core](../spec/11-core-probe.md)、
    [支持矩阵](../spec/06-conformance.md)、版本记录与[公开示例](../examples.md)。既有测试资源保留，用于破坏性和隔离回归。
 
-## 未解决问题
+## 兼容性验证
 
-- 正式交付时复验含 `std/math` 真实导出的产物。若其他旧加载器出现静默错绑，需确定格式升级范围。
+[0.7.0 复验](../design/29-mixed-stdlib.md#s1e-整数函数交付)覆盖独立模块和已链接的 bundle。若其他旧加载器出现静默错绑，需另行评审格式版本。

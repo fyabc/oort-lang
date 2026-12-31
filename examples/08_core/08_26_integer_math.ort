@@ -1,0 +1,14 @@
+#lang oort-core
+# 两盏灯从第 0 秒同时闪烁，之后分别每 12 秒和 18 秒闪烁一次。
+from "std/math" import gcd, lcm as cycle
+import "std/math" as math
+
+print("共同刻度", gcd(12, 18))
+print("下次同步", cycle(12, 18))
+
+# 134217728 的平方减一。直接取整数平方根，保留精确的下界。
+val root: Option[Int] = math.isqrt(18014398509481983)
+match root {
+    Some(n) => print("整数平方根", n)
+    None => print("负数没有整数平方根")
+}

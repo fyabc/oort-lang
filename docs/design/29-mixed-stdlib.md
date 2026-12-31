@@ -1,6 +1,6 @@
 # 一个标准库模块如何组合多种实现
 
-下面是 [OP 0044](../proposals/0044-mixed-stdlib.md) 的目标程序。当前版本只能执行第一项计算。
+下面是 [OP 0044](../proposals/0044-mixed-stdlib.md) 的示例。两项计算都可在 object 中运行。
 
 ```oort
 #lang oort-object
@@ -79,7 +79,7 @@ Python 2 的 [pickle 文档](https://github.com/python/cpython/blob/v2.7.18/Doc/
 
 ## 在当前版本复核
 
-2026-12-31 在 `c5a890b`、Windows x86-64、CPython 3.12.12 上复核。以下是现有行为，未启用混合模块。
+2026-12-31 在 `c5a890b`、Windows x86-64、CPython 3.12.12 上复核。以下记录启用混合模块前的行为，当前结果见 [S1e](#s1e-整数函数交付)。
 
 ```sh
 uv run --frozen oort --no-cache -t eval -c 'import "std/math"; print(math.floor(math.sqrt(18014398509481983)))'
@@ -152,7 +152,7 @@ OP 0044 统一登记路径，分别列出宿主和源码提供的公开项。解
 
 ## S1d 混合模块验证
 
-[加载器](../implementation/05-stdlib.md#标准库解析和初始化)已支持组合登记。正式表仍为 11 个 object 模块，未向 `std/math` 添加函数。
+[加载器](../implementation/05-stdlib.md#标准库解析和初始化)已支持组合登记。该阶段的正式表仍为 11 个 object 模块，尚未向 `std/math` 添加函数。
 测试在独立登记中使用 `std/integer`，一端提供宿主常量和函数，另一端使用 `tests/assets/ratio.ort`。
 另用同一资源内的函数调用与同名项目文件检验链接。复查命令见仓库 `tests/README.md`。
 
@@ -172,4 +172,14 @@ OP 0044 统一登记路径，分别列出宿主和源码提供的公开项。解
 | Python | 校验限定符号时以 `ObcError` 拒绝 `helper`，没有执行 | 输出 `11 22 11 22` |
 | Rust CLI | 输出 `11 22 11 22` | 输出 `11 22 11 22` |
 
-本样例没有静默错绑，沿用现有产物格式。该结论只覆盖所列版本和输入，正式数学函数仍需单独复验。
+本样例没有静默错绑，沿用现有产物格式。该结论只覆盖所列版本和输入，正式数学函数的复验见下节。
+
+## S1e 整数函数交付
+
+`std/math` 已将[三个整数函数](../spec/08-stdlib.md#math)与原有 13 个宿主函数、3 个常量组合。上文的 `math.gcd(48, 18)` 返回 6。
+core 可以导入三个整数函数，`sqrt` 和 `pi` 仍只对 object 开放。测试登记 `std/integer` 没有随普通发行包交付。
+
+复验旧加载器时，在项目文件 `./std/math.ort` 中另写一个固定返回 99 的 `gcd`。分别导入标准库与项目文件，交换顺序重跑。
+本地 `gcd(12, 18)` 返回 99，库内 `gcd(12, 18)` 和 `lcm(-12, 18)` 分别返回 6、36，`isqrt(18014398509481983)` 解包得到 134217727。
+0.7.0 的 Python 加载器对独立模块明确拒绝 `gcd` 的限定符号，已链接的 bundle 返回上述结果。该版本的 Rust CLI 在两条路径都返回上述结果。
+未观察到错绑，未修改产物格式。

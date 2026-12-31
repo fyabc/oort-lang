@@ -137,11 +137,11 @@ def test_core_file_names_are_independent_of_standard_paths(tmp_path, target, run
 
 
 def test_core_cannot_import_native_module(tmp_path, caplog):
-    _write(tmp_path, "std/math.ort", "#lang oort-core\ndef local() -> Int { 20 }\n")
-    main = _write(tmp_path, "main.ort", '#lang oort-core\nimport "std/math"\n')
+    _write(tmp_path, "std/string.ort", "#lang oort-core\ndef local() -> Int { 20 }\n")
+    main = _write(tmp_path, "main.ort", '#lang oort-core\nimport "std/string"\n')
     with pytest.raises(SystemExit):
         _run(main)
-    assert "Standard library module 'std/math' is not available in oort-core." in caplog.text
+    assert "Standard library module 'std/string' is not available in oort-core." in caplog.text
 
 
 def test_core_circular_import_is_reported(tmp_path, caplog):

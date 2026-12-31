@@ -1,6 +1,6 @@
 # 标准库
 
-> 本页描述 `oort-object` v1 的最小标准库（[OP 0012](../proposals/0012-standard-library.md)、
+> 本页描述 `oort-object` 的标准库与 [`oort-core` 共享的整数函数](#math)（[OP 0012](../proposals/0012-standard-library.md)、
 > [OP 0015](../proposals/0015-minimal-io-and-process.md)）。
 > 集合助手是全局内建。标准库模块从 `std/` 导入。
 > 所有集合助手都是**急切**的：返回新的 List，不返回惰性迭代器。
@@ -50,6 +50,36 @@ print(filter([1, 2, 3]) do(x): x > 1)    # [2, 3]
   第三个实参（`reverse`），不会自动识别为 key。
 
 ## `math`
+
+### 两种方言共享的整数函数
+
+这三个函数只接受指定数量的 `Int` 位置实参。全程使用任意精度整数。`Bool` 和 `Float` 都不隐式转换。
+core 在静态检查时拒绝错误调用，object 在调用处按[跨方言规则](07-modules.md#跨方言函数调用)检查参数。
+
+| 签名 | 返回值 |
+| --- | --- |
+| `gcd(a: Int, b: Int) -> Int` | 两个绝对值的最大公约数。单零返回另一数的绝对值，双零返回 0 |
+| `lcm(a: Int, b: Int) -> Int` | 两个绝对值的最小公倍数。任一输入为零时返回 0 |
+| `isqrt(n: Int) -> Option[Int]` | 负数返回 `None`。非负数返回 `Some(r)`，其中 `r ≥ 0` 且 `r² ≤ n < (r + 1)²` |
+
+```oort
+#lang oort-object
+import "std/math"
+from "std/option" import Some, None
+print(math.gcd(-48, 18), math.lcm(-12, 18))  # 6 36
+match math.isqrt(17) { Some(r) => print(r), None => print("负数") }
+```
+
+core 已预置 `Option` 的构造器，无须导入 `std/option`。下例精确区分一个大整数平方及其前一个整数。
+
+```oort
+#lang oort-core
+from "std/math" import isqrt
+print(isqrt(18014398509481983))  # Some(134217727)
+print(isqrt(18014398509481984))  # Some(134217728)
+```
+
+### 仅限 object 的函数与常量
 
 ```oort
 import "std/math"
@@ -404,8 +434,9 @@ print(path.is_within(file, base))  # true
 参数类型或数量错误产生 `OortTypeError`。空路径和含 NUL 的路径产生 `io.invalid_path`，解析失败产生 `io.other`。
 这两种操作错误的 `operation` 为对应的 `path.*` 函数名。
 
-## 原生标准库模块
+## 标准库模块
 
+- object 可导入以下全部模块，core 仅可导入 [`std/math` 的三个整数函数](#math)。完整预检规则见[模块规范](07-modules.md#混合标准库模块)。
 - `import "std/errors"`、`import "std/io"`、`import "std/json"`、`import "std/markdown"`、`import "std/diff"`、`import "std/math"`、`import "std/option"`、`import "std/os"`、`import "std/path"`、`import "std/result"`、`import "std/string"`、
   `from "std/math" import sqrt` 等工作方式与普通模块一致；模块对象只读，重复导入
   返回同一对象。

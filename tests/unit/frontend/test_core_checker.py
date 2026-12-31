@@ -447,8 +447,8 @@ class TestCoreRejections:
     def test_native_import_is_rejected(self, caplog):
         check_error(
             caplog,
-            'import "std/math"\n',
-            "Standard library module 'std/math' is not available in oort-core.",
+            'import "std/string"\n',
+            "Standard library module 'std/string' is not available in oort-core.",
         )
 
     @pytest.mark.parametrize(
