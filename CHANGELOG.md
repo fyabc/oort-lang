@@ -6,12 +6,34 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-31
+
+本版扩展了脚本的错误处理、声明式 DSL 和标准库。普通安装仍需 Python 3.11 或更高版本，无需 Rust。
+从 0.7.0 升级时，请先检查以下几项。
+
+### 从 0.7.0 迁移
+
+1. **检查所有标准库导入**。将 `import "io"` 改为 `import "std/io"`，将 `from "math" import sqrt` 改为 `from "std/math" import sqrt`。
+   同样更新 `os`、`string` 和开发版的 `result`。默认绑定名不变。旧裸名现在会查找项目文件，可能加载同名文件。
+   项目内的 `std/x.ort` 请改用相对路径导入。见 [OP 0037](docs/proposals/0037-stdlib-namespace.md)。
+2. **检查标识符与守卫**。将用作标识符的 `try`、`catch`、`throw` 改名。object 的 `match` 守卫必须产生 `Bool`。
+3. **检查缺失属性处理**。String 的 `startswith`、`endswith`、`find` 现在能直接读取。
+   依赖捕获属性缺失的源码要调整。已有同名用户扩展仍优先，object 可用 `string.find(text, needle)` 显式选择标准行为。
+4. **从更新后的源码重新编译产物**。旧动态字节码保留旧的 String 查找规则，导入路径不会自动改写。
+   动态属性读取涉及这三个名字时，新产物[需要支持版本 3 的加载器](docs/spec/13-bytecode-serialization.md)。
+   实验性 Rust 动态 VM 仍只读版本 1、2。typed 格式不变，使用新标准库时请同步更新前端与运行时。
+
 ### 新增
 
 - 两种方言无需导入即可使用 [String 的 `startswith`、`endswith` 和 `find`](docs/spec/08-stdlib.md#string-默认方法)。
-  object 的同名用户扩展仍优先。要明确指定标准行为，可导入 `std/string` 并调用 `string.find(text, needle)` 等函数。
-  之前依赖这三个属性缺失并捕获错误的源码需要调整。旧动态字节码保留原查找行为，新编译的动态属性读取涉及这三个名字时
-  [需要支持版本 3 的加载器](docs/spec/13-bytecode-serialization.md)。typed 格式不变。
+  可以保存绑定方法后再调用。`find` 返回首次匹配的零基 Unicode 码点位置，未命中返回 `-1`。
+- object 新增 [`std/json`](docs/spec/08-stdlib.md#json) 与 [`std/path`](docs/spec/08-stdlib.md#path)。
+  支持 JSON 编解码、确定性键排序、相对路径计算和解析后的目录范围判断。
+  `std/io` 新增 `list_dir` 和 `create_tree`，可列出子项或创建完整目录，不覆盖已有目标。
+- object 新增 [`std/markdown`](docs/spec/08-stdlib.md#markdown) 和 [`std/diff`](docs/spec/08-stdlib.md#diff)。
+  `markdown.parse` 首次调用时需要环境中可导入 `markdown-it-py`。`diff.unified` 可直接比较两份文本。
+- Python 和可选 Rust 解析器可以[跨进程复用语法树](README.md#跨进程复用解析结果)。
+  用 `--cache-dir` 或 `OORT_CACHE_DIR` 指定可信目录。缓存默认关闭，命中后仍检查名称、类型和 DSL 声明。
 - 两种方言均可从 [`std/math`](docs/spec/08-stdlib.md#math) 导入 `gcd`、`lcm` 和 `isqrt`。
   三个函数共用一份 Oort core 源码，支持任意精度整数。`isqrt` 返回 `Option[Int]`，负数得到 `None`。
 - 动态字节码支持 `-t registers` 和 `--explain-registers`。按函数报告寄存器申请次数、
@@ -55,15 +77,10 @@
 - `std/math` 现在按当前方言预检整个模块。object 即使只导入 `sqrt` 也需要随包提供的 `math.ort` 和可用的 typed 执行器。
   普通安装默认可以使用 Python 执行器。显式指定的 Rust 扩展缺失或资源损坏时，程序在用户模块输出前失败。
 - 动态 HIR 使用虚拟寄存器。生成字节码时复用临时槽，直接读取已连续排列的调用参数和集合元素。
-  无参函数可以直接返回含 128 对键值的字典。每个函数仍限 256 格，字节码格式不变。
+  无参函数可以直接返回含 128 对键值的字典。每个函数仍限 256 格，寄存器编码不变。
   寄存器报告区分虚拟编号数、实际占用、最宽输入和额外工作区。
 - `io.stat`、`io.read_file` 与 `io.write_file` 对空字符串和含 NUL 的路径统一报告 `io.invalid_path`。
   查询当前目录请传 `"."`。
-- **破坏性变更**。标准库导入必须带 `std/`。请将原标准库的 `io`、`os`、`math`、`string`
-  和开发版的 `result` 改为 `std/io`、`std/os`、`std/math`、`std/string`、`std/result`。
-  例如 `import "std/math"` 仍绑定 `math`。旧裸名会查找项目文件，可能加载同名文件。
-  项目内的 `std/x.ort` 请改用相对路径导入。更新导入后重新编译含这些路径的字节码。
-  详见 [OP 0037](docs/proposals/0037-stdlib-namespace.md)。
 
 ### 修复
 
