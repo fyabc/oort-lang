@@ -169,7 +169,8 @@ function_export[...]      # string name, u32 global_function_index, i64 abi_hash
 - `--cache-dir DIR` 或 `OORT_CACHE_DIR` 开启缓存（`--no-cache` 关闭）；布局为
   `DIR/v15/abi<N>/<ab>/<cd>/<sha256>.obc`，版本化且内容寻址；
 - key 包含源码字节、`module_id`、编译器版本、artifact/ABI 版本、代码生成
-  选项以及直接依赖的接口哈希；依赖实现变化不会使依赖者 miss，接口变化会
+  选项以及直接依赖的接口哈希。内嵌 [String 方法](28-builtin-methods.md#m3-兼容性与交付)时还包含实现源码摘要。
+  普通依赖实现变化不会使依赖者 miss，接口变化会
   直接 miss；
 - 命中后仍防御性校验 import 哈希；损坏/截断条目按 miss 处理并覆盖；
 - 每键 single-flight 锁；条目带 JSON sidecar；`--cache-max-size` 按 mtime

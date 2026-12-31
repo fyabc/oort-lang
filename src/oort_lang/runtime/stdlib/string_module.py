@@ -134,8 +134,7 @@ CORE_METHODS = SourceModule(
     ),
 )
 
-# OP 0043 is enabled only by isolated tests.
-DEFAULT_METHODS = _default_methods()
+DEFAULT_METHODS = _default_methods(*(name for name, _ in CORE_METHODS.exports))
 
 
 def build_string_module(interpreter, module_name: str) -> OortModule:

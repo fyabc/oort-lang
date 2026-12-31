@@ -48,6 +48,7 @@ Oort 的命名来自天文学中的“[奥尔特云](https://en.wikipedia.org/wi
 - 行首 `.` 方法链续行；`Bool` 与 `Int` 语义分离
 - 内建：`print`、`clock`、`type`、`len`、`range`、`str`、`repr`、
   `int`、`float`、`bool`；集合助手 `map`/`filter`/`sorted`/`zip`/`enumerate`
+- 两种方言均可直接使用 [String 的 `startswith`、`endswith` 和 `find`](docs/spec/08-stdlib.md#string-默认方法)。object 的同名用户扩展优先。
 - 标准库：[`std/math`](docs/spec/08-stdlib.md#math)（两种方言共享 `gcd`、`lcm`、`isqrt`，object 另有常量与数学函数）、`std/string`（切分/连接/大小写/查找/替换/
   `ord`/`chr`）、[`std/json`](docs/spec/08-stdlib.md#json)（JSON 编解码）、[`std/markdown`](docs/spec/08-stdlib.md#markdown)（可选的 Markdown 解析器）、[`std/diff`](docs/spec/08-stdlib.md#diff)（文本差异）、`std/io`（UTF-8 整文件读写、文件信息查询、目录列举与创建）、[`std/path`](docs/spec/08-stdlib.md#path)（路径解析与目录范围检查）、`std/result`（保护调用和结果匹配）、[`std/errors`](docs/spec/08-stdlib.md#errors)（应用异常值与原因链，支持[抛出与重抛](docs/spec/03-statements.md#抛出错误)和[带守卫的 `try/catch`](docs/spec/03-statements.md#按类别捕获错误)）、`std/option`（可选值匹配）与 `std/os`（参数、脚本路径、退出码）
 - 模块：`import "./lib"`、`import "./lib" as l`、`from "./lib" import a, b as c`；

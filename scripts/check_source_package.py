@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RESOURCE = Path("oort_lang/runtime/stdlib/ratio.ort")
 SAMPLE = ROOT / "tests/assets/ratio.ort"
 MATH = RESOURCE.with_name("math.ort")
+METHODS = RESOURCE.with_name("string_methods.ort")
 REGISTRATION = """
 from ...source.module_name import SourceModule
 STANDARD_MODULES["std/integer"] = SourceModule(
@@ -47,14 +48,16 @@ def build(project: Path, work: Path, registered: bool) -> Path:
     (sdist,) = dist.glob("*.tar.gz")
     expected = [SAMPLE.read_bytes()] if registered else []
     with tarfile.open(sdist) as tar:
-        (math,) = (m for m in tar if m.name.endswith("/src/" + MATH.as_posix()))
-        assert tar.extractfile(math).read() == (ROOT / "src" / MATH).read_bytes()
+        for source in (MATH, METHODS):
+            (member,) = (m for m in tar if m.name.endswith("/src/" + source.as_posix()))
+            assert tar.extractfile(member).read() == (ROOT / "src" / source).read_bytes()
         matches = [m for m in tar if m.name.endswith("/ratio.ort")]
         assert [tar.extractfile(m).read() for m in matches] == expected
     subprocess.run([*cmd, "--wheel", sdist], cwd=work, check=True)
     (wheel,) = dist.glob("*.whl")
     with zipfile.ZipFile(wheel) as archive:
-        assert archive.read(MATH.as_posix()) == (ROOT / "src" / MATH).read_bytes()
+        for source in (MATH, METHODS):
+            assert archive.read(source.as_posix()) == (ROOT / "src" / source).read_bytes()
         names = [n for n in archive.namelist() if n.endswith("/ratio.ort")]
         assert names == ([RESOURCE.as_posix()] if registered else [])
         assert [archive.read(name) for name in names] == expected
@@ -110,6 +113,8 @@ def check_install(wheel: Path, work: Path, registered: bool) -> None:
             check=False,
         )
 
+    methods_resource = package.parent / METHODS
+    assert methods_resource.read_bytes() == (ROOT / "src" / METHODS).read_bytes()
     math_resource = package.parent / MATH
     assert math_resource.read_bytes() == (ROOT / "src" / MATH).read_bytes()
     subprocess.run(
@@ -130,6 +135,12 @@ def check_install(wheel: Path, work: Path, registered: bool) -> None:
             ("core", "tvm"),
         ):
             header = f"#lang oort-{dialect}\n"
+            result = run(
+                header
+                + 'val s = "A😀甲"\nval f = s.find\nprint(s.startswith("A"), s.endswith("甲"), f("甲"))\n',
+                target,
+            )
+            assert result.returncode == 0 and result.stdout == "true true 2\n", result
             if dialect == "object":
                 header += 'from "std/option" import Some, None\n'
             result = run(
@@ -162,6 +173,14 @@ match math.isqrt(18014398509481983) { Some(r) => print(r), None => print(0) }
                 assert result.returncode != 0 and not result.stdout, result
                 assert "Unknown standard library module 'std/integer'" in result.stderr, result
     # Only damage our private copy, never the wheel or uv cache.
+    methods_resource.write_bytes(b"\xff")
+    with read_only(package):
+        result = run('#lang oort-core\nprint(1)\nprint("abc".find("b"))', "tvm")
+        assert result.returncode != 0 and not result.stdout, result
+        assert "Cannot read standard library resource" in result.stderr, result
+        # Dynamic dispatch needs no core source, even with a broken resource.
+        result = run('print("abc".find("b"))', "vm")
+        assert result.returncode == 0 and result.stdout == "1\n", result
     math_resource.write_bytes(b"\xff")
     with read_only(package):
         for code, target in (

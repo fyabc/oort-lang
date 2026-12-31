@@ -1,4 +1,4 @@
-"""OP 0043: isolated defaults, static binding and standalone closures."""
+"""OP 0043: public defaults, static binding and standalone closures."""
 
 from dataclasses import replace
 
@@ -15,7 +15,6 @@ from oort_lang.bytecode import (
 from oort_lang.runtime.stdlib import string_module
 from scripts.rust_vm_check import DEFAULT_RUST_BIN, _frontend, python_program_stdout, rust_stdout
 
-pytestmark = pytest.mark.usefixtures("all_defaults")
 OBJECT = pytest.mark.parametrize("target", ["eval", "vm"])
 CORE = pytest.mark.parametrize("target", ["eval", "vm", "tvm"])
 
@@ -251,3 +250,56 @@ def apply(f: (String) -> Int) -> Int { print("entered"); f("甲") }
         run_file(main, target)
     assert "entered" not in capsys.readouterr().out
     assert "Boundary guard failed" in caplog.text
+
+
+@pytest.mark.parametrize(("dialect", "target"), [("core", "tvm"), ("object", "vm")])
+def test_cache_tracks_only_modules_embedding_method_bodies(
+    tmp_path, monkeypatch, capsys, caplog, dialect, target
+):
+    from oort_lang.bytecode.typed_cache import TypedArtifactCache
+    from oort_lang.driver.compiler import CompilerError
+    from oort_lang.source.module_name import SourceModule
+    from tests.helpers import get_compiler
+
+    library = string_module.CORE_METHODS
+    original = library.read_source()
+    changed = original.replace("return offset", "return offset + 10")
+    assert changed != original
+    dependency = tmp_path / "search.ort"
+    dependency.write_text(
+        '#lang oort-core\ndef locate(s: String) -> Int { s.find("甲") }\n', encoding="utf-8"
+    )
+    main = tmp_path / "main.ort"
+    main.write_text(
+        f'#lang oort-{dialect}\nimport "./search"\nprint(search.locate("A😀甲"))\n',
+        encoding="utf-8",
+    )
+    compiler = get_compiler(["NOT_EXIST", "-t", target, "--cache-dir", str(tmp_path / "cache")])
+    observed = []
+    load = TypedArtifactCache.load
+
+    def record(cache, unit, dependencies):
+        result = load(cache, unit, dependencies)
+        observed.append((unit.module_id, result is not None))
+        return result
+
+    monkeypatch.setattr(TypedArtifactCache, "load", record)
+    snapshots = iter([original, original, changed, original])
+    monkeypatch.setattr(SourceModule, "read_source", lambda self: next(snapshots))
+    for expected, hit in [(2, False), (2, True), (12, False), (2, True)]:
+        observed.clear()
+        compiler.run_file(main)
+        assert capsys.readouterr().out == f"{expected}\n"
+        assert ("search", hit) in observed
+        if dialect == "core" and expected == 12:
+            assert ("main", True) in observed
+    assert compiler.ast_cache.hits >= 3
+
+    def missing(self):
+        raise FileNotFoundError(self.resource)
+
+    monkeypatch.setattr(SourceModule, "read_source", missing)
+    with pytest.raises((SystemExit, CompilerError)):
+        compiler.run_file(main)
+    assert not capsys.readouterr().out
+    assert "Cannot read standard library resource" in caplog.text

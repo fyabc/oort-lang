@@ -64,6 +64,9 @@ EXPECTED_OUTPUTS = {
     ),
     "05_stdlib/05_11_option.ort": "空座 2\n满座\n",
     "05_stdlib/05_12_integer_math.ort": "砖边长 12 块数 35\n每边块数 5 剩余 10\n",
+    "05_stdlib/05_13_string_methods.ort": (
+        "笔记目录 true\n扩展名位置 8\n忽略大小写 true\n严格匹配 false\n之前保存的方法 false\n"
+    ),
     "06_iterators/06_00_user_iterators.ort": ("3\n2\n1\n(a, true) (b, true) (null, false)\n1\n"),
     "08_core/08_00_core_basics.ort": "6\ntrue\ntrue\n",
     "08_core/08_01_core_functions.ort": "1\n120\ntrue\n",
@@ -113,6 +116,7 @@ EXPECTED_OUTPUTS = {
         "[7, 5, 8, 3, 9] [9, 8, 7] (true, 2, a)\n[9, 3, 8, 5, 7] db\nA\nC\nB\n[9, 8, 7, 5, 3]\n"
     ),
     "08_core/08_26_integer_math.ort": "共同刻度 6\n下次同步 36\n整数平方根 134217727\n",
+    "08_core/08_27_string_methods.ort": "章节标题 true\n分隔符位置 4\n未出现 -1\n",
     "09_boundary/09_00_object_calls_core.ort": "10\n0.6\n4\n3\n(7, x)\n",
     "09_boundary/09_01_object_calls_nested_core.ort": "10\n",
     "09_boundary/09_02_shared_math.ort": "面积平方根 5.0\n总数 25 剩余 0\n总数 26 剩余 1\n总数无效 -1\n",
@@ -144,6 +148,11 @@ def test_example_runs(rel_path: str, target: str, run_file):
         assert result.stdout == MARKDOWN_UNAVAILABLE
     else:
         assert result.stdout == EXPECTED_OUTPUTS[rel_path]
+
+
+def test_core_string_methods_typed(run_file):
+    example = "08_core/08_27_string_methods.ort"
+    assert run_file(EXAMPLES_DIR / example, target="tvm").stdout == EXPECTED_OUTPUTS[example]
 
 
 @pytest.mark.parametrize("target", ["eval", "vm"])

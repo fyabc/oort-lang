@@ -62,7 +62,7 @@ from .types import (
     unify,
 )
 
-StringMethodResolver = Callable[[str, SourcePosition], nodes.FunctionDef | None]
+StringMethodResolver = Callable[[str, SourcePosition], tuple[nodes.FunctionDef, str] | None]
 ModuleResolver = Callable[[str, Path, SourcePosition], CoreModuleInfo | None]
 
 _ARITHMETIC = frozenset({"+", "-", "*", "//", "%"})
@@ -379,6 +379,7 @@ class CoreTypeChecker(ASTVisitor[Type]):
         self.dialect = dialect
         self.module_resolver = module_resolver
         self.string_method = string_method
+        self._string_methods_digest: str | None = None
         self.explanation = explanation
         self.scopes: list[dict[str, NameInfo]] = [{}]
         self.current_function: FunctionType | None = None
@@ -443,6 +444,8 @@ class CoreTypeChecker(ASTVisitor[Type]):
             for stmt in statements
             if not isinstance(stmt, (nodes.ImportStmt, nodes.ImportFromStmt))
         )
+        if self._string_methods_digest is not None:
+            node.metadata["string_methods_digest"] = self._string_methods_digest
         self.module_exports = tuple(
             (name, info.type) for name, info in self.scopes[0].items() if not info.from_prelude
         )
@@ -3327,10 +3330,11 @@ class CoreTypeChecker(ASTVisitor[Type]):
             return self._record(node, UNKNOWN)
         if value_type == STRING and self.string_method is not None:
             before = self.error_handler.error_count
-            factory = self.string_method(node.attribute, node.position)
+            resolved = self.string_method(node.attribute, node.position)
             if self.error_handler.error_count > before:
                 return self._record(node, UNKNOWN)
-            if factory is not None:
+            if resolved is not None:
+                factory, self._string_methods_digest = resolved
                 signature = factory.metadata["type_obj"]
                 assert isinstance(signature, FunctionType)
                 node.core_method = factory
@@ -3338,8 +3342,8 @@ class CoreTypeChecker(ASTVisitor[Type]):
                 return self._record(node, signature.ret)
         return self._unsupported(
             node,
-            "Attribute access is only supported on imported modules and "
-            "static class members in oort-core yet.",
+            "Attribute access is only supported on imported modules, static class "
+            "and interface members, and selected String methods in oort-core.",
         )
 
     def visit_subscript(self, node: nodes.Subscript) -> Type:

@@ -61,8 +61,8 @@ uv run --frozen python -m pytest -q tests/unit/runtime/test_builtin_method_looku
 - [M0](../docs/design/28-builtin-methods.md#m0-方法查找回归)区分三个字符串方法的当前缺失行为和长期兼容要求。
   新方法交付时只调整获准开放的缺失预期，保留同名用户扩展、导入歧义、绑定值和求值顺序的回归。
 - [M1](../docs/design/28-builtin-methods.md#m1-验证-object-默认方法)在测试中启用 String 的 `startswith`，对照旧的扩展、模块函数和错误路径。
-- [M2](../docs/design/28-builtin-methods.md#m2-验证-core-静态绑定)用三个方法验证静态绑定、方法值逃逸、跨方言遮蔽、资源拒绝及独立产物。
-  Rust CLI 和 PyO3 扩展可用时也验证独立链接和实际边界调用。
+- [M2](../docs/design/28-builtin-methods.md#m2-验证-core-静态绑定)和 [M3](../docs/design/28-builtin-methods.md#m3-兼容性与交付)用公开的三个方法验证静态绑定、方法值逃逸、跨方言遮蔽、资源拒绝及独立产物。
+  Rust CLI 和 PyO3 扩展可用时也验证独立链接和实际边界调用。`test_serialize.py` 检查动态产物版本，`test_repl.py` 检查会话隔离。
 
 在 `uv` 缓存已有构建和运行依赖后，运行 `uv run --frozen --offline python scripts/check_source_package.py`。
 CI 先构建并安装常规 wheel 来准备缓存。脚本在临时目录中从普通和测试用 sdist 分别重建 wheel，离线安装到独立环境，

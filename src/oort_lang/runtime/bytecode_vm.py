@@ -949,6 +949,7 @@ class BytecodeVM:
                         name,
                         position,
                         env=frame.ext_env,
+                        string_defaults=module.string_defaults,
                     )
                     pc += 1
                 elif op is Op.SET_ATTR:

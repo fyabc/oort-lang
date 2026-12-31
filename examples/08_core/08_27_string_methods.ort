@@ -1,0 +1,12 @@
+#lang oort-core
+# 不需要导入。读取方法时绑定这一行，离开函数后仍可搜索。
+def search_in(line: String) -> (String) -> Int {
+    line.find
+}
+
+val title = "📖第一章：春游"
+val locate = search_in(title)
+print("章节标题", title.startswith("📖第") and title.endswith("春游"))
+# 从 0 数起，📖 只占一个码点。
+print("分隔符位置", locate("："))
+print("未出现", locate("秋游"))

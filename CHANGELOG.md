@@ -8,6 +8,10 @@
 
 ### 新增
 
+- 两种方言无需导入即可使用 [String 的 `startswith`、`endswith` 和 `find`](docs/spec/08-stdlib.md#string-默认方法)。
+  object 的同名用户扩展仍优先。要明确指定标准行为，可导入 `std/string` 并调用 `string.find(text, needle)` 等函数。
+  之前依赖这三个属性缺失并捕获错误的源码需要调整。旧动态字节码保留原查找行为，新编译的动态属性读取涉及这三个名字时
+  [需要支持版本 3 的加载器](docs/spec/13-bytecode-serialization.md)。typed 格式不变。
 - 两种方言均可从 [`std/math`](docs/spec/08-stdlib.md#math) 导入 `gcd`、`lcm` 和 `isqrt`。
   三个函数共用一份 Oort core 源码，支持任意精度整数。`isqrt` 返回 `Option[Int]`，负数得到 `None`。
 - 动态字节码支持 `-t registers` 和 `--explain-registers`。按函数报告寄存器申请次数、

@@ -124,8 +124,7 @@ Rect(3, 4).area()   # 12
 
 - `oort-object` 的实例字段通过 `this.x = ...` 动态添加；类体变量已被拒绝。
   槽变量属于 `oort-core` 静态对象模型（core 已实现固定槽与确定赋值）。
-- 扩展方法（在类外 `def C.f`）尚未实现，当前显式报错；
-  命名空间类（`class A.B`）同样被拒绝。
+- 命名空间类（`class A.B`）被拒绝。类外 `def C.f` 属于[扩展方法](07-extensions.md)，不写入成员表。
 - 下标通过 `operator "[]"`/`"[]="` 接入运算符表；属性只有 `on_missing` 只读 fallback。
 - 属性查找没有 `__getattr__` / `__setattr__` 等钩子；缺失读取走 `on_missing`。
 - 类属性的赋值（`C.x = 1`）与元类方法解析的边界仍需在类型系统阶段明确。

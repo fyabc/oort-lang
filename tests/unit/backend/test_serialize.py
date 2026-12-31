@@ -348,3 +348,39 @@ def test_handler_instructions_require_active_state(opcode):
     with pytest.raises(OortTypeError, match="outside a handler") as raised:
         _run(replace(program, main=replace(program.main, code=tuple(code))))
     assert raised.value.catchable is None
+
+
+def test_string_lookup_version_is_preserved_across_rewrites(tmp_path):
+    # Same code and pool, but only the new version consults the fallback table.
+    program = _compile(
+        'def lookup(s) { try { s.find("甲") } catch (e: Fault) { -2 } }\nprint(lookup("A😀甲"))\n'
+    )
+    path = tmp_path / "lookup.obc"
+    write_obc(program, path)
+    assert path.read_bytes()[:5] == b"OBC\x00\x03"
+    assert _run(read_obc(path))[0] == "2\n"
+    legacy = bytearray(path.read_bytes())
+    legacy[4] = 2
+    path.write_bytes(legacy)
+    restored = read_obc(path)
+    assert _run(restored)[0] == "-2\n"
+    write_obc(restored, path)
+    assert path.read_bytes()[4] == 2
+    assert _run(read_obc(path))[0] == "-2\n"
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_legacy_string_extension_still_wins(tmp_path, version):
+    path = tmp_path / "lookup.obc"
+    program = _compile('def String.find(part) { 99 }\nprint("abc".find("b"))\n')
+    write_obc(program, path)
+    legacy = bytearray(path.read_bytes())
+    legacy[4] = version  # No patterns or guards in this fixture.
+    path.write_bytes(legacy)
+    assert _run(read_obc(path))[0] == "99\n"
+
+
+def test_names_alone_do_not_require_new_lookup(tmp_path):
+    path = tmp_path / "ordinary.obc"
+    write_obc(_compile('print("find", "startswith", "endswith")\n'), path)
+    assert path.read_bytes()[4] == 2

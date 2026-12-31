@@ -1,4 +1,4 @@
-"""M0-M2: preserve dispatch with and without default methods (Design 28 / OP 0043)."""
+"""M0-M3: preserve dispatch with and without default methods (Design 28 / OP 0043)."""
 
 import pytest
 
@@ -17,17 +17,24 @@ def defaults(monkeypatch):
     )
 
 
+@pytest.fixture
+def no_defaults(monkeypatch):
+    monkeypatch.setattr(string_module, "DEFAULT_METHODS", string_module._default_methods())
+
+
 @pytest.fixture(params=[False, True], ids=["baseline", "with-default"])
 def lookup_mode(request):
-    """Run compatibility checks with and without all three candidates."""
-    if request.param:
-        request.getfixturevalue("all_defaults")
+    """Compare the pre-OP 0043 lookup with the installed default table."""
+    if not request.param:
+        request.getfixturevalue("no_defaults")
 
 
 # Only these missing attributes are expected to change if OP 0043 ships.
 @OBJECT
 @METHODS
-def test_object_missing_before_argument_evaluation(name, target, run_source, capsys, caplog):
+def test_object_missing_before_argument_evaluation(
+    no_defaults, name, target, run_source, capsys, caplog
+):
     source = f"""\
 def argument() {{ print("arg"); "Oo" }}
 print("Oort".{name}(argument()))
@@ -41,7 +48,7 @@ print("Oort".{name}(argument()))
 
 @CORE
 @METHODS
-def test_core_missing_string_method(name, target, run_source, caplog):
+def test_core_missing_string_method(no_defaults, name, target, run_source, caplog):
     with pytest.raises(SystemExit) as exc:
         run_source(f'#lang oort-core\nval s = "Oort"\nprint(s.{name}("Oo"))\n', target)
     assert exc.value.code == 1
@@ -290,9 +297,7 @@ use(test)
 @pytest.mark.parametrize("args", ["", "1", '"O", "o"', 'prefix = "O"'])
 @pytest.mark.parametrize("method", [False, True])
 @METHODS
-def test_default_and_module_errors(
-    all_defaults, name, target, run_source, caplog, capsys, args, method
-):
+def test_default_and_module_errors(name, target, run_source, caplog, capsys, args, method):
     call = (
         f'"Oort".{name}({args})'
         if method

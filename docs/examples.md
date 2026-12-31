@@ -7,7 +7,7 @@
 ## 怎样选择示例
 
 - 初学者可以从[基础](#基础)开始，再看[容器与迭代](#容器与迭代)。`print`、`len`、`range` 和类型转换等全局内置函数可直接使用。
-- 在 object 中，`map`、`filter`、`zip`、`enumerate`、`sorted` 也是全局内置函数。分模块的功能要先导入，例如 `import "std/string"` 后调用 `string.startswith(text, prefix)`。
+- 在 object 中，`map`、`filter`、`zip`、`enumerate`、`sorted` 也是全局内置函数。两种方言都能直接用 `text.startswith(prefix)`、`text.endswith(suffix)` 和 `text.find(needle)`。object 还可以导入 `std/string` 后显式调用模块函数。
 - 在 core 中，`print`、`len` 和 `sorted` 按静态规则检查。`Option` 与 `Result` 已预置。两个方言都能从 `std/math` 导入 `gcd`、`lcm` 和 `isqrt`。参见[静态方言示例](#静态方言)和[标准库规范](spec/08-stdlib.md)。
 
 ## 基础
@@ -65,6 +65,7 @@
 | [比较两版目录](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_10_diff.ort) | `std/diff` 生成统一差异文本，判断内容是否相同 |
 | [寻找空座](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_11_option.ort) | core 返回 `Option[Int]`，object 用 `std/option` 的 `Some` 和 `None` 模式区分空座与满座 |
 | [铺砖与拼方阵](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_12_integer_math.ort) | object 用 `gcd` 计算砖的边长，解包 `isqrt` 计算剩余块数 |
+| [筛选笔记文件](https://github.com/fyabc/oort-lang/blob/main/examples/05_stdlib/05_13_string_methods.ort) | 比较默认方法、局部同名扩展和显式模块函数，保存原来的绑定 |
 
 提取标题需要 `markdown-it-py`。若运行环境缺少它，可从仓库根目录执行以下命令。
 
@@ -103,6 +104,7 @@ uv run --frozen --with markdown-it-py oort examples/05_stdlib/05_09_markdown.ort
 | [泛型函数](https://github.com/fyabc/oort-lang/blob/main/examples/08_core/08_24_generic_functions.ort) | 类型参数推断、递归泛型；动态路径擦除、typed 路径单态化 |
 | [切片与排序键](https://github.com/fyabc/oort-lang/blob/main/examples/08_core/08_25_slices_and_keys.ort) | 步长读写、自身替换、按实例字段稳定降序 |
 | [同步周期与整数平方根](https://github.com/fyabc/oort-lang/blob/main/examples/08_core/08_26_integer_math.ort) | core 以别名导入 `lcm`，精确计算大整数的平方根下界 |
+| [搜索章节标题](https://github.com/fyabc/oort-lang/blob/main/examples/08_core/08_27_string_methods.ort) | 检查前后缀，返回绑定的 `find`，按码点定位分隔符 |
 
 ```bash
 oort examples/08_core/08_01_core_functions.ort

@@ -45,14 +45,3 @@ def run_file(capsys: pytest.CaptureFixture) -> Callable[..., RunResult]:
 @pytest.fixture
 def compiler_factory() -> Callable[[str], object]:
     return get_compiler
-
-
-@pytest.fixture
-def all_defaults(monkeypatch):
-    from oort_lang.runtime.stdlib import string_module
-
-    monkeypatch.setattr(
-        string_module,
-        "DEFAULT_METHODS",
-        string_module._default_methods("startswith", "endswith", "find"),
-    )

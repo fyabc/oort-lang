@@ -32,11 +32,14 @@ from .code import (
     PatternSpec,
     Proto,
 )
+from .opcodes import Op
 
 MAGIC = b"OBC"
 KIND_DYNAMIC = 0
-VERSION = 2
-_SUPPORTED_VERSIONS = (1, 2)
+VERSION = 3
+_SUPPORTED_VERSIONS = (1, 2, VERSION)
+# Freeze the v3 lookup surface independently of future registry changes.
+_STRING_METHODS_V3 = frozenset({"startswith", "endswith", "find"})
 
 # Constant-pool tags. PatternSpec/MatchArmSpec are nested, not top-level entries.
 _TAG_NULL = 0
@@ -326,7 +329,14 @@ def write_obc(module: BytecodeModule, path: str | Path) -> None:
     w = _Writer()
     w._buf += MAGIC
     w.u8(KIND_DYNAMIC)
-    w.u8(VERSION)
+    # A dynamic receiver cannot be classified at compile time. Only require
+    # the new reader for modules that could observe the new lookup rules.
+    needs_defaults = module.string_defaults and any(
+        inst.op is Op.GET_ATTR and proto.constants[inst.bx] in _STRING_METHODS_V3
+        for proto in (module.main, *module.functions)
+        for inst in proto.decoded
+    )
+    w.u8(VERSION if needs_defaults else 2)
     w.u32(len(module.functions))
     for proto in module.functions:
         _write_proto(w, proto)
@@ -474,4 +484,4 @@ def read_obc(path: str | Path) -> BytecodeModule:
     r.version = version
     functions = tuple(_read_proto(r) for _ in range(r.u32()))
     main = _read_proto(r)
-    return BytecodeModule(main, functions)
+    return BytecodeModule(main, functions, string_defaults=version >= 3)

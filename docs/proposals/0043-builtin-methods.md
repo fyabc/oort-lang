@@ -1,6 +1,6 @@
 # OP 0043: 内置类型成员与标准库扩展方法
 
-- **状态**：Accepted
+- **状态**：Implemented
 - **作者**：Oort 设计讨论
 - **创建日期**：2026-12-31
 - **相关提案**：[OP 0012](0012-standard-library.md)、[OP 0014](0014-extension-methods.md)、[OP 0037](0037-stdlib-namespace.md)、[OP 0041](0041-source-stdlib.md)、[OP 0042](0042-stdlib-scope.md)
@@ -8,7 +8,7 @@
 
 ## 摘要
 
-建议在两种方言中直接用 `s.startswith(prefix)`、`s.endswith(suffix)` 和 `s.find(needle)`。
+两种方言均可直接用 `s.startswith(prefix)`、`s.endswith(suffix)` 和 `s.find(needle)`。
 这三个标准库方法默认可见，不需要导入，也不增加裸名。object 先按现行规则查找成员和用户扩展，
 只有查找没有结果时才使用默认标准扩展。core 依据静态类型绑定同一操作。
 保留 object 的 `std/string` 模块函数，作为兼容入口和明确指定标准行为的途径。
@@ -22,7 +22,7 @@ print(s.endswith("rt"))
 print(s.find("or"))
 ```
 
-以上是**拟议用法**，预期输出依次为 `true`、`true`、`1`。当前 core 仍拒绝这类属性读取，object 要使用点调用需自己定义或导入扩展。
+这段程序依次输出 `true`、`true`、`1`。签名与输入规则见 [Spec 08](../spec/08-stdlib.md#string-默认方法)。
 本提案不开放 core 导入 `std/string`，也不开放通用的 core 用户扩展声明。
 
 ## 动机
@@ -39,7 +39,7 @@ print("Oort".startswith("Oo"))
 print(string.startswith("Oort", "Oo"))
 ```
 
-现行和拟议行为都应依次打印 `false`、`true`。若把它设为固有成员，第一行会改选标准实现。
+这段程序仍依次打印 `false`、`true`。若把它设为固有成员，第一行会改选标准实现。
 若给 `std/string` 增加普通顶层扩展，又可能和其他模块导入的扩展冲突。参见[实际复核](../design/28-builtin-methods.md#oort-现状复核)。
 
 ## 设计
@@ -144,8 +144,9 @@ print(string.startswith("Oort", "Oo"))
 标准方法不能被无意固化为类成员。将来若改变优先级、扩大接收者范围或改动默认集合，必须重新评审兼容性。
 
 **仍有可观察变化**。过去故意读取不存在的 String 属性并捕获失败的程序，可能改为取得方法值。
-先用样例和现有项目检查这些名字，记录受影响的错误路径及迁移方式。发布说明须列明新默认名字和显式调用标准函数的办法。
-未通过评审前只在测试中启用。旧产物若无法区分新绑定，需要按现有版本策略要求重建，不得默默重解释。
+依赖这种失败的源码需要改用明确的判断。object 若要绕过同名扩展，可显式调用 `string.find(s, needle)` 等模块函数。
+[旧动态产物](../spec/13-bytecode-serialization.md)保留原查找规则。新动态产物需要新规则时使用版本 3。
+typed 产物内嵌函数体，无须新增加载器绑定。
 
 ## 实现与测试计划
 
@@ -160,10 +161,9 @@ print(string.startswith("Oort", "Oo"))
 
 [M1 的 object 验证](../design/28-builtin-methods.md#m1-验证-object-默认方法)只在测试中启用 `startswith`。
 [M2 的静态绑定验证](../design/28-builtin-methods.md#m2-验证-core-静态绑定)将测试登记扩展到两个方言的三个候选方法。
-现有闭包可以保存接收者和实现。常规默认表仍为空，公开范围由 M3 评审。
+[M3 交付](../design/28-builtin-methods.md#m3-兼容性与交付)后两种方言默认提供这三个方法。旧模块入口保持可用。
 
 ## 未解决问题
 
-- 旧程序依赖缺失属性失败的情况是否足以要求显式启用？若需要，优先评估独立导入入口。
 - 若把内嵌实现换为宿主原语，加载器如何识别缺失的绑定并在执行前拒绝？
 - 如何让编辑器和诊断展示默认方法来源以及遮蔽它的用户扩展，且不触发实际调用？

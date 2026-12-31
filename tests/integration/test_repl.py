@@ -212,5 +212,19 @@ def test_session_ignores_empty_input_when_idle():
     assert session.statement_count == 0
 
 
+def test_default_string_binding_survives_errors_and_shadowing(capsys):
+    session = _session()
+    for line in ('var text = "A😀甲"', "val f = text.find", 'text = "甲"'):
+        assert session.feed_line(line).action is ReplAction.EVALUATED
+    assert session.feed_line("f(1)").action is ReplAction.ERROR
+    assert session.feed_line("def String.find(part) { 99 }").action is ReplAction.EVALUATED
+    assert session.feed_line('print(f("甲"), text.find("甲"))').action is ReplAction.EVALUATED
+    assert capsys.readouterr().out == "2 99\n"
+
+    fresh = _session()
+    assert fresh.feed_line('print("甲".find("甲"))').action is ReplAction.EVALUATED
+    assert capsys.readouterr().out == "0\n"
+
+
 if __name__ == "__main__":
     pytest.main([__file__])

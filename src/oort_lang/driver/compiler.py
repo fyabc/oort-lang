@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import hashlib
 import logging
 import sys
 from functools import partial
@@ -101,6 +102,7 @@ class CompiledUnit:
     type_exports: tuple[tuple[str, Type | AdtTemplate], ...] = ()
     dsl_entries: dict[str, DslEntry] = dataclasses.field(default_factory=dict)
     unavailable: tuple[str, ...] = ()
+    source_digest: str = ""
 
 
 class Compiler:
@@ -385,9 +387,6 @@ class Compiler:
         return build_typed_program(units, self._typed_cache())
 
     def _typed_cache(self) -> TypedArtifactCache | None:
-        # Experimental inline bodies are not part of the published cache key.
-        if string_module.DEFAULT_METHODS:
-            return None
         directory = resolve_cache_dir(self.args)
         if not directory:
             return None
@@ -419,6 +418,11 @@ class Compiler:
             raise OortImportError(
                 f"Standard library {library.name!r} export mismatch: expected {expected}, got {actual}.",
                 position,
+            )
+        if library is string_module.CORE_METHODS:
+            # Use exactly the snapshot checked above, even if the file changes during linking.
+            unit = dataclasses.replace(
+                unit, source_digest=hashlib.sha256(source.encode()).hexdigest()
             )
         self._libraries[library.name] = unit
         return unit
@@ -965,16 +969,16 @@ class Compiler:
 
     def _resolve_string_method(
         self, name: str, position: SourcePosition
-    ) -> nodes.FunctionDef | None:
+    ) -> tuple[nodes.FunctionDef, str] | None:
         """Bind a checked factory without capturing globals from the caller."""
         if name not in string_module.DEFAULT_METHODS:
             return None
         try:
-            ast = self._source_ast(string_module.CORE_METHODS, position)
+            unit = self._source_unit(string_module.CORE_METHODS, position)
         except OortImportError as error:
             self._add_import_diagnostic(error.msg, position)
             return None
-        for stmt in ast.body.statements:
+        for stmt in unit.ast.body.statements:
             if not isinstance(stmt, nodes.FunctionDef) or stmt.name != name:
                 continue
             # The factory becomes a lambda in a different lexical scope.
@@ -990,7 +994,7 @@ class Compiler:
                 pending.extend(child.children())
             factory = copy.copy(stmt)
             factory.names = []
-            return factory
+            return factory, unit.source_digest
         self._add_import_diagnostic(f"Missing implementation of String.{name}.", position)
         return None
 

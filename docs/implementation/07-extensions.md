@@ -79,7 +79,8 @@ return no match
 3. `env.lookup_extension(value.type, attr)`：
    - 歧义 → `OortAttributeError`（列出候选来源模块）；
    - 命中 → `dispatch._bind_extension_method(receiver, func, matched_type)`；
-4. 否则报属性缺失。
+4. 仅对精确的内建 String 值查询只读的 `string_module.DEFAULT_METHODS` 并立即绑定接收者。旧动态产物跳过这一步。
+5. 对允许的实例尝试 `on_missing`，否则报属性缺失。
 
 `_find_operator`：
 

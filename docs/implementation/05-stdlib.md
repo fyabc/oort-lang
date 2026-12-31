@@ -103,7 +103,19 @@
 最后取绝对值。`isqrt` 先处理负数、0 和 1。对更大的整数从 `n` 开始做整数牛顿迭代，下一步不再减小时返回当前值。
 例如 15 的候选值会从 3 回到 4，若只等相等就不会终止。全程不经过宿主浮点函数。
 
+## String 默认方法
+
+`runtime/stdlib/string_module.py` 的 `CORE_METHODS` 描述三个闭包工厂，名称同时用于建立 object 默认表。
+object 与 `std/string` 复用同一组宿主函数，查找顺序见[扩展方法](07-extensions.md)。
+core 只在使用时检查 `string_methods.ort`，复用本次编译的资源快照。它没有公开导入名。
+
+检查器把选中的工厂保存在 `Attribute.core_method` 中。解释器与 HIR 都将接收者值传给该工厂。
+这样从函数中返回的方法也能保留原接收者。工厂不能引用调用模块可能遮蔽的全局名字，检查工厂自身时禁用默认方法解析。
+typed 缓存按模块加入检查时的资源摘要，避免链接时重读文件得到另一份内容。详见[兼容性验证](../design/28-builtin-methods.md#m3-兼容性与交付)。
+
 ## 测试
+
+- `tests/integration/test_string_methods.py` 覆盖两种方言的公开默认表、绑定值、跨模块调用与资源更新。
 
 - `tests/integration/test_integer_math.py` 核对[整数契约](../spec/08-stdlib.md#math)、两种边界执行器、旧宿主接口、缓存与产物。
 - `scripts/check_source_package.py` 验证普通包和隔离样例包在无 Rust 扩展的只读安装中能运行，并检查显式指定缺失执行器和损坏资源的诊断。

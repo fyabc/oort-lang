@@ -159,3 +159,5 @@ class Proto:
 class BytecodeModule:
     main: Proto
     functions: tuple[Proto, ...]
+    # kind=0 versions 1 and 2 predate OP 0043.
+    string_defaults: bool = True

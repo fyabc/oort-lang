@@ -76,7 +76,7 @@ def show(n: Int) -> Unit {
 }
 ```
 
-- 支持顶层 `def` 与显式参数列表的 `do(...)` lambda。禁止嵌套 `def`、扩展和运算符定义。
+- 支持顶层 `def` 与显式参数列表的 `do(...)` lambda。禁止嵌套 `def`、用户扩展和运算符定义。
   类方法参见[静态类与槽](#静态类与槽)。
 - 每个参数都必须标注；参数只支持普通位置参数。非递归、非泛型的顶层
   `def` 与 lambda 的返回类型可从函数体推断（各 `return` 类型与尾表达式类型
@@ -199,6 +199,7 @@ print(match c { Red => "red", Green => "green" })
 | `x in c`、`x !in c` | List/Tuple 查值、Set/Dict 查键、String 子串 -> Bool |
 | Set 运算符 | 同一 `Set[T]` 的并/交/差/对称差 -> 新 Set |
 | `len(x)` | String 或集合 -> Int |
+| `s.startswith`、`s.endswith`、`s.find` | [String 默认方法](08-stdlib.md#string-默认方法)，分别返回绑定的 `(String) -> Bool`、`(String) -> Bool`、`(String) -> Int` |
 | `this`、`obj.slot`、`obj.method` | 方法内的当前实例、槽读取、方法引用 |
 | `this.slot = value` | 槽赋值；`val` 只读，固定布局拒绝未声明槽 |
 | `C(...)` | 构造器调用；参数来自 `__init__`，无 `__init__` 时为零参 |
@@ -213,6 +214,10 @@ print(match c { Red => "red", Green => "green" })
 | `print(...)` | 任意个 Int/Float/Bool/String/Unit/enum 实参 -> Unit；可被用户定义遮蔽 |
 
 `if` 没有 `else` 时类型为 Unit。`Never`（例如 `return`）可与任一分支类型合并。
+
+读取默认方法时接收者的静态类型必须是内建 `String`。未约束的类型参数不能根据实际传入值获取该能力。
+接收者只求值一次，绑定后的函数可以保存、传参和返回。擦除执行和 typed 执行均保留检查时的目标，
+object 调用方的同名扩展无法改变它。跨方言传递函数值的限制保持不变。
 
 ## 集合与循环
 
@@ -576,7 +581,7 @@ enum Result[out T, out E] {
 | 扩展方法 | `def C.f` | `Extension methods...` |
 | lambda/嵌套函数 | `do: 1`、函数体里的 `def` | `Lambdas...` / `Nested function definitions...` |
 | null | `null` | `null is not supported...` |
-| 属性 | `xs.length`、`a.b`（非模块/非类成员） | `Attribute access is only supported on imported modules...` |
+| 属性 | `xs.length`、`a.b`（未支持的属性） | `Attribute access is only supported on imported modules...` |
 | 空字面量 | 无标注的 `[]`、`{: :}`、`{. .}` | `Cannot infer ...; add a type annotation.` |
 | 异构容器 | `[1, true]`、`{: 1: true :}` | `... have incompatible types` |
 | 非法键类型 | `{. [1] .}`、`{: f: 1 :}` | `Set elements/Dict keys must be ... key types` |

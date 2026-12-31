@@ -29,6 +29,7 @@ Oort 前端接受的语法范围大于各方言和后端支持的范围。本页
 | 函数 | `def`、`do` lambda、闭包、递归、尾随闭包；所有显式形参列表都使用括号；lambda 支持 `$0`/`$1` 匿名参数；默认值、关键字实参、`/`、`*`、`*args`、`**kwargs`、`&block` |
 | 类 | 定义、实例化、`__init__`、方法、类方法、单/多重继承、C3 MRO、元类、`this`/`super`；开放字段袋、方法遮蔽检查、身份键哈希 |
 | 扩展 | 类外 `def C.f` 与 `def C.operator "<sym>"`；词法作用域、导入激活、调用点歧义、继承与 `super`（只查类成员） |
+| 默认标准扩展 | 两种方言的内建 String 值支持 [`startswith`、`endswith`、`find`](08-stdlib.md#string-默认方法) 与方法提取。object 用户扩展优先，core 在检查时绑定 |
 | 迭代 | `__iter__` 返回 `(value, valid)` 迭代器；流式 `for`；内置 List/Tuple/Set/Dict/String 的原生 `__iter__`，`Iterator` 类型与手动迭代 |
 | 模块 | `.ort` 文件模块；`import "m" [as x]`、`from "m" import a, b as c`；相对/裸名解析、`-I` 搜索路径、规范路径缓存、急切初始化与循环诊断；模块命名空间只读、导入名可再导出；`std/errors` / `std/io` / `std/json` / `std/markdown` / `std/diff` / `std/math` / `std/option` / `std/os` / `std/path` / `std/result` / `std/string` 标准库模块 |
 | 内建 | `print`、`clock`、`type`、`len`、`range`、`str`、`repr`、`int`、`float`、`bool`；集合助手 `map`、`filter`、`zip`、`enumerate`、`sorted` |
@@ -133,6 +134,7 @@ DSL 接收者块在类型检查前已展开为带标注的普通 lambda。
 - 类内运算符方法只能在类体内定义；顶层裸 `def operator ...` 与
   `def class.operator` 会被拒绝。扩展运算符使用
   `def C.operator "<sym>"`（[扩展方法](10-extensions.md)）。
+- 默认方法不增加裸名或类级入口。core 仍拒绝导入 `std/string`、声明用户扩展或从无此能力的类型参数上取方法。
 - 扩展方法的接收者必须是单个已定义的类标识符；多级接收者、类体内的扩展与
   特殊方法名（`__init__` 等）会被拒绝。
 - 下标通过 `operator "[]"`/`"[]="` 接入用户类；属性只有 `on_missing` 只读 fallback，没有全量写钩子。

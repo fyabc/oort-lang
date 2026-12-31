@@ -64,7 +64,7 @@
 | [0040](0040-package-management.md) | 工程依赖、包管理与源码分发 | Draft（暂缓实现） |
 | [0041](0041-source-stdlib.md) | 用 Oort 源码提供标准库模块 | Implemented |
 | [0042](0042-stdlib-scope.md) | 标准库范围、组织与演进原则 | Draft |
-| [0043](0043-builtin-methods.md) | 内置类型成员与标准库扩展方法 | Accepted |
+| [0043](0043-builtin-methods.md) | 内置类型成员与标准库扩展方法 | Implemented |
 | [0044](0044-mixed-stdlib.md) | 混合实现的标准库模块与首批整数函数 | Implemented |
 | [0045](0045-overload-dispatch.md) | 函数重载、泛型与多重分派 | Accepted |
 
@@ -142,6 +142,7 @@
 | 2026-12-31 | 提议同一标准库路径按导出组合宿主和源码，分别评审 `std/math` 的 `gcd`、`lcm` 与 `isqrt` | [OP 0044](0044-mixed-stdlib.md)（Draft） |
 | 2026-12-31 | 采纳按当前方言完整预检混合模块，首批交付二元 `gcd`、`lcm` 和返回 `Option[Int]` 的 `isqrt` | [OP 0044](0044-mixed-stdlib.md)（Accepted） |
 | 2026-12-31 | 采纳每个参与函数单独标记 `@[overload]`，重载组限于定义模块。core 静态选择，object 仅对导入组按实际标量类型选择。保留普通定义和泛型规则，暂不实现 | [OP 0045](0045-overload-dispatch.md)（Accepted） |
+| 2026-12-31 | 两种方言默认提供三个 String 方法。动态旧产物保留原有查找规则，静态产物内嵌闭包 | [OP 0043](0043-builtin-methods.md)（Implemented） |
 
 ## 设计原则（所有提案必须满足）
 

@@ -1,0 +1,20 @@
+#lang oort-object
+# 文件名保留原始大小写，筛选时允许 .md 和 .MD。
+import "std/string"
+
+val file = "notes/春游.MD"
+val exact = file.endswith
+print("笔记目录", file.startswith("notes/"))
+print("扩展名位置", file.find("."))
+
+def select(name) {
+    # 只在这个作用域里忽略大小写。用模块函数明确选择标准行为。
+    def String.endswith(suffix) {
+        string.endswith(string.lower(this), string.lower(suffix))
+    }
+    print("忽略大小写", name.endswith(".md"))
+    print("严格匹配", string.endswith(name, ".md"))
+    print("之前保存的方法", exact(".md"))
+}
+
+select(file)

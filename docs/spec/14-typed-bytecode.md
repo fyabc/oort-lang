@@ -283,6 +283,8 @@ String（元素为单字符 String）；Set 迭代元素，Dict 迭代键。迭�
   表 + 构造器表；旧版本不再接收）；
   ADT 模块声明表位于文件头；旧读者遇到未知 version/opcode/tag 必须报错
   而不是猜测；破坏既有布局的变更必须提升 version；
+- [String 默认方法](08-stdlib.md#string-默认方法)编译为已有的函数与闭包。产物包含实现，独立运行时不读取默认方法表。
+  内嵌这些方法的模块在缓存键中另计检查时所用源码的摘要。仅通过导入调用该模块时，仍按其接口哈希判断依赖变化。
 - `-t tvm` 与 `-t tbc` 共享 v15 artifact + loader 的同一链接结果（tbc 只是
   反汇编该程序）；`--cache-dir DIR`/`OORT_CACHE_DIR` 复用磁盘上的 v15 artifact，`--no-cache` 关闭，`--cache-max-size` 限制容量（缓存契约见
   [OP 0030](../proposals/0030-compilation-cache.md)）；`-t thir` 逐模块显示链接前的 typed HIR；

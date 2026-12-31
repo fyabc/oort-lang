@@ -121,6 +121,8 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
 - **额外工作区**。`register_count = local_count + scratch`。`scratch` 取上述需要复制的窗口、
   迭代器有效标志（1 格）、切片（3 格）、`SET_ATTR`（2 格）、基类与元类、`MATCH`（1 格）
   之中的最大值。`GET_ATTR` 直接在结果槽读取属性。已直接使用的窗口不重复计入。
+  object 在读取时按[扩展优先级](10-extensions.md#查找优先级)查找。旧产物按[写出版本](13-bytecode-serialization.md)保留旧规则。
+  core 的 String 默认方法已静态绑定，使用闭包构造和调用指令，不生成动态属性查找。
 - **this 槽 0**：方法 `has_this=True`，slot 0 为不可变 `this`，参数从 slot 1 起且
   **必须连续**。
 - **参数绑定**：`SignatureSpec`/`ParamSpec` 描述六类参数（位置限定/位置或关键字/

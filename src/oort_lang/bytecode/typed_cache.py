@@ -7,7 +7,8 @@ Entries are content-addressed under a versioned layout:
 ``<dir>/v<artifact>/abi<N>/<ab>/<cd>/<key>.obc``
 
 The key covers source bytes, module id, compiler version, artifact/ABI
-versions, codegen options and the interface hashes of direct dependencies.
+versions, codegen options, inline String method bodies (where used) and the
+interface hashes of direct dependencies.
 Interface changes therefore miss immediately; implementation-only changes in
 a dependency keep its dependents valid. Any damaged or incompatible entry is
 treated as a miss and replaced.
@@ -90,6 +91,11 @@ class TypedArtifactCache:
             _dependency_key(dependencies),
         ):
             digest.update(part.encode("utf-8"))
+            digest.update(b"\0")
+        # Unlike linked functions, these closures are embedded in the caller.
+        if methods := unit.ast.metadata.get("string_methods_digest"):
+            digest.update(b"string-methods\0")
+            digest.update(methods.encode("ascii"))
             digest.update(b"\0")
         digest.update(source)
         return digest.hexdigest()

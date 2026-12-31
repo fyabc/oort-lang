@@ -36,11 +36,14 @@
 magic "OBC" (3 字节) | kind u8 | version u8
 ```
 
-- `kind`：字节码种类。`0` = 动态/类型擦除（当前）；`1` = typed 标量子集
-  （研究性，见 [spec 14](14-typed-bytecode.md)）；`2+` 预留。读入方遇到不支持的
-  kind 必须显式拒绝。
-- `version`：该 kind 的格式修订号，当前写出 `2`（OP 0023：模式字面量值、
-  MatchArm guard 字段）；读入兼容 `1` 与 `2`。不支持的 version 显式拒绝。
+- `kind` 区分字节码种类。`0` 用于动态或类型擦除路径，`1` 用于 typed 单模块与独立模块产物，
+  `2` 用于已链接的 typed bundle，见 [Spec 14](14-typed-bytecode.md)。读入方必须显式拒绝不支持的种类。
+- `version` 标识该 kind 的修订号。Python 读者支持 `1`、`2` 和 `3`。不支持的版本必须在执行前拒绝。
+  `2` 增加模式字面量值和 MatchArm guard 字段。`3` 沿用 `2` 的布局，增加 [String 默认方法](10-extensions.md#默认标准扩展)查找语义。
+  读入 `1`、`2` 时只使用旧的成员与用户扩展规则，重新写出时仍保留旧查找语义。
+- 新编译的模块只要主程序或任一函数含有取名为 `startswith`、`endswith` 或 `find` 的 `GET_ATTR`，就写 `3`。
+  动态接收者类型无法预知，用户类的同名属性也适用。其余程序仍写 `2`。Rust 的实验性动态 VM 目前只读 `1`、`2`。
+  core 静态绑定使用已有闭包，不要求提升 typed 格式版本。
 
 ## 模块布局
 
@@ -109,7 +112,7 @@ guard_index 自 version 2 起写出/读入；version 1 的 arm 没有该字段�
 
 **Pattern**（递归）= `u8` kind + `string` name + `seq<Pattern>` args；kind 编号：
 0 wildcard、1 name、2 constructor、3 literal_int、4 literal_float、
-5 literal_string、6 literal_bool、7 tuple、8 or。version 2 中 literal 类 kind
+5 literal_string、6 literal_bool、7 tuple、8 or。自 version 2 起 literal 类 kind
 在 args 之后追加一个 tagged `Constant` 作为模式字面量值（version 1 无此字段）。
 
 描述符字段语义见 spec 12 与 `bytecode/code.py`。

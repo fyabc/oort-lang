@@ -263,8 +263,8 @@ Checker.visit_import -> Compiler._resolve_core_module
   `ModuleLoader` 后续执行时复用同一份 AST。
 - 顶层 import 在 `visit_module` 中先于正文绑定，匹配运行时的 import 提升。
 - `ModuleType` 保存模块命名空间的值导出与类型导出（`get` / `get_type`）；
-  `visit_attribute` 只允许在模块上取属性；`visit_call` 同时接受 `Name` 与
-  模块属性作为被调者。
+  `visit_attribute` 分别处理模块、类与接口成员以及 [String 默认方法](05-stdlib.md#string-默认方法)。
+  `visit_call` 依据所选函数的签名检查实参。
 - `from` 直接绑定导出名；导入名与模块别名均为不可变绑定。导入类时检查器
   还在 `imported_types` 建立同名类型别名（实体导入）；enum 类型名没有值，
   `from` 导入时给 type-only 诊断，只能写 `m.E`。

@@ -622,6 +622,7 @@ class ASTInterpreter(ASTVisitor[OortObject]):
         position: SourcePosition,
         *,
         env: Environment | None = None,
+        string_defaults: bool = True,
     ) -> OortObject:
         """Resolve an attribute on an already-evaluated value."""
         result = value.get(name)
@@ -651,7 +652,11 @@ class ASTInterpreter(ASTVisitor[OortObject]):
             return _bind_extension_method(value, lookup.match.func, lookup.match.target)
 
         # Only a genuine miss reaches the independent standard candidates.
-        if type(value) is OortString and value.type is OortString.get_type_object():
+        if (
+            string_defaults
+            and type(value) is OortString
+            and value.type is OortString.get_type_object()
+        ):
             method = string_module.DEFAULT_METHODS.get(name)
             if method is not None:
                 return OortNativeMethod(value, method, name=name)

@@ -1,6 +1,6 @@
 # 标准库
 
-> 本页描述 `oort-object` 的标准库与 [`oort-core` 共享的整数函数](#math)（[OP 0012](../proposals/0012-standard-library.md)、
+> 本页描述 `oort-object` 的标准库以及两种方言共享的 [String 方法](#string-默认方法)和[整数函数](#math)（[OP 0012](../proposals/0012-standard-library.md)、
 > [OP 0015](../proposals/0015-minimal-io-and-process.md)）。
 > 集合助手是全局内建。标准库模块从 `std/` 导入。
 > 所有集合助手都是**急切**的：返回新的 List，不返回惰性迭代器。
@@ -100,7 +100,29 @@ print(math.floor(math.sqrt(10)))   # 3
 - 参数必须是 Int 或 Float；Bool 不是数字，会被拒绝。
 - 定义域错误（如 `sqrt(-1)`）报 `OortRuntimeError`，位置在调用点。
 
+## String 默认方法
+
+两个方言都可以直接在内建 String 值上读取或调用下列方法。接收者和唯一的位置实参都必须是 String。
+不接受关键字、额外参数或隐式转换。比较区分大小写，不做 Unicode 归一化。
+
+| 方法 | 绑定后的函数类型 | 结果 |
+| --- | --- | --- |
+| `s.startswith(prefix)` | `(String) -> Bool` | 前缀是否匹配，空前缀总为真 |
+| `s.endswith(suffix)` | `(String) -> Bool` | 后缀是否匹配，空后缀总为真 |
+| `s.find(needle)` | `(String) -> Int` | 首次出现的零基 Unicode 码点位置，空串返回 `0`，未命中返回 `-1` |
+
+```oort
+val locate = "A😀甲".find
+print(locate("甲"))          # 2
+print("aaa".find("aa"))     # 0
+```
+
+object 的[用户扩展优先](10-extensions.md#默认标准扩展)。若需明确调用标准实现，可用下面的模块函数。
+core 静态绑定这三个方法，仍不允许导入 `std/string`。
+
 ## `string`
+
+以下模块函数仅供 object 导入。导入或起别名不会改变默认方法的优先级。
 
 ```oort
 import "std/string"
@@ -116,7 +138,7 @@ print(string.join(["a", "b"], "-"))    # a-b
 | `upper(text)`、`lower(text)` | Unicode 大小写转换 |
 | `strip(text[, chars])`、`lstrip`、`rstrip` | 去除首尾字符（默认空白） |
 | `startswith(text, prefix)`、`endswith(text, suffix)` | 返回 Bool |
-| `find(text, needle)` | 返回首个下标，找不到为 -1 |
+| `find(text, needle)` | 同 `text.find(needle)` 的标准语义，按码点计数 |
 | `replace(text, old, new)` | 替换全部出现 |
 | `ord(text)` | 单字符的 Unicode 码点（Int） |
 | `chr(code)` | Unicode 标量值对应的单字符 String |
