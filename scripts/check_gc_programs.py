@@ -17,6 +17,7 @@ OUTPUT = {
     "08_05": "5\n15\n",
     "08_18": "12\n12\n0\n6\ntrue false true\nCircle(2)\n",
     "08_19": "7\n9\n3 9\n7\n",
+    "08_26": "共同刻度 6\n下次同步 36\n整数平方根 134217727\n",
 }
 
 # The examples all end in Unit. Exercise values that must survive main's
@@ -145,7 +146,7 @@ EXPECTED = {
     "divide": (
         1,
         "Start\nFound(4)\n",
-        "{file}:5:5: error: division or modulo by zero\n"
+        "{file}:5:7: error: division or modulo by zero\n"
         "  note: called from outer at {file}:7:28\n"
         "  note: called from <main> at {file}:9:1\n",
     ),
@@ -215,7 +216,7 @@ def check(work: Path, target: Path) -> None:
             )
         rejected.add(key)
     assert passed == OUTPUT.keys()
-    assert rejected == {f"08_{i:02}" for i in range(6, 26)} - {"08_18", "08_19"}
+    assert rejected == {f"08_{i:02}" for i in range(6, 28)} - OUTPUT.keys()
     print(f"Core examples: {len(passed)} matched, {len(rejected)} rejected before main")
 
     for name, source in CASES.items():
