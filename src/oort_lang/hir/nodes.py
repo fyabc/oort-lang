@@ -360,12 +360,16 @@ class Unpack(Instruction):
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class RegisterAllocation:
-    """Compile-time allocation history, independent of runtime liveness."""
+    """Virtual IDs for fixed local bindings and their captured references."""
 
     requests: int
-    named: int  # Includes parameter slots and implicit receivers.
-    peak_reason: str
-    peak_position: SourcePosition
+    bindings: tuple[int, ...]
+    # (lexical depth, virtual ID in the owner, binding ordinal in the owner)
+    captures: tuple[tuple[int, int, int], ...]
+
+    @property
+    def named(self) -> int:
+        return len(self.bindings)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -379,9 +383,7 @@ class HirFunction:
     is_lambda: bool = False
     has_this: bool = False
     signature: SignatureSpec = dataclasses.field(default_factory=lambda: SignatureSpec(()))
-    allocation: RegisterAllocation | None = dataclasses.field(
-        default=None, compare=False, repr=False
-    )
+    allocation: RegisterAllocation | None = dataclasses.field(default=None, repr=False)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -397,7 +399,9 @@ def register_reads(instruction: Instruction) -> tuple[int, ...]:
     if isinstance(instruction, (LoadConst, LoadGlobal, Label, Jump, DefineFunction, FreshLocals)):
         return ()
     if isinstance(instruction, BuildClass):
-        return instruction.bases
+        return instruction.bases + (
+            (instruction.metaclass,) if instruction.metaclass is not None else ()
+        )
     if isinstance(instruction, Match):
         return (instruction.scrutinee,)
     if isinstance(instruction, LoadOuter):
@@ -518,7 +522,7 @@ def validate_module(module: HirModule) -> None:
     """Assert structural invariants; raise ValueError on invalid HIR."""
     functions = (module.main, *module.functions)
     for function in functions:
-        if function.local_count < 0 or function.local_count > 256:
+        if function.local_count < 0:
             raise ValueError(f"{function.name}: invalid local_count {function.local_count}")
         labels: set[str] = set()
         targets: list[str] = []
@@ -560,10 +564,15 @@ def validate_module(module: HirModule) -> None:
                         raise ValueError(
                             f"{function.name}: fresh local slot {slot} outside local_count"
                         )
+            if (
+                isinstance(instruction, (LoadLocal, StoreLocal))
+                and not 0 <= instruction.slot < function.local_count
+            ):
+                raise ValueError(f"{function.name}: invalid local slot {instruction.slot}")
             if isinstance(instruction, (LoadOuter, StoreOuter)):
                 if instruction.depth < 1:
                     raise ValueError(f"{function.name}: invalid outer depth {instruction.depth}")
-                if not 0 <= instruction.slot < 256:
+                if instruction.slot < 0:
                     raise ValueError(f"{function.name}: invalid outer slot {instruction.slot}")
             for reg in (*register_reads(instruction), *register_writes(instruction)):
                 if not 0 <= reg < function.local_count:

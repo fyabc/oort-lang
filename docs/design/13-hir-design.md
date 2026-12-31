@@ -132,13 +132,17 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：
 - loop lowering 维护 `(continue_label, break_label, result_reg)` 栈：
   `continue` 跳到下一轮，`break` 跳到循环结束；带值 `break` 先 `MOVE` 到
   循环结果寄存器，保持循环表达式的值语义。
-- 动态 HIR 为形参和每个局部绑定分配新槽。即使退出作用域，闭包仍可能读写这些绑定。
-  临时值单独使用一组槽。生成下一条语句时，上条语句用完的临时槽可以再次分配。
-  模块入口、函数体和嵌套块都遵循这条规则。
-- 进入块时，编译器记下外层已经占用的临时槽数。块内只归还自己借到的槽，离开时还要
-  留住末尾结果供调用方读取。循环的迭代器、`break` 结果和 `try` 的异常槽都由外层保留。
-- HIR 与连续工作区合计超过 256 格时，编译器报 `UnsupportedSyntax`。同一条指令需要的
-  多个输入仍须同时保留。typed HIR 的每个寄存器具有固定类型，继续按申请顺序分配新槽。
+- 动态 HIR 为每个绑定和临时值分配独立编号。例如 `R300` 只表示这个函数申请的第 301 个编号。
+  生成字节码时，编译器先按声明顺序为参数和局部绑定保留固定槽。闭包记录外层绑定的序号，
+  即使它的虚拟编号超过 255，仍能和定义它的函数读写同一格。
+- 编译器扫描指令，记下各临时值最后一次读或写的位置。分支有多个写入点时，保留整个区间。
+  再按指令顺序分配槽位，优先用编号最小的空位。一条指令读完最后一次使用的输入后，
+  结果即可占用腾出的槽。这也让按顺序求值的多个实参容易排在一起。
+- 到达循环入口时，把从外面带入且仍要使用的值至少保留到最后一条跳回入口的指令。
+  例如迭代器即使只在 `ITER_NEXT` 处出现一次，下一轮仍然要读取。`TRY` 的异常槽至少
+  保留到捕获表，若处理器还会读取它则延长到最后一次使用。这里按整段指令保守估计，
+  尚未按每条控制流路径分别求活跃集合。
+- typed HIR 的每个寄存器具有固定类型，仍按申请顺序分配新槽。
 - `for` 循环变量按局部槽处理；多变量 `for` 用 `UNPACK` 把 Tuple/List 元素
   写入连续槽。循环体仍复用同一帧，但循环作用域内声明的槽在每轮开始时通过
   `FRESH_LOCALS` 换成新 cell，使迭代闭包捕获本轮值。
@@ -158,7 +162,7 @@ f(g(), if ok {
 - 顶层函数按源码顺序用 `DEF_FUN` 写入全局；因此在定义前调用与解释器一样
   会失败。
 - `CALL` 的被调者是任意表达式：名字、下标、属性或嵌套调用结果都先求值到
-  寄存器，再按 scratch 约定调用。因此函数值、`fs[0](x)`、`f(1)(2)` 与
+  寄存器，再按连续窗口约定调用。因此函数值、`fs[0](x)`、`f(1)(2)` 与
   原生高阶助手（如 `map(xs, do: ...)`）共用同一条路径。
 - 函数签名在 HIR 中显式保存参数种类、固定槽与默认值 proto。`this` 固定槽 0，
   显式参数从槽 1 开始；参数槽在 lowering 时确定，VM 绑定后直接按槽填帧。
@@ -198,8 +202,9 @@ f(g(), if ok {
 - `DEF_FUN`/`MAKE_CLOSURE` 的 proto 索引有效；
 - `BUILD_CLASS` 的方法与槽初始器 proto 索引有效；
 - `MATCH` 的 arm proto 索引有效；
-- `LOAD_OUTER`/`STORE_OUTER` 的 `depth >= 1`、`slot` 在 8 位范围；
-- 每个函数的 `local_count` 不超过 256。
+- `LOAD_OUTER`/`STORE_OUTER` 的 `depth >= 1`、`slot` 非负。
+
+动态后端在布局完成后才检查实际槽位能否用 8 位表示。
 
 测试在 `tests/unit/backend/test_hir.py`，并包含 `format_module` 的人工可读
 dump 用于调试。
@@ -211,11 +216,11 @@ dump 用于调试。
   `ITER_NEXT value iterator valid` + `JUMP_FALSE valid done`，因此一条 HIR
   可以生成多个机器字，标签映射按**机器字下标**计算。
 - 常量池去重且区分 Bool/Int/Float/String/Null；全局名与字面量共用常量池。
-- 集合构造复用 scratch 区，`NEW_LIST/NEW_TUPLE/NEW_SET/NEW_DICT` 从连续寄存器
-  读取元素；Dict 按 key/value 成对存储。
+- `NEW_LIST/NEW_TUPLE/NEW_SET/NEW_DICT` 从连续寄存器读取元素，字典按键值交替排列。
+  输入已经连续时无需搬移，读完后可把结果写回第一个输入槽。
 - 下标用 `GET_ITEM`/`SET_ITEM`；切片用 `BUILD_SLICE`（3 位 presence 标志 +
-  scratch 寄存器）；属性用 `GET_ATTR`/`SET_ATTR`（名字在常量池，scratch 传
-  receiver/value）。动态类/实例属性与模块对象属性共用同一条路径。
+  scratch 寄存器）；属性名在常量池。`GET_ATTR` 在结果槽上执行，`SET_ATTR`
+  通过 scratch 传接收者和值。动态类/实例属性与模块对象属性共用同一条路径。
 - 闭包用 `LOAD_OUTER`/`STORE_OUTER`（ABC：depth/slot 各 8 位）与
   `MAKE_CLOSURE`（ABx：proto 索引）。lambda proto 与顶层函数共用
   `BytecodeModule.functions`，由 `is_lambda` 仅在 HIR 层区分。
@@ -235,7 +240,7 @@ dump 用于调试。
 - `Proto.signature` 保存 `SignatureSpec`：参数种类、槽、默认值 proto 索引与
   `has_this`；`Proto.local_count`/`uses_cells` 决定该帧是否使用局部 cell。
   `CALL` 保持 `A=base, C=位置参数数`；`CALL_KW A Bx=K(CallSpec)`
-  的 scratch 布局为 callee、位置值、关键字值、块值。反汇编显示
+  的输入布局为 callee、位置值、关键字值、块值。反汇编显示
   `CALL_KW R6 pos=1 kws=(c)`。
 - 枚举用 `BUILD_ENUM`（ABx：`EnumSpec`）；`match` 用 `MATCH`（ABx：`MatchSpec`，
   arm 模式为 `PatternSpec`）。编译时 scrutinee MOVE 到 scratch 区，scratch
@@ -243,10 +248,10 @@ dump 用于调试。
 - 导入用 `IMPORT`（ABx：常量池中的 `ImportSpec`）。`ImportSpec` 记录模块路径、
   别名、`from` 名单与 `is_from` 标志；无别名的 `import` 由运行时
   `ModuleLoader.binding_name` 推导绑定名。
-- HIR `CALL dst callee args...` 使用函数末尾的 scratch 区约定：
-  `CALL A B C` 中 `R(A)` 为被调者、`R(A+1..A+C)` 为实参、结果写回 `R(A)`；
-  编译器先 MOVE 到 scratch 再回写 dst。`register_count` 包含 scratch，
-  超过 256 报 `UnsupportedSyntax`。
+- `CALL` 和 `CALL_KW` 会覆盖被调者。只有输入顺序正确、位置连续且被调者所在的临时槽
+  可以覆盖时，才能直接调用。否则编译器按调用约定将输入复制到独立工作区，避免搬移时
+  覆盖尚未读取的值。例如 `sorted(xs, reverse=true, key=f)` 先按源码顺序求值，随后
+  core 的动态执行路径按 `xs, f, true` 排列参数。返回值与目标位置一致时省略回写。
 - 每个机器字对应一条 line_table 记录；`Proto` 携带参数、寄存器数、常量池、
   指令字与行号表。
 - `-t bc` 打印反汇编（文件名保持 `-t ast`/`-t astm` 的调试风格）；`vm`
@@ -293,5 +298,5 @@ dump 用于调试。
 1. 完成剩余显式拒绝项：调用侧 `*`/`**`、`match` arm 内控制流、类体成员默认值等。
 2. 扩大差分/错误路径测试，覆盖更多动态示例与边界组合。
 3. ~~评估把 CLI 默认后端切到 VM~~（已完成，fib/loop 稳定 ≥2×，见 design 08）。
-4. Python VM 微优化已冻结。编译器仍需处理单次调用和集合构造占用过多连续槽的问题。
+4. Python VM 微优化已冻结。遇到新的实际超限用例时，再评估跨基本块的活跃性分析。
 5. ~~HIR/VM 稳定后再补正式规范~~（已提炼为 [spec 12](../spec/12-hir-bytecode-vm.md)）。

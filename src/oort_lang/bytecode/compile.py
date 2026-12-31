@@ -54,6 +54,7 @@ from ..hir.nodes import (
     TryRegion,
     UnOp,
     Unpack,
+    register_reads,
 )
 from ..runtime.suggestions import operator_suggestion
 from ..source.source_position import SourcePosition
@@ -77,7 +78,7 @@ from .opcodes import (
     encode_abx,
     encode_asbx,
 )
-from .registers import RegisterUsage
+from .registers import MAX_REGISTERS, RegisterUsage
 
 
 def _pattern_spec(pattern: Pattern) -> PatternSpec:
@@ -125,19 +126,23 @@ class _ProtoCompiler:
         self.constants = _Constants()
         self.labels: dict[str, int] = {}
         self.fixups: list[_Fixup] = []
-        self.scratch_base = function.local_count
         self.uses_cells = any(isinstance(instruction, MakeClosure) for instruction in function.code)
         self.defines_extensions = any(
             isinstance(instruction, RegisterExtension) for instruction in function.code
         )
         self.usage = RegisterUsage.measure(function)
         self.usage.check_limit()
+        self.scratch_base = self.usage.frame
+        self.outer_slots = {
+            (depth, reg): ordinal
+            for depth, reg, ordinal in (function.allocation.captures if function.allocation else ())
+        }
         self.scratch = self.usage.workspace
         self.register_count = self.usage.total
 
     def compile(self) -> Proto:
-        for instruction in self.function.code:
-            self._emit(instruction)
+        for instruction, base in zip(self.function.code, self.usage.bases, strict=True):
+            self._emit(instruction, base)
         self._patch()
         return Proto(
             name=self.function.name,
@@ -150,12 +155,13 @@ class _ProtoCompiler:
             scratch_base=self.scratch_base,
             has_this=self.function.has_this,
             signature=self.function.signature,
-            local_count=self.function.local_count,
+            local_count=self.usage.frame,
             uses_cells=self.uses_cells,
             defines_extensions=self.defines_extensions,
         )
 
-    def _emit(self, instruction: Instruction) -> None:
+    def _emit(self, instruction: Instruction, input_base: int | None) -> None:
+        r = self.usage.slots
         position = instruction.position
         if isinstance(instruction, Label):
             if instruction.name in self.labels:
@@ -164,58 +170,52 @@ class _ProtoCompiler:
             return
         if isinstance(instruction, LoadConst):
             bx = self._constant(instruction.value, position)
-            self._word(encode_abx(Op.LOAD_K, instruction.dst, bx), position)
+            self._word(encode_abx(Op.LOAD_K, r[instruction.dst], bx), position)
             return
         if isinstance(instruction, LoadLocal):
             self._word(
-                encode_abc(Op.LOAD_L, instruction.dst, instruction.slot, 0),
+                encode_abc(Op.LOAD_L, r[instruction.dst], r[instruction.slot], 0),
                 position,
             )
             return
         if isinstance(instruction, StoreLocal):
             self._word(
-                encode_abc(Op.STORE_L, instruction.slot, instruction.src, 0),
+                encode_abc(Op.STORE_L, r[instruction.slot], r[instruction.src], 0),
                 position,
             )
             return
-        if isinstance(instruction, LoadOuter):
-            self._word(
-                encode_abc(
-                    Op.LOAD_OUTER,
-                    instruction.dst,
-                    instruction.depth,
-                    instruction.slot,
-                ),
-                position,
+        if isinstance(instruction, (LoadOuter, StoreOuter)):
+            depth = instruction.depth
+            slot = (
+                instruction.slot
+                if self.function.allocation is None
+                else self.outer_slots[depth, instruction.slot]
             )
-            return
-        if isinstance(instruction, StoreOuter):
-            self._word(
-                encode_abc(
-                    Op.STORE_OUTER,
-                    instruction.depth,
-                    instruction.slot,
-                    instruction.src,
-                ),
-                position,
-            )
+            if not 0 <= slot < MAX_REGISTERS:
+                raise UnsupportedSyntax(
+                    "Captured binding exceeds the bytecode register limit.", position
+                )
+            if isinstance(instruction, LoadOuter):
+                self._word(encode_abc(Op.LOAD_OUTER, r[instruction.dst], depth, slot), position)
+            else:
+                self._word(encode_abc(Op.STORE_OUTER, depth, slot, r[instruction.src]), position)
             return
         if isinstance(instruction, MakeClosure):
             self._word(
-                encode_abx(Op.MAKE_CLOSURE, instruction.dst, instruction.function_index),
+                encode_abx(Op.MAKE_CLOSURE, r[instruction.dst], instruction.function_index),
                 position,
             )
             return
         if isinstance(instruction, BuildClass):
             base = self.scratch_base
             for index, source in enumerate(instruction.bases):
-                self._word(encode_abc(Op.MOVE, base + index, source, 0), position)
+                self._word(encode_abc(Op.MOVE, base + index, r[source], 0), position)
             if instruction.metaclass is not None:
                 self._word(
                     encode_abc(
                         Op.MOVE,
                         base + len(instruction.bases),
-                        instruction.metaclass,
+                        r[instruction.metaclass],
                         0,
                     ),
                     position,
@@ -230,16 +230,16 @@ class _ProtoCompiler:
                 has_metaclass=instruction.metaclass is not None,
             )
             bx = self._constant(spec, position)
-            self._word(encode_abx(Op.BUILD_CLASS, instruction.dst, bx), position)
+            self._word(encode_abx(Op.BUILD_CLASS, r[instruction.dst], bx), position)
             return
         if isinstance(instruction, BuildEnum):
             enum_spec = EnumSpec(instruction.name, instruction.constructors)
             bx = self._constant(enum_spec, position)
-            self._word(encode_abx(Op.BUILD_ENUM, instruction.dst, bx), position)
+            self._word(encode_abx(Op.BUILD_ENUM, r[instruction.dst], bx), position)
             return
         if isinstance(instruction, Match):
             base = self.scratch_base
-            self._word(encode_abc(Op.MOVE, base, instruction.scrutinee, 0), position)
+            self._word(encode_abc(Op.MOVE, base, r[instruction.scrutinee], 0), position)
             match_spec = MatchSpec(
                 tuple(
                     MatchArmSpec(
@@ -251,7 +251,7 @@ class _ProtoCompiler:
                 )
             )
             bx = self._constant(match_spec, position)
-            self._word(encode_abx(Op.MATCH, instruction.dst, bx), position)
+            self._word(encode_abx(Op.MATCH, r[instruction.dst], bx), position)
             return
         if isinstance(instruction, ImportModule):
             import_spec = ImportSpec(instruction.module_path, alias=instruction.alias)
@@ -269,18 +269,18 @@ class _ProtoCompiler:
             return
         if isinstance(instruction, LoadGlobal):
             bx = self._constant(instruction.name, position)
-            self._word(encode_abx(Op.LOAD_G, instruction.dst, bx), position)
+            self._word(encode_abx(Op.LOAD_G, r[instruction.dst], bx), position)
             return
         if isinstance(instruction, StoreGlobal):
             bx = self._constant(instruction.name, position)
-            self._word(encode_abx(Op.STORE_G, instruction.src, bx), position)
+            self._word(encode_abx(Op.STORE_G, r[instruction.src], bx), position)
             return
         if isinstance(instruction, DefineFunction):
             self._word(encode_abx(Op.DEF_FUN, 0, instruction.function_index), position)
             return
         if isinstance(instruction, Move):
             self._word(
-                encode_abc(Op.MOVE, instruction.dst, instruction.src, 0),
+                encode_abc(Op.MOVE, r[instruction.dst], r[instruction.src], 0),
                 position,
             )
             return
@@ -293,7 +293,7 @@ class _ProtoCompiler:
                     position,
                 )
             self._word(
-                encode_abc(opcode, instruction.dst, instruction.lhs, instruction.rhs),
+                encode_abc(opcode, r[instruction.dst], r[instruction.lhs], r[instruction.rhs]),
                 position,
             )
             return
@@ -306,12 +306,12 @@ class _ProtoCompiler:
                     position,
                 )
             self._word(
-                encode_abc(opcode, instruction.dst, instruction.operand, 0),
+                encode_abc(opcode, r[instruction.dst], r[instruction.operand], 0),
                 position,
             )
             return
         if isinstance(instruction, TryRegion):
-            self._emit_jump(Op.TRY, instruction.dst, instruction.target, position)
+            self._emit_jump(Op.TRY, r[instruction.dst], instruction.target, position)
             return
         if isinstance(instruction, CatchTarget):
             self._emit_jump(Op.CATCH, instruction.category, instruction.target, position)
@@ -320,28 +320,25 @@ class _ProtoCompiler:
             self._emit_jump(Op.JUMP, 0, instruction.target, position)
             return
         if isinstance(instruction, JumpIfFalse):
-            self._emit_jump(Op.JUMP_FALSE, instruction.src, instruction.target, position)
+            self._emit_jump(Op.JUMP_FALSE, r[instruction.src], instruction.target, position)
             return
         if isinstance(instruction, JumpIfTrue):
-            self._emit_jump(Op.JUMP_TRUE, instruction.src, instruction.target, position)
+            self._emit_jump(Op.JUMP_TRUE, r[instruction.src], instruction.target, position)
             return
-        if isinstance(instruction, (BuildList, BuildTuple, BuildSet)):
+        if isinstance(instruction, (BuildList, BuildTuple, BuildSet, BuildDict)):
             opcode = {
-                "BuildList": Op.NEW_LIST,
-                "BuildTuple": Op.NEW_TUPLE,
-                "BuildSet": Op.NEW_SET,
-            }[type(instruction).__name__]
-            self._emit_build(opcode, instruction.dst, instruction.elements, position)
-            return
-        if isinstance(instruction, BuildDict):
-            values = tuple(reg for pair in instruction.items for reg in pair)
-            self._emit_build(
-                Op.NEW_DICT,
-                instruction.dst,
-                values,
-                position,
-                count=len(instruction.items),
+                BuildList: Op.NEW_LIST,
+                BuildTuple: Op.NEW_TUPLE,
+                BuildSet: Op.NEW_SET,
+                BuildDict: Op.NEW_DICT,
+            }[type(instruction)]
+            base = self._inputs(instruction, input_base)
+            count = (
+                len(instruction.items)
+                if isinstance(instruction, BuildDict)
+                else len(instruction.elements)
             )
+            self._word(encode_abc(opcode, r[instruction.dst], base, count), position)
             return
         if isinstance(instruction, BuildSlice):
             base = self.scratch_base
@@ -351,32 +348,33 @@ class _ProtoCompiler:
             ):
                 if register is not None:
                     self._word(
-                        encode_abc(Op.MOVE, base + index, register, 0),
+                        encode_abc(Op.MOVE, base + index, r[register], 0),
                         position,
                     )
                     flags |= 1 << index
             self._word(
-                encode_abc(Op.BUILD_SLICE, instruction.dst, base, flags),
+                encode_abc(Op.BUILD_SLICE, r[instruction.dst], base, flags),
                 position,
             )
             return
         if isinstance(instruction, GetAttr):
             bx = self._constant(instruction.name, position)
-            base = self.scratch_base
-            self._word(encode_abc(Op.MOVE, base, instruction.value, 0), position)
-            self._word(encode_abx(Op.GET_ATTR, base, bx), position)
-            self._word(encode_abc(Op.MOVE, instruction.dst, base, 0), position)
+            if r[instruction.dst] != r[instruction.value]:
+                self._word(
+                    encode_abc(Op.MOVE, r[instruction.dst], r[instruction.value], 0), position
+                )
+            self._word(encode_abx(Op.GET_ATTR, r[instruction.dst], bx), position)
             return
         if isinstance(instruction, SetAttr):
             bx = self._constant(instruction.name, position)
             base = self.scratch_base
-            self._word(encode_abc(Op.MOVE, base, instruction.value, 0), position)
-            self._word(encode_abc(Op.MOVE, base + 1, instruction.src, 0), position)
+            self._word(encode_abc(Op.MOVE, base, r[instruction.value], 0), position)
+            self._word(encode_abc(Op.MOVE, base + 1, r[instruction.src], 0), position)
             self._word(encode_abx(Op.SET_ATTR, base, bx), position)
             return
         if isinstance(instruction, SuperProxy):
             self._word(
-                encode_abc(Op.SUPER, instruction.dst, instruction.receiver, 0),
+                encode_abc(Op.SUPER, r[instruction.dst], r[instruction.receiver], 0),
                 position,
             )
             return
@@ -390,7 +388,7 @@ class _ProtoCompiler:
             )
             bx = self._constant(extension_spec, position)
             self._word(
-                encode_abx(Op.REGISTER_EXT, instruction.receiver, bx),
+                encode_abx(Op.REGISTER_EXT, r[instruction.receiver], bx),
                 position,
             )
             return
@@ -398,9 +396,9 @@ class _ProtoCompiler:
             self._word(
                 encode_abc(
                     Op.GET_ITEM,
-                    instruction.dst,
-                    instruction.container,
-                    instruction.index,
+                    r[instruction.dst],
+                    r[instruction.container],
+                    r[instruction.index],
                 ),
                 position,
             )
@@ -409,34 +407,34 @@ class _ProtoCompiler:
             self._word(
                 encode_abc(
                     Op.SET_ITEM,
-                    instruction.container,
-                    instruction.index,
-                    instruction.src,
+                    r[instruction.container],
+                    r[instruction.index],
+                    r[instruction.src],
                 ),
                 position,
             )
             return
         if isinstance(instruction, Call):
-            self._emit_call(instruction, position)
+            self._emit_call(instruction, input_base)
             return
         if isinstance(instruction, Rethrow):
             self._word(encode_abc(Op.RETHROW, 0, 0, 0), position)
             return
         if isinstance(instruction, CatchGuard):
-            self._word(encode_abc(Op.CATCH_GUARD, instruction.src, 0, 0), position)
+            self._word(encode_abc(Op.CATCH_GUARD, r[instruction.src], 0, 0), position)
             return
         if isinstance(instruction, Throw):
-            self._word(encode_abc(Op.THROW, instruction.src, 0, 0), position)
+            self._word(encode_abc(Op.THROW, r[instruction.src], 0, 0), position)
             return
         if isinstance(instruction, Return):
-            self._word(encode_abc(Op.RET, instruction.src, 0, 0), position)
+            self._word(encode_abc(Op.RET, r[instruction.src], 0, 0), position)
             return
         if isinstance(instruction, OpenIterator):
             self._word(
                 encode_abc(
                     Op.OPEN_ITER,
-                    instruction.dst,
-                    instruction.iterable,
+                    r[instruction.dst],
+                    r[instruction.iterable],
                     0,
                 ),
                 position,
@@ -446,8 +444,8 @@ class _ProtoCompiler:
             self._word(
                 encode_abc(
                     Op.UNPACK,
-                    instruction.source,
-                    instruction.base,
+                    r[instruction.source],
+                    r[instruction.base],
                     instruction.count,
                 ),
                 position,
@@ -455,7 +453,7 @@ class _ProtoCompiler:
             return
         if isinstance(instruction, FreshLocals):
             if self.uses_cells:
-                bx = self._constant(instruction.slots, position)
+                bx = self._constant(tuple(r[v] for v in instruction.slots), position)
                 self._word(encode_abx(Op.FRESH, 0, bx), position)
             return
         if isinstance(instruction, IteratorNext):
@@ -467,8 +465,8 @@ class _ProtoCompiler:
             self._word(
                 encode_abc(
                     Op.ITER_NEXT,
-                    instruction.value_dst,
-                    instruction.iterator,
+                    r[instruction.value_dst],
+                    r[instruction.iterator],
                     valid,
                 ),
                 position,
@@ -480,51 +478,34 @@ class _ProtoCompiler:
             position,
         )
 
-    def _emit_build(
-        self,
-        opcode: Op,
-        dst: int,
-        values: tuple[int, ...],
-        position: SourcePosition,
-        *,
-        count: int | None = None,
-    ) -> None:
-        item_count = len(values) if count is None else count
-        if item_count > 0xFF:
-            raise UnsupportedSyntax("Collection literal has more than 255 elements.", position)
-        base = self.scratch_base
-        for index, register in enumerate(values):
-            self._word(encode_abc(Op.MOVE, base + index, register, 0), position)
-        self._word(encode_abc(opcode, dst, base, item_count), position)
+    def _inputs(self, instruction: Instruction, base: int | None) -> int:
+        if base is not None:
+            return base
+        # A non-contiguous or reordered window is copied strictly outside
+        # the frame. No MOVE can overwrite an input still waiting to be read.
+        for i, reg in enumerate(register_reads(instruction)):
+            self._word(
+                encode_abc(Op.MOVE, self.scratch_base + i, self.usage.slots[reg], 0),
+                instruction.position,
+            )
+        return self.scratch_base
 
-    def _emit_call(self, instruction: Call, position: SourcePosition) -> None:
+    def _emit_call(self, instruction: Call, input_base: int | None) -> None:
+        position = instruction.position
+        base = self._inputs(instruction, input_base)
         nargs = len(instruction.args)
-        if nargs > 0xFF:
-            raise UnsupportedSyntax("Call has more than 255 arguments.", position)
-        base = self.scratch_base
-        self._word(encode_abc(Op.MOVE, base, instruction.callee, 0), position)
-        for index, arg in enumerate(instruction.args):
-            self._word(encode_abc(Op.MOVE, base + 1 + index, arg, 0), position)
         if not instruction.keywords and instruction.block is None:
             self._word(encode_abc(Op.CALL, base, 0, nargs), position)
-            self._word(encode_abc(Op.MOVE, instruction.dst, base, 0), position)
-            return
-        kw_base = base + 1 + nargs
-        for index, (_, value) in enumerate(instruction.keywords):
-            self._word(encode_abc(Op.MOVE, kw_base + index, value, 0), position)
-        if instruction.block is not None:
-            self._word(
-                encode_abc(Op.MOVE, kw_base + len(instruction.keywords), instruction.block, 0),
-                position,
+        else:
+            spec = CallSpec(
+                positional_count=nargs,
+                keywords=tuple(name for name, _ in instruction.keywords),
+                has_block=instruction.block is not None,
             )
-        call_spec = CallSpec(
-            positional_count=nargs,
-            keywords=tuple(name for name, _ in instruction.keywords),
-            has_block=instruction.block is not None,
-        )
-        bx = self._constant(call_spec, position)
-        self._word(encode_abx(Op.CALL_KW, base, bx), position)
-        self._word(encode_abc(Op.MOVE, instruction.dst, base, 0), position)
+            self._word(encode_abx(Op.CALL_KW, base, self._constant(spec, position)), position)
+        dst = self.usage.slots[instruction.dst]
+        if dst != base:
+            self._word(encode_abc(Op.MOVE, dst, base, 0), position)
 
     def _emit_jump(
         self,

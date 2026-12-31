@@ -88,10 +88,10 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
 - **全局 vs 局部**：模块顶层绑定为全局（`LoadGlobal`/`StoreGlobal`）；函数内声明为
   局部 slot。命名查找顺序：本函数词法作用域 → 外层函数（`LoadOuter`/`StoreOuter`，
   depth 为帧链距离）→ 全局。
-- **寄存器分配**。动态 HIR 为参数和每个局部绑定保留独立槽位。语句结束后，后续语句可以
-  复用其临时槽，块的返回值和外层表达式仍需使用的槽位除外。`local_count` 记录 HIR 占用的
-  槽位数，连续工作区从 `scratch_base = local_count` 开始。两者合计上限 **256**（A/B/C
-  字段 8 位），超限抛 `UnsupportedSyntax`。
+- **寄存器分配**。动态 `HirFunction.local_count` 统计虚拟编号数，可以超过 256。
+  编译器先为形参和局部绑定保留独立槽位，再给临时值分配可以复用的槽位。
+  `Proto.local_count` 记录这两部分合计占用的实际槽位，额外工作区从
+  `scratch_base = local_count` 开始。`Proto.register_count` 包含工作区，最多 **256** 格。
 - **不可变性**：赋 immutable 绑定（函数/类/import/`val`）在 lowering 期静态拒绝。
 - **闭包模型**：**frame-capture**（捕获帧）而非 upvalue 表。`VMFrame` 持有
   `registers`、`parent`、`ext_env`。`_Cell` 是帧与闭包共享的可变绑定。
@@ -113,14 +113,14 @@ HIR 是 AST 与字节码之间的**线性寄存器中间表示**：指令显式�
   `function_index` 索引此表。顶层函数、类方法、类级方法、运算符方法、slot 初始化器、
   默认值表达式、match arm 都降低为独立函数。两遍 lowering：先预留函数索引，再降低
   main 与各函数体。
-- **调用窗口 ABI**：HIR `Call` 的 callee/实参可为任意寄存器；字节码层窗口化——
-  `MOVE base←callee`、`MOVE base+1+i←arg_i`（base = scratch_base），发 `CALL`/
-  `CALL_KW`，**返回值覆写 base（callee）槽**，再 `MOVE dst←base`。关键字值续接
-  `base+1+nargs`，block 再后一格。
-- **scratch 需求**：`register_count = local_count + scratch`，scratch 取各类窗口
-  需求最大值（调用 `1+nargs+nkw+block`、迭代器 1、集合元素数、字典 `2*对数`、切片 3、
-  `SET_ATTR` 2/`GET_ATTR` 1、类 bases+metaclass、match 1）。空集合构造仍保留一格作为基址。
-  总数超过 256 时，诊断指向需要最大窗口的操作。多条指令并列时取 HIR 顺序中的第一条。
+- **调用窗口**。`CALL` 和 `CALL_KW` 的连续输入依次为被调者、位置实参、关键字值、
+  尾随块。返回值覆盖被调者所在的 `base` 槽。若输入已按此顺序连续排列，且被调者槽
+  可以覆盖，直接使用该窗口。否则先按上述顺序复制到独立工作区。结果位置不同才回写。
+- **集合窗口**。各元素按源码顺序排列，字典按键、值交替排列。输入连续时直接使用，
+  否则复制到独立工作区。构造指令读完全部输入才写结果，允许覆盖输入。空集合用结果槽作基址。
+- **额外工作区**。`register_count = local_count + scratch`。`scratch` 取上述需要复制的窗口、
+  迭代器有效标志（1 格）、切片（3 格）、`SET_ATTR`（2 格）、基类与元类、`MATCH`（1 格）
+  之中的最大值。`GET_ATTR` 直接在结果槽读取属性。已直接使用的窗口不重复计入。
 - **this 槽 0**：方法 `has_this=True`，slot 0 为不可变 `this`，参数从 slot 1 起且
   **必须连续**。
 - **参数绑定**：`SignatureSpec`/`ParamSpec` 描述六类参数（位置限定/位置或关键字/
@@ -283,10 +283,10 @@ VM 在每次调用中单独保存处理器范围和正在传播的错误。跳�
 
 `validate_module` 在 lowering 末尾校验（违反抛 `ValueError`）：
 
-- `local_count ∈ [0, 256]`；所有读写寄存器 ∈ `[0, local_count)`。
+- `local_count ≥ 0`；所有读写寄存器 ∈ `[0, local_count)`。
 - 标签唯一，且所有跳转/`IteratorNext.done` 目标存在。
 - `function_index`/arm/method/slot 初始化器索引在 `module.functions` 范围内。
-- `FreshLocals` slot < local_count；`LoadOuter`/`StoreOuter` depth≥1 且 slot<256。
+- `FreshLocals` slot < local_count；`LoadOuter`/`StoreOuter` 的 depth≥1，外层虚拟编号非负。
 
 ## 显式拒绝
 
@@ -306,11 +306,11 @@ VM 在每次调用中单独保存处理器范围和正在传播的错误。跳�
 | 赋值 | 属性/元组赋值目标、赋 immutable 绑定、未知复合赋值运算符 |
 | 类形式 | 命名空间/匿名类、class body 内扩展、类级运算符、特殊方法（除 `__init__`/`__iter__`） |
 | 顶层形式 | 顶层扩展/class method/operator 方法、顶层 return |
-| 其他 | ellipsis、方法外 super、class/enum 表达式、dict 解包、infix 调用、多个尾随 block、无变量 for、循环外 break/continue、寄存器超 256 |
+| 其他 | ellipsis、方法外 super、class/enum 表达式、dict 解包、infix 调用、多个尾随 block、无变量 for、循环外 break/continue |
 
 ### 字节码编译期（`UnsupportedSyntax`）
 
-register_count>256、未知二元/一元符号、集合>255 元素、调用>255 位置实参、重复/缺失
+布局后 register_count>256、未知二元/一元符号、集合>255 元素、调用>255 位置实参、解包目标>255、捕获深度>255、重复/缺失
 标签、跳转超 sBx 范围、常量池溢出。
 
 ### VM 运行期（防御错误，带位置）
@@ -326,7 +326,7 @@ import 绑定重名、match 无匹配、模式元数不符、unpack 元数不符
 
 - `test_hir.py`：AST→HIR 降低快照 + 结构校验 + 参数化显式拒绝。
 - `test_bytecode.py`：ABC/ABx/AsBx/Ax 编解码 round-trip、越界拒绝、常量池区分
-  Bool/Int、调用 scratch 约定、各 opcode、反汇编。
+  Bool/Int、调用窗口约定、各 opcode、反汇编。
 - `test_vm.py`：**核心差分**——同一源码分别 `-t eval` 与 `-t vm` 执行，断言 stdout
   与返回值都相等；另有 VM 错误路径与模块/扩展/core 槽用例。
 - `test_hir_dump.py`：HIR 文本 dump。

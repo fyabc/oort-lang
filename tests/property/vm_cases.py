@@ -142,7 +142,8 @@ def index_error(draw, write):
 def division_error(draw, typed):
     prefix = "def bad(n: Int) -> Int { " if typed else "def bad(n) { "
     op = draw(st.sampled_from(["//", "%"]))
-    source = f"{prefix}{draw(INT)} {op} (n - n) }}\nprint(1)\nbad({draw(INT)})"
+    prefix += f"{draw(INT)} "  # Report the operator, after the entire signed operand.
+    source = f"{prefix}{op} (n - n) }}\nprint(1)\nbad({draw(INT)})"
     return Case(source, Outcome("1\n", error="zero", site=(2, len(prefix) + 1)))
 
 

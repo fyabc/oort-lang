@@ -7,8 +7,17 @@ import pytest
 
 pytest.importorskip("hypothesis")
 
-from tests.property import vm_fuzz, vm_oracle
+from hypothesis import given
+
+from tests.property import vm_cases, vm_fuzz, vm_oracle
 from tests.property.vm_oracle import Outcome, difference
+
+
+@given(vm_cases.division_error(True) | vm_cases.division_error(False))
+def test_division_model_points_to_the_operator(case):
+    line = case.source.splitlines()[0]
+    operator = "//" if "//" in line else "%"
+    assert case.expected.site == (2, line.index(operator) + 1)
 
 
 def test_compare_value_output_and_error_location():

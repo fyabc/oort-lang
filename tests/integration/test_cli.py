@@ -63,9 +63,9 @@ def test_register_report_does_not_run_code(monkeypatch, capsys, options):
     out, err = capsys.readouterr()
     assert not err
     assert "should not run" not in out
-    assert "f @ <string>:1:1: 6/256 slots = HIR 4 + workspace 2" in out
+    assert "f @ <string>:1:1: 3/256 slots = frame 3 + workspace 0" in out
     assert "requests=4 (parameters=1, locals=0, temporaries=3)" in out
-    assert "workspace peak at Call" in out
+    assert "widest input 2 at Call" in out
     assert "<main> @ " in out
 
 

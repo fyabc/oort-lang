@@ -71,8 +71,6 @@ from .nodes import (
     validate_module,
 )
 
-_MAX_REGISTERS = 256
-
 _AUGMENTED_OPS = {
     "+=": "+",
     "-=": "-",
@@ -101,6 +99,7 @@ _PARAM_KINDS = {
 @dataclasses.dataclass(slots=True)
 class _ScopeName:
     slot: int
+    ordinal: int
     mutable: bool
 
 
@@ -110,40 +109,22 @@ class _FunctionState:
     code: list[Instruction]
     scopes: list[dict[str, _ScopeName]]
     max_reg: int = 0
-    requests: int = 0
-    peak_reason: str = ""
-    peak_position: SourcePosition | None = None
     label_counter: int = 0
     is_main: bool = False
     loop_depth: int = 0
     loop_stack: list[tuple[str, str, int]] = dataclasses.field(default_factory=list)
     in_match_arm: bool = False
     local_slots: set[int] = dataclasses.field(default_factory=set)
-    temporaries: list[int] = dataclasses.field(default_factory=list)
-    free_temporaries: list[int] = dataclasses.field(default_factory=list)
+    captures: set[tuple[int, int, int]] = dataclasses.field(default_factory=set)
 
-    def release_since(self, mark: int, *, keep: int | None = None) -> None:
-        """Return only temporaries acquired inside this block to the free list."""
-        retained = None
-        while len(self.temporaries) > mark:
-            slot = self.temporaries.pop()
-            if slot == keep:
-                retained = slot
-            else:
-                self.free_temporaries.append(slot)
-        if retained is not None:
-            self.temporaries.append(retained)
-
-    def allocation(self) -> RegisterAllocation | None:
-        if self.peak_position is None:
-            return None
+    def allocation(self) -> RegisterAllocation:
         return RegisterAllocation(
-            self.requests, len(self.local_slots), self.peak_reason, self.peak_position
+            self.max_reg, tuple(sorted(self.local_slots)), tuple(sorted(self.captures))
         )
 
 
 class HirLowerer:
-    _reuse_temporaries = True
+    _register_limit: int | None = None
 
     def __init__(self):
         self.module: nodes.ModuleNode | None = None
@@ -294,13 +275,13 @@ class HirLowerer:
     def _lower_identifier(self, name: str, position: SourcePosition) -> int:
         local = self._find_local(name)
         if local is not None:
-            dst = self._alloc(position, LoadLocal)
+            dst = self._alloc(position)
             self._emit(LoadLocal(position, dst, local.slot))
             return dst
         outer = self._find_outer(name)
         if outer is not None:
             owner_index, binding = outer
-            dst = self._alloc(position, LoadOuter)
+            dst = self._alloc(position)
             self._emit(
                 LoadOuter(
                     position,
@@ -310,7 +291,7 @@ class HirLowerer:
                 )
             )
             return dst
-        dst = self._alloc(position, LoadGlobal)
+        dst = self._alloc(position)
         self._emit(LoadGlobal(position, dst, name))
         return dst
 
@@ -364,9 +345,6 @@ class HirLowerer:
             for stmt in statements:
                 if isinstance(stmt, (nodes.ImportStmt, nodes.ImportFromStmt)):
                     continue
-                # Imports were hoisted. Only another executable statement or
-                # declaration replaces the preceding module result.
-                state.release_since(0)
                 if isinstance(stmt, nodes.FunctionDef) and not stmt.is_lambda:
                     index = function_defs[id(stmt)]
                     if stmt.is_extension:
@@ -396,7 +374,6 @@ class HirLowerer:
                     continue
                 last = self._lower_stmt(stmt)
             if last is None or self.discard_main_result:
-                state.release_since(0)
                 last = self._const(None, constants_source(statements))
             self._emit(Return(self._position_of(statements), last))
             return HirFunction(
@@ -488,7 +465,7 @@ class HirLowerer:
             if not base.metadata.get("interface_base")
         )
         metaclass = None if node.meta is None else self._require_value(node.meta)
-        dst = self._alloc(node.position, BuildClass)
+        dst = self._alloc(node.position)
         slot_specs = [
             (slot.decl_targets[0].name, slot.mutable, initializer) for slot, initializer in slots
         ]
@@ -538,7 +515,7 @@ class HirLowerer:
         return result
 
     def _lower_enum_def(self, node: nodes.EnumDef) -> None:
-        dst = self._alloc(node.position, BuildEnum)
+        dst = self._alloc(node.position)
         self._emit(
             BuildEnum(
                 node.position,
@@ -560,7 +537,7 @@ class HirLowerer:
                 else self._lower_match_arm(bindings, arm.guard, arm.guard.position)
             )
             arms.append(MatchArm(_pattern_descriptor(arm.pattern), index, guard_index))
-        dst = self._alloc(node.position, Match)
+        dst = self._alloc(node.position)
         self._emit(Match(node.position, dst, scrutinee, tuple(arms)))
         return dst
 
@@ -628,7 +605,7 @@ class HirLowerer:
         finally:
             self._states.pop()
         self._function_slots[index] = result
-        dst = self._alloc(node.position, MakeClosure)
+        dst = self._alloc(node.position)
         self._emit(MakeClosure(node.position, dst, index))
         self._emit(StoreLocal(node.name_position, slot, dst))
         return dst
@@ -662,7 +639,7 @@ class HirLowerer:
         finally:
             self._states.pop()
         self._function_slots[index] = result
-        dst = self._alloc(node.position, MakeClosure)
+        dst = self._alloc(node.position)
         self._emit(MakeClosure(node.position, dst, index))
         return dst
 
@@ -853,10 +830,10 @@ class HirLowerer:
 
         if isinstance(node.lhs, nodes.Attribute):
             receiver = self._require_value(node.lhs.value)
-            current = self._alloc(node.lhs.position, GetAttr)
+            current = self._alloc(node.lhs.position)
             self._emit(GetAttr(node.lhs.position, current, receiver, node.lhs.attribute))
             rhs_value = self._require_value(node.rhs)
-            result = self._alloc(node.position, BinOp)
+            result = self._alloc(node.position)
             self._emit(BinOp(node.position, result, base_op, current, rhs_value))
             target = self._require_value(node.lhs.value)
             self._emit(SetAttr(node.lhs.position, target, node.lhs.attribute, result))
@@ -865,10 +842,10 @@ class HirLowerer:
         if isinstance(node.lhs, nodes.Subscript):
             container = self._require_value(node.lhs.value)
             index = self._require_value(node.lhs.index)
-            current = self._alloc(node.lhs.position, GetItem)
+            current = self._alloc(node.lhs.position)
             self._emit(GetItem(node.lhs.position, current, container, index))
             rhs_value = self._require_value(node.rhs)
-            result = self._alloc(node.position, BinOp)
+            result = self._alloc(node.position)
             self._emit(BinOp(node.position, result, base_op, current, rhs_value))
             target = self._require_value(node.lhs.value)
             target_index = self._require_value(node.lhs.index)
@@ -879,7 +856,7 @@ class HirLowerer:
             self._reject(node, "augmented assignment target")
         current = self._lower_name(node.lhs)
         rhs_value = self._require_value(node.rhs)
-        result = self._alloc(node.position, BinOp)
+        result = self._alloc(node.position)
         self._emit(BinOp(node.position, result, base_op, current, rhs_value))
         self._store_name(node.lhs, result)
         return None
@@ -927,7 +904,7 @@ class HirLowerer:
             this = self._find_local("this")
             if this is None:
                 self._reject(node, "super outside a method")
-            dst = self._alloc(node.position, SuperProxy)
+            dst = self._alloc(node.position)
             self._emit(SuperProxy(node.position, dst, this.slot))
             return dst
         if isinstance(node, nodes.ClassDef):
@@ -940,7 +917,7 @@ class HirLowerer:
             return self._lower_match(node)
         if isinstance(node, nodes.UnaryExpr):
             operand = self._require_value(node.operand)
-            dst = self._alloc(node.position, UnOp)
+            dst = self._alloc(node.position)
             self._emit(UnOp(node.position, dst, node.op.text, operand))
             return dst
         if isinstance(node, nodes.AndExpr):
@@ -950,7 +927,7 @@ class HirLowerer:
         if isinstance(node, nodes.BinaryExpr):
             lhs = self._require_value(node.lhs)
             rhs = self._require_value(node.rhs)
-            dst = self._alloc(node.position, BinOp)
+            dst = self._alloc(node.position)
             self._emit(BinOp(SourcePosition.from_token(node.op), dst, node.op.text, lhs, rhs))
             return dst
         if isinstance(node, nodes.TryExpr):
@@ -994,12 +971,12 @@ class HirLowerer:
         if isinstance(node, nodes.Subscript):
             container = self._require_value(node.value)
             index = self._require_value(node.index)
-            dst = self._alloc(node.position, GetItem)
+            dst = self._alloc(node.position)
             self._emit(GetItem(node.position, dst, container, index))
             return dst
         if isinstance(node, nodes.Attribute):
             receiver = self._require_value(node.value)
-            dst = self._alloc(node.position, GetAttr)
+            dst = self._alloc(node.position)
             self._emit(GetAttr(node.position, dst, receiver, node.attribute))
             return dst
         if isinstance(node, nodes.FunctionDef):
@@ -1010,14 +987,14 @@ class HirLowerer:
             start = None if node.start is None else self._require_value(node.start)
             stop = None if node.stop is None else self._require_value(node.stop)
             step = None if node.step is None else self._require_value(node.step)
-            dst = self._alloc(node.position, BuildSlice)
+            dst = self._alloc(node.position)
             self._emit(BuildSlice(node.position, dst, start, stop, step))
             return dst
         self._reject(node, type(node).__name__)
 
     def _lower_sequence(self, elements, instruction, position) -> int:
         values = tuple(self._require_value(element) for element in elements)
-        dst = self._alloc(position, instruction)
+        dst = self._alloc(position)
         self._emit(instruction(position, dst, values))
         return dst
 
@@ -1027,19 +1004,19 @@ class HirLowerer:
             if key is None:
                 self._reject(node, "dict unpacking")
             items.append((self._require_value(key), self._require_value(value)))
-        dst = self._alloc(node.position, BuildDict)
+        dst = self._alloc(node.position)
         self._emit(BuildDict(node.position, dst, tuple(items)))
         return dst
 
     def _lower_name(self, node: nodes.Name) -> int:
         binding = node.binding
         if binding is None or binding.is_global:
-            dst = self._alloc(node.position, LoadGlobal)
+            dst = self._alloc(node.position)
             self._emit(LoadGlobal(node.position, dst, node.id))
             return dst
         local = self._find_local(node.id)
         if local is not None:
-            dst = self._alloc(node.position, LoadLocal)
+            dst = self._alloc(node.position)
             self._emit(LoadLocal(node.position, dst, local.slot))
             return dst
         outer = self._find_outer(node.id)
@@ -1047,7 +1024,7 @@ class HirLowerer:
             self._reject(node, "closure over an unknown local")
         owner_index, outer_binding = outer
         depth = len(self._states) - 1 - owner_index
-        dst = self._alloc(node.position, LoadOuter)
+        dst = self._alloc(node.position)
         self._emit(LoadOuter(node.position, dst, depth, outer_binding.slot))
         return dst
 
@@ -1065,7 +1042,7 @@ class HirLowerer:
         # Inline both paths. A function or loop jump leaves exactly the regions
         # whose instruction ranges it exits, with no dynamic stack to repair.
         result = self._const(None, node.position)
-        error = self._alloc(node.position, TryRegion)
+        error = self._alloc(node.position)
         table = self._new_label("catches")
         end = self._new_label("endtry")
 
@@ -1149,12 +1126,12 @@ class HirLowerer:
         result = self._const(None, node.position)
         before = set(self.state.local_slots)
         iterable = self._require_value(node.iterator)
-        iterator = self._alloc(node.position, OpenIterator)
+        iterator = self._alloc(node.position)
         self._emit(OpenIterator(node.position, iterator, iterable))
         start = self._new_label("for")
         end = self._new_label("endfor")
         self._emit(Label(node.position, start))
-        value = self._alloc(node.position, IteratorNext)
+        value = self._alloc(node.position)
         self._emit(IteratorNext(node.position, value, iterator, end))
         self._push_scope()
         try:
@@ -1223,16 +1200,9 @@ class HirLowerer:
             self._pop_scope()
 
     def _lower_statements(self, statements: Iterable[nodes.ASTNode]) -> int | None:
-        # Earlier arguments, loop state, pending exceptions and join results
-        # belong to the enclosing expression. Never release them from a child.
-        state = self.state
-        mark = len(state.temporaries)
-        last: int | None = None
+        last = None
         for stmt in statements:
-            state.release_since(mark)
             last = self._lower_stmt(stmt)
-        # The caller still needs the final expression, e.g. for a branch MOVE.
-        state.release_since(mark, keep=last)
         return last
 
     def _lower_call(self, node: nodes.Call) -> int:
@@ -1247,7 +1217,7 @@ class HirLowerer:
             if "reverse" in args and "key" not in args:
                 args["key"] = self._const(None, node.position)
             ordered = tuple(args[name] for name in ("items", "key", "reverse") if name in args)
-            dst = self._alloc(node.position, Call)
+            dst = self._alloc(node.position)
             self._emit(Call(node.position, dst, callee, ordered))
             return dst
         positional: list[int] = []
@@ -1265,7 +1235,7 @@ class HirLowerer:
             if arg.kind != nodes.ArgumentKind.DEFAULT:
                 self._reject(arg, "variadic call arguments")
             positional.append(self._require_value(arg.value))
-        dst = self._alloc(node.position, Call)
+        dst = self._alloc(node.position)
         self._emit(
             Call(
                 node.position,
@@ -1292,8 +1262,10 @@ class HirLowerer:
         self.state.scopes.pop()
 
     def _declare_local(self, name: str, *, mutable: bool, position: SourcePosition) -> int:
-        slot = self._alloc(position, binding=name)
-        self.state.scopes[-1][name] = _ScopeName(slot=slot, mutable=mutable)
+        slot = self._alloc(position)
+        self.state.scopes[-1][name] = _ScopeName(
+            slot=slot, ordinal=len(self.state.local_slots), mutable=mutable
+        )
         self.state.local_slots.add(slot)
         return slot
 
@@ -1309,48 +1281,25 @@ class HirLowerer:
             for scope in reversed(self._states[state_index].scopes):
                 found = scope.get(name)
                 if found is not None:
+                    depth = len(self._states) - 1 - state_index
+                    self.state.captures.add((depth, found.slot, found.ordinal))
                     return state_index, found
         return None
 
-    def _alloc(
-        self,
-        position: SourcePosition,
-        reason: type[Instruction] | None = None,
-        *,
-        binding: str | None = None,
-    ) -> int:
-        state = self.state
-        state.requests += 1
-        # Bindings (including captured cells and consecutive unpack targets)
-        # always get fresh slots. A temporary can never become a named slot.
-        reusable = self._reuse_temporaries and binding is None
-        if reusable and state.free_temporaries:
-            reg = state.free_temporaries.pop()
-            state.temporaries.append(reg)
-            return reg
-        reg = state.max_reg
-        if binding is not None:
-            purpose = f"binding '{binding}'"
-        else:
-            purpose = reason.__name__ if reason is not None else "temporary"
-        if reg >= _MAX_REGISTERS:
-            named = len(state.local_slots)
+    def _alloc(self, position: SourcePosition) -> int:
+        # Dynamic IDs are virtual. Only the typed path still assigns one
+        # fixed-type physical slot per ID at this stage.
+        reg = self.state.max_reg
+        if self._register_limit is not None and reg >= self._register_limit:
             self._reject_position(
                 position,
-                f"HIR register limit ({_MAX_REGISTERS}) exceeded in '{state.name}': "
-                f"request #{state.requests} for {purpose} needs slot R{reg}; "
-                f"allocated peak {state.max_reg} (named incl. parameters={named}, "
-                f"temporaries={state.max_reg - named}), before bytecode workspace",
+                f"Typed HIR register limit ({self._register_limit}) exceeded in '{self.state.name}'.",
             )
-        if reusable:
-            state.temporaries.append(reg)
-        state.max_reg += 1
-        state.peak_position = position
-        state.peak_reason = purpose
+        self.state.max_reg += 1
         return reg
 
     def _const(self, value: object, position: SourcePosition) -> int:
-        dst = self._alloc(position, LoadConst)
+        dst = self._alloc(position)
         self._emit(LoadConst(position, dst, value))
         return dst
 
