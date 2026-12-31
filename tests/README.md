@@ -27,6 +27,19 @@ uv run pytest tests/ -k "collections" # 按名字筛选
 耗时的端到端测试标记为 `pytest.mark.slow`，默认运行与 CI 快速任务会跳过；
 CI 有独立的 `Slow tests` job。新增超过约 5 秒的测试时使用该标记。
 
+## 源码库身份与动态 VM 基线
+
+从仓库根目录运行。Rust CI 在构建 release CLI 后复验。缺少该程序时，依赖它的用例会跳过。
+
+```bash
+cargo build --manifest-path rust/Cargo.toml --locked --release --bin oort-vm
+uv run --frozen python -m pytest -v tests/unit/backend/test_source_stdlib_identity.py tests/unit/backend/test_dynamic_vm_baseline.py
+```
+
+- [源码库身份试验](../docs/design/25-stdlib-layers.md#s0-链接试验)只在编译后的模块和导入边替换 ID。覆盖模块 ID 冲突、函数重名和两种链接路径。
+- [动态 VM 基线](../docs/design/26-dynamic-vm.md#自动回归怎样判定结果)将手写语义预期与 Rust 当前限制分开记录。
+  新增支持时去掉对应的 `rejection`，保留原始输出预期。拒绝地点或失败前副作用改变时先确认原因，勿批量重录。
+
 ## VM 差分模糊测试
 
 从仓库根目录构建 Rust CLI。下面先复现 CI，再单独扩大切片和列表写入的样本量。

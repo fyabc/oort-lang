@@ -40,6 +40,8 @@
 | [24-vm-execution.md](24-vm-execution.md) | VM 执行模型与数据表示，调用栈、闭包、函数查找与寄存器布局 |
 | [25-stdlib-layers.md](25-stdlib-layers.md) | 标准库的实现分层与静态试验，宿主原语、源码库与跨方言调用 |
 | [26-dynamic-vm.md](26-dynamic-vm.md) | Rust 动态 VM 的能力与接管条件，指令缺口、复现样例和副作用 |
+| [27-stdlib-scope.md](27-stdlib-scope.md) | 标准库收录与方言边界的跨语言调研，七种语言的维护、导入与类型保证 |
+| [28-builtin-methods.md](28-builtin-methods.md) | 内置类型的方法从哪里来，九种语言的成员、扩展和模块函数，以及 Oort 同名冲突复核 |
 
 ## 使用注意
 

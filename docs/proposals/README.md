@@ -62,7 +62,9 @@
 | [0038](0038-file-metadata.md) | 文件元数据与只读 FileInfo | Implemented |
 | [0039](0039-caller-location.md) | 调用者源码位置与位置值 | Draft（暂缓） |
 | [0040](0040-package-management.md) | 工程依赖、包管理与源码分发 | Draft（暂缓实现） |
-| [0041](0041-source-stdlib.md) | 用 Oort 源码提供标准库模块 | Draft |
+| [0041](0041-source-stdlib.md) | 用 Oort 源码提供标准库模块 | Proposed |
+| [0042](0042-stdlib-scope.md) | 标准库范围、组织与演进原则 | Draft |
+| [0043](0043-builtin-methods.md) | 内置类型成员与标准库扩展方法 | Draft |
 
 ## 流程
 
@@ -130,6 +132,10 @@
 | 2026-12-30 | `std/io` 增加只读文件快照，查询失败复用保护调用。空路径与内嵌 NUL 统一报告 `io.invalid_path` | [OP 0038](0038-file-metadata.md)（Accepted） |
 | 2026-12-31 | Oort 管理代码依赖、模块身份和通用分发机制。应用库自行定义作品结构、数据格式和启用规则。清单与命令仍待评审 | [OP 0040](0040-package-management.md)（Draft） |
 | 2026-12-31 | 提议按标准库路径分发静态 Oort 源码，供两种方言导入。首个接口、模块身份和产物依赖仍待评审 | [OP 0041](0041-source-stdlib.md)（Draft） |
+| 2026-12-31 | 提交源码库首版范围评审。随工具链交付资源，区分模块来源和函数绑定，先验证静态链接与动态源码调用 | [OP 0041](0041-source-stdlib.md)（Proposed） |
+| 2026-12-31 | 源码模块机制与具体 API 分开评审。整数舍入保留为测试样例，不登记 `std/integer` | [OP 0041](0041-source-stdlib.md)（Proposed） |
+| 2026-12-31 | 提议两种方言共用标准库目录，按导出评审可用性。保留现有模块，先评估静态字符串搜索和前后缀判断 | [OP 0042](0042-stdlib-scope.md)（Draft） |
+| 2026-12-31 | 收录和调用形式分开评审。提议三个 String 方法默认可见，保留 object 用户扩展优先级和模块入口，暂不开放 core 模块导入 | [OP 0042](0042-stdlib-scope.md)、[OP 0043](0043-builtin-methods.md)（Draft） |
 
 ## 设计原则（所有提案必须满足）
 

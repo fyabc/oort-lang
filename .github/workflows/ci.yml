@@ -104,6 +104,12 @@ jobs:
       - name: Compare Rust and Python VMs
         run: uv run --frozen python scripts/rust_vm_check.py --diff-only
 
+      - name: Check source library identity and dynamic VM capabilities
+        run: |
+          uv run --frozen python -m pytest -v \
+            tests/unit/backend/test_source_stdlib_identity.py \
+            tests/unit/backend/test_dynamic_vm_baseline.py
+
       - name: Audit roots on compiled VM programs
         run: |
           uv run --frozen python scripts/check_vm_roots.py

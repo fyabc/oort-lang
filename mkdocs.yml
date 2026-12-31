@@ -118,6 +118,8 @@ nav:
       - OP 0039 调用者源码位置与位置值: proposals/0039-caller-location.md
       - OP 0040 工程依赖、包管理与源码分发: proposals/0040-package-management.md
       - OP 0041 用 Oort 源码提供标准库模块: proposals/0041-source-stdlib.md
+      - OP 0042 标准库范围、组织与演进原则: proposals/0042-stdlib-scope.md
+      - OP 0043 内置类型成员与标准库扩展方法: proposals/0043-builtin-methods.md
   - 设计:
       - 设计索引: design/00-INDEX.md
       - 运行时值表示: design/01-runtime-value-representation.md
@@ -146,6 +148,8 @@ nav:
       - VM 执行模型与数据表示: design/24-vm-execution.md
       - 标准库的实现分层与静态试验: design/25-stdlib-layers.md
       - Rust 动态 VM 的能力与接管条件: design/26-dynamic-vm.md
+      - 标准库收录与方言边界的跨语言调研: design/27-stdlib-scope.md
+      - 内置类型的方法从哪里来: design/28-builtin-methods.md
   - 实现:
       - 实现笔记: implementation/index.md
       - 从源码到 Rust VM: implementation/11-execution-map.md

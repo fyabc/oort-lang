@@ -1,0 +1,143 @@
+# 内置类型的方法从哪里来
+
+**2026-12-31**　[OP 0043](../proposals/0043-builtin-methods.md) 的调研与实验。现行规则见
+[扩展方法](../spec/10-extensions.md)、[标准库](../spec/08-stdlib.md)和[静态方言](../spec/11-core-probe.md)。
+
+## 给 String 加一个方法，旧程序会怎样
+
+```oort
+#lang oort-object
+import "std/string"
+
+def String.startswith(prefix) { false }
+
+print("Oort".startswith("Oo"))
+print(string.startswith("Oort", "Oo"))
+```
+
+今天这段程序依次打印 `false` 和 `true`。假设工具链升级时把标准库的 `startswith` 放进 `String` 的成员表，
+根据现行成员优先规则，第一行也会打印 `true`。程序没有改动，调用目标已经变了。
+这个风险也适用于给列表增加 `append`，以及给字典增加 `get`。
+
+要说明一种方法的行为，需要回答四个问题。谁定义它？什么时候能看到它？同名时选择谁？读取方法后再调用，接收者和目标会不会变化？
+下面先比较其他语言，再用现有 Oort 程序检查各方案的代价。
+
+## 其他语言怎样安排内置类型
+
+### 方法和模块都是标准库可以提供的接口
+
+| 体系 | 可以怎样调用 | 查找和绑定 | 对 Oort 的启发 |
+| --- | --- | --- | --- |
+| Python | [`s.startswith(prefix)`](https://docs.python.org/3/library/stdtypes.html#str.startswith) | [内建方法](https://docs.python.org/3/reference/datamodel.html#built-in-methods)可以保存隐含的接收者，供以后调用 | 只改写紧跟括号的写法会遗漏 `val f = s.startswith`。Python 的多种前缀与范围参数不必一起引入 |
+| Rust | [`s.starts_with(pat)`](https://doc.rust-lang.org/std/primitive.str.html#method.starts_with) | [方法查找](https://doc.rust-lang.org/reference/expressions/method-call-expr.html)先构造候选接收者，逐个检查其固有方法和可见 trait 方法 | 接收者形式和查找顺序都会影响选择。不能把含自动借用、解引用的规则直接移植到 Oort |
+| Go | [`strings.HasPrefix(s, prefix)`](https://pkg.go.dev/strings#HasPrefix) | [方法声明](https://go.dev/ref/spec#Method_declarations)要求接收者基类型在同一包中定义。字符串工具可由普通包函数提供 | 模块名能明确指定实现。对已有调用、按名导入和函数值尤其有用 |
+| Lua | [`string.byte(s, i)` 和 `s:byte(i)`](https://www.lua.org/manual/5.4/manual.html#6.4) | 字符串元表指向库表。[冒号调用](https://www.lua.org/manual/5.4/manual.html#3.4.10)传入接收者并只计算它一次 | 两个入口可以共享实现。Lua 的冒号规则不能单独解释 Oort 读取绑定方法的行为 |
+
+### 扩展方法怎样进入作用域
+
+| 体系 | 选择规则 | 遇到同名时 | 对 Oort 的取舍 |
+| --- | --- | --- | --- |
+| Kotlin | [`CharSequence.startsWith`](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.text/starts-with.html) 属于 `kotlin.text`，[默认导入](https://kotlinlang.org/docs/packages.html#default-imports)使其通常可直接使用 | [扩展按接收者静态类型解析](https://kotlinlang.org/docs/extensions.html#extension-or-member-functions)，同名且实参兼容的成员优先 | 支持把常用能力放在标准库中并提供点调用。object 仍需依运行时类型和使用点环境查找 |
+| C# | [扩展成员](https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/classes-and-structs/extension-methods)可按作用域引入 | [调用规范](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/expressions)在一般调用没有适用方法时尝试扩展解析，考虑实参及命名空间层次 | Oort 允许先读取方法，届时没有实参。若按参数个数重选，直接调用和保存后调用就会分歧 |
+| Dart | [扩展方法](https://dart.dev/language/extension-methods)依赖静态类型，`dynamic` 接收者不能自动找到这类方法 | 可限制导入，或显式指定扩展 | Oort 已有 object 动态扩展。保留明确的模块调用可以消歧，无需先引入扩展限定语法 |
+| D | [统一函数调用语法](https://dlang.org/spec/function.html#pseudo-member)在成员不存在且首参匹配等条件下允许按方法调用自由函数 | 查找有作用域限制，例如局部嵌套函数不自动成为候选 | 自动扩展所有首参函数会放大导入的影响，尤其要考虑 Oort 的同名扩展和函数值 |
+| Nim | [方法调用语法](https://nim-lang.org/docs/manual.html#procedures-method-call-syntax)可把点号左侧作为过程的第一个参数，不限对象类型 | 过程调用规则承担解析工作 | 管线书写简洁。但 Oort 已有字段、绑定方法、扩展以及缺失属性处理，采用这种写法需要另行定义与每一层的交互 |
+
+默认可见的集合也需要兼容策略。[Rust 的 prelude](https://doc.rust-lang.org/std/prelude/index.html)刻意限制默认导入。
+[2021 版迁移指南](https://doc.rust-lang.org/edition-guide/rust-2021/prelude.html)展示了新增 trait 怎样让旧调用变得歧义，
+以及如何明确指定调用目标。即使不改动用户的导入语句，工具链升级也可能改变名字解析。
+因此 Oort 应把增加默认方法、把扩展升级为固有成员、给已有模块附加扩展视为三种需要分别评审的变更。
+
+## Oort 现状复核
+
+基线 `a1e88e7`，Windows x86-64、CPython 3.12。用全新编译会话执行，禁用缓存。
+下列结果只描述 Python 前端和相应 Python 执行器。没有给内置类打补丁，也没有验证拟议的新派发机制。
+
+### 先保存方法，稍后调用
+
+```oort
+#lang oort-object
+def String.tag() { "outer" }
+val f = "x".tag
+def use() {
+    def String.tag() { "inner" }
+    print(f())
+    print("x".tag())
+}
+use()
+```
+
+两个入口都依次输出 `outer`、`inner`。若把 `f` 只保存成字符串 `"tag"`，在 `use` 内重新查找，第一次调用就可能选错目标。
+
+### 接收者、实参和模块函数
+
+```oort
+#lang oort-object
+import "std/string"
+def String.startswith(prefix) { string.startswith(this, prefix) }
+def text() {
+    print("text")
+    "Oort"
+}
+def prefix() {
+    print("prefix")
+    "Oo"
+}
+print(text().startswith(prefix()))
+```
+
+两个入口都依次打印 `text`、`prefix`、`true`。去掉扩展后，读取属性失败，`prefix` 不执行。
+将实现写成 `this.startswith(prefix)` 则再次请求同一方法。标准库的默认方法应直接绑定原语，不能通过接收者递归查找自己。
+
+### 如何复查
+
+在空目录把每例分别保存为 `main.ort`。在仓库根目录将下面的路径替换为实际相对路径。
+静态拒绝例把首行换成 `#lang oort-core`，再增加 `-t tvm`。所有拒绝例都应以状态码 1 退出。
+
+```sh
+uv run --frozen python -m oort_lang --plain --no-cache -t eval probe/main.ort
+uv run --frozen python -m oort_lang --plain --no-cache -t vm probe/main.ort
+```
+
+第一组为十个 object 单文件样例，每个用 eval 和 vm 验证。前三类基础能力还在 core 的 eval、vm、tvm 中各自检查。
+
+| 独立样例 | object 当前结果 | core 当前结果 |
+| --- | --- | --- |
+| `val s = "Oort"` 后调用 `s.startswith("Oo")` | `OortAttributeError` | `UnsupportedSyntax`，不支持该属性 |
+| 导入 `std/string` 后打印 `string.startswith("Oort", "Oo")` | `true` | `TypeCheckError`，模块对该方言不可用 |
+| 定义 `def String.startswith(prefix) { false }` 后用点调用 | `false` | `UnsupportedSyntax`，拒绝扩展声明 |
+| 上述自定义方法与模块函数并用 | `false`、`true` | 未测 |
+| 扩展转调模块函数，保存 `val f = s.startswith`，再传 `"Oo"` 和 `"oo"` | `true`、`false` | 未测 |
+| `def List.length() { 99 }` 后打印 `[1, 2].length()` | `2`，成员优先 | 未测 |
+| 先保存 `tag` 再进入同名扩展作用域 | `outer`、`inner` | 未测 |
+| 有副作用的接收者和参数 | `text`、`prefix`、`true` | 未测 |
+| 仅声明零参 `String.startswith`，调用时传一个参数 | `OortTypeError`，不尝试其他目标 | 未测 |
+| 未定义该方法，实参会打印 `arg` | `OortAttributeError`，无输出 | 未测 |
+
+第二组验证导入。在同目录放置 `a.ort` 和 `b.ort`。两者都定义 `def helper() { 42 }` 和
+`def String.startswith(prefix) { false }`，只把 `b.ort` 中的 `false` 换成 `true`。
+每个入口在下表的准备语句之后执行 `print("Oort".startswith("Oo"))`。每次单独运行。
+
+| 准备语句 | object 的 eval 与 vm 实测 |
+| --- | --- |
+| `from "./a" import helper` | `false`，按名导入会激活顶层扩展 |
+| 以两个别名导入 `"./a"` | `false`，同一来源只算一次 |
+| 分别导入 `"./a"` 和 `"./b"` | 使用点报扩展歧义 |
+| 同时导入两者，并在本地定义返回 `"local"` 的同名扩展 | `local` |
+| 同时导入 `"std/string"` 和 `"./a"` | `false`，当前标准模块不注入同名扩展 |
+
+共复核 39 次运行，包括预期拒绝。新增默认方法前，需特别保留两类证据。类成员会压过扩展，向已有模块添加顶层扩展也可能使只导入其他函数的程序产生歧义。
+
+## 哪个方案最适合现有程序
+
+| 方案 | 无导入点调用 | 旧扩展的调用目标 | 绑定方法与实现代价 |
+| --- | --- | --- | --- |
+| 只保留模块函数 | 不提供 | 不变 | 已有实现，无法满足点调用需求 |
+| 直接加固有成员 | 可以 | 同名用户扩展被遮蔽 | 可沿用成员绑定，但旧程序可能静默改变 |
+| 给 `std/string` 增加普通顶层扩展 | 需要导入 | 本地优先，其他导入可能歧义 | 实现接近现有机制，按名导入会连带激活 |
+| 把普通函数都纳入点调用 | 取决于函数可见性 | 须重新定义词法查找与属性冲突 | 需要解决读取方法、缺失钩子和重载规则 |
+| 独立登记少量默认标准扩展 | 可以 | 用户扩展和已有歧义都保留 | 增加一次最终候选查找，需补静态绑定、版本和工具支持 |
+
+建议最后一种，首批只试精确的内置 String 值。代价是方法来源可能被局部扩展改变，且原先缺失的属性变为可用。
+若无法让静态检查、擦除执行和 typed 执行选中同一目标，或旧扩展的冲突测试失败，就保留模块形式并暂停公开。
+详见 [OP 0043](../proposals/0043-builtin-methods.md)。
