@@ -1,5 +1,6 @@
 """S1b: exercise the standard path with an isolated resource registration."""
 
+import sys
 from dataclasses import replace
 
 import pytest
@@ -12,19 +13,14 @@ from oort_lang.bytecode import (
     write_linked_bundle,
     write_typed_artifact,
 )
+from oort_lang.bytecode.typed_cache import TypedArtifactCache
 from oort_lang.driver.compiler import CompilerError
 from oort_lang.runtime.stdlib import STANDARD_MODULES
 from oort_lang.source.module_name import SourceModule
 from scripts.rust_vm_check import DEFAULT_RUST_BIN, _frontend, python_program_stdout, rust_stdout
 from tests.helpers import get_compiler
+from tests.integration.source_sample import RATIO
 
-RATIO = SourceModule(
-    "std/integer",
-    "tests",
-    "assets/ratio.ort",
-    ("oort-core", "oort-object"),
-    (("round_div_even", "(Int, Int) -> Option[Int]"),),
-)
 BOTH = pytest.mark.parametrize(
     ("dialect", "target"),
     [("core", "eval"), ("core", "vm"), ("core", "tvm"), ("object", "eval"), ("object", "vm")],
@@ -205,3 +201,116 @@ def test_invalid_source(collision, monkeypatch, source, message, run_source, cap
     assert message in caplog.text
     assert "std/integer" in caplog.text
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("target", ["eval", "vm"])
+@pytest.mark.parametrize("via", [None, "object", "core"])
+@pytest.mark.parametrize("problem", ["missing", "unknown", "bad_export", "bad_body"])
+def test_preflight_before_any_initializer(
+    registered, tmp_path, monkeypatch, target, via, problem, caplog, capsys
+):
+    if problem == "unknown":
+        monkeypatch.delitem(STANDARD_MODULES, registered.name)
+    elif problem == "missing":
+        module = replace(registered, resource="assets/missing.ort")
+        monkeypatch.setitem(STANDARD_MODULES, module.name, module)
+    elif problem == "bad_body":
+        monkeypatch.setattr(SourceModule, "read_source", lambda self: LIBRARY.replace("20", "true"))
+    dependency = (
+        'from "std/integer" import absent' if problem == "bad_export" else 'import "std/integer"'
+    )
+    if via:
+        (tmp_path / "second.ort").write_text(f"#lang oort-{via}\n{dependency}\n", encoding="utf-8")
+        dependency = 'import "./second"'
+    (tmp_path / "first.ort").write_text('#lang oort-object\nprint("leaked")\n', encoding="utf-8")
+    entry = tmp_path / "main.ort"
+    entry.write_text(
+        f'#lang oort-object\nimport "./first"\n{dependency}\nprint("entry")\n', encoding="utf-8"
+    )
+    with pytest.raises(CompilerError):
+        get_compiler(f"NOT_EXIST -t {target}").run_file(entry)
+    assert capsys.readouterr().out == ""
+    assert "std/integer" in caplog.text
+    assert ("second.ort:2:1" if via else "main.ort:3:1") in caplog.text
+    if problem == "bad_body":
+        assert "std/integer:2:" in caplog.text
+
+
+@pytest.mark.parametrize("target", ["eval", "vm"])
+@pytest.mark.parametrize(
+    ("backend", "module", "label"),
+    [("rust", "_oort_boundary", "Rust"), ("python", "oort_lang.bytecode.typed_vm", "Python")],
+)
+def test_preflight_missing_backend(
+    collision, target, monkeypatch, backend, module, label, caplog, capsys
+):
+    entry, _ = collision
+    (entry.parent / "first.ort").write_text(
+        '#lang oort-object\nprint("leaked")\n', encoding="utf-8"
+    )
+    entry.write_text(
+        '#lang oort-object\nimport "./first"\nimport "std/integer"\n', encoding="utf-8"
+    )
+    monkeypatch.setenv("OORT_CORE_VM", backend)
+    monkeypatch.setitem(sys.modules, module, None)
+    with pytest.raises(CompilerError):
+        get_compiler(f"NOT_EXIST -t {target}").run_file(entry)
+    assert capsys.readouterr().out == ""
+    assert f"Cannot load {label} core VM" in caplog.text
+
+
+@pytest.mark.parametrize("target", ["eval", "vm"])
+def test_preflight_preserves_initialization_order(collision, target, run_file):
+    entry, reads = collision
+    (entry.parent / "first.ort").write_text('#lang oort-object\nprint("first")\n', encoding="utf-8")
+    (entry.parent / "second.ort").write_text(
+        '#lang oort-object\nfrom "std/integer" import value\nimport "./first"\nprint(value())\n',
+        encoding="utf-8",
+    )
+    (entry.parent / "third.ort").write_text(
+        '#lang oort-core\nimport "std/integer"\nprint("core")\n', encoding="utf-8"
+    )
+    entry.write_text(
+        '#lang oort-object\nimport "./first"\nimport "./second"\nimport "./third"\n'
+        'import "std/integer"\nprint("last")\n',
+        encoding="utf-8",
+    )
+    assert run_file(entry, target).stdout == "first\n22\ncore\nlast\n"
+    assert reads == ["std/integer"]
+
+
+@pytest.mark.parametrize(
+    ("dialect", "target"), [("core", "tvm"), ("object", "eval"), ("object", "vm")]
+)
+def test_body_edit_relinks_with_warm_file_cache(collision, dialect, target, monkeypatch, capsys):
+    entry, _ = collision
+    wrapper = entry.parent / "wrapper.ort"
+    wrapper.write_text(
+        '#lang oort-core\nimport "std/integer"\ndef answer() -> Int { integer.value() }\n',
+        encoding="utf-8",
+    )
+    entry.write_text(
+        f'#lang oort-{dialect}\nfrom "./wrapper" import answer\nprint(answer())\n', encoding="utf-8"
+    )
+    compiler = get_compiler(["NOT_EXIST", "-t", target, "--cache-dir", str(entry.parent / "cache")])
+    hits = []
+    load = TypedArtifactCache.load
+
+    def record(cache, unit, dependencies):
+        artifact = load(cache, unit, dependencies)
+        if artifact is not None:
+            hits.append(unit.module_id)
+        return artifact
+
+    monkeypatch.setattr(TypedArtifactCache, "load", record)
+    sources = iter([LIBRARY, LIBRARY, LIBRARY.replace("20", "30")])
+    monkeypatch.setattr(SourceModule, "read_source", lambda self: next(sources))
+    for warm, expected in [(False, "22"), (True, "22"), (True, "32")]:
+        hits.clear()
+        before = compiler.ast_cache.hits
+        compiler.run_file(entry)
+        assert capsys.readouterr().out == f"{expected}\n"
+        assert (compiler.ast_cache.hits > before) == warm
+        assert ("wrapper" in hits) == warm
+        assert "std//integer" not in hits
+    assert not list(sources)

@@ -53,9 +53,15 @@ uv run --frozen python -m pytest -q tests/unit/runtime/test_builtin_method_looku
 - [S1a](../docs/design/25-stdlib-layers.md#s1a-普通文件回归)将 `tests/assets/ratio.ort` 作为普通文件导入。
   每条路径核对 64 个结果。测试会分别指定跨方言后端，同时检查错误位置和失败前的输出。
 - [S1b](../docs/design/25-stdlib-layers.md#s1b-来源解析与函数绑定)只在测试中登记包资源。交换同名文件和库的导入顺序，核对库内调用与别名，复验 Python 和 Rust 产物。
+- [S1c](../docs/design/25-stdlib-layers.md#s1c-检查与交付)用包资源复跑六条路径，核对实际后端、错误位置、冷缓存与热缓存、只改库函数体后的重新链接和初始化顺序。
+  Rust CLI 在仅含 bundle 的目录中运行。
 - [M0](../docs/design/28-builtin-methods.md#m0-方法查找回归)区分三个字符串方法的当前缺失行为和长期兼容要求。
   新方法交付时只调整获准开放的缺失预期，保留同名用户扩展、导入歧义、绑定值和求值顺序的回归。
 - [M1](../docs/design/28-builtin-methods.md#m1-验证-object-默认方法)在测试中启用 String 的 `startswith`，对照旧的扩展、模块函数和错误路径。
+
+在 `uv` 缓存已有构建和运行依赖后，运行 `uv run --frozen --offline python scripts/check_source_package.py`。
+CI 先构建并安装常规 wheel 来准备缓存。脚本在临时目录中从普通和测试用 sdist 分别重建 wheel，离线安装到独立环境，
+从空目录以隔离模式启动，在安装包设为只读时验证导入结果。测试登记只写入临时副本。
 
 ## VM 差分模糊测试
 

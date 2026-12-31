@@ -10,6 +10,7 @@ from enum import Enum, auto
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from ..ast import nodes
 from ..diagnostics.runtime_errors import OortImportError, OortRuntimeError
 from ..parser.dialect import DEFAULT_DIALECT_NAME
 from ..source.module_name import SourceModule, import_binding_name
@@ -18,7 +19,6 @@ from .stdlib import STANDARD_MODULES, StandardModule
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
-    from ..ast import nodes
     from ..source.source_position import SourcePosition
     from .environment import Environment
     from .objects import OortModule, OortObject
@@ -160,12 +160,17 @@ class ModuleLoader:
         search_paths: Sequence[Path] = (),
         load_standard: Callable[[StandardModule], OortModule] | None = None,
         compile_source: Callable[[SourceModule, SourcePosition], nodes.ModuleNode] | None = None,
-        execute_core_module: Callable[[nodes.ModuleNode, Environment, Path | SourceModule], None]
+        prepare_core_module: Callable[
+            [nodes.ModuleNode, Path | SourceModule], Callable[[Environment], None]
+        ]
         | None = None,
     ):
         self._compile_module = compile_module
         self._execute_module = execute_module
-        self._execute_core_module = execute_core_module
+        self._prepare_core_module = prepare_core_module
+        self._prepared: dict[Path | SourceModule, CompiledModule] = {}
+        self._initializers: dict[Path | SourceModule, Callable[[Environment], None]] = {}
+        self._resolved: dict[tuple[Path, str], Path | StandardModule | SourceModule] = {}
         self._make_environment = make_environment
         self._make_module = make_module
         self.entry_dir = entry_dir.resolve()
@@ -196,6 +201,8 @@ class ModuleLoader:
         )
         self._frames.append(frame)
         try:
+            if dialect_name == "oort-object":
+                self._preflight(ast, frame.directory)
             result = self._execute_module(ast, env)
         except BaseException:
             if key is not None:
@@ -207,6 +214,76 @@ class ModuleLoader:
             return result
         finally:
             self._frames.pop()
+            self._prepared.clear()
+            self._resolved.clear()
+            self._initializers.clear()
+
+    def _resolve(
+        self, spec: str, directory: Path, dialect: str, position: SourcePosition
+    ) -> Path | StandardModule | SourceModule:
+        if dialect == "oort-object" and (directory, spec) in self._resolved:
+            return self._resolved[directory, spec]
+        return resolve_module(
+            spec,
+            importer_dir=directory,
+            entry_dir=self.entry_dir,
+            search_paths=self.search_paths,
+            position=position,
+            dialect_name=dialect,
+        )
+
+    def _compile_dependency(
+        self, path: Path | SourceModule, spec: str, position: SourcePosition
+    ) -> CompiledModule:
+        if isinstance(path, SourceModule):
+            if self._compile_source is None:
+                raise OortImportError(f"No source library loader for {spec!r}.", position)
+            return CompiledModule(self._compile_source(path, position), path.definition)
+        compiled = self._compile_module(path)
+        if compiled is None:
+            raise OortImportError(
+                f"Failed to import module {spec!r}: compilation failed.", position
+            )
+        return compiled
+
+    def _preflight(self, ast: nodes.ModuleNode, directory: Path) -> None:
+        """Check all reachable object imports without running any module body."""
+        for stmt in ast.body.statements:
+            if not isinstance(stmt, (nodes.ImportStmt, nodes.ImportFromStmt)):
+                continue
+            spec, position = stmt.module_path, stmt.position
+            path = self._resolve(spec, directory, "oort-object", position)
+            self._resolved[directory, spec] = path
+            if isinstance(path, StandardModule):
+                continue
+            if isinstance(path, SourceModule):
+                if isinstance(stmt, nodes.ImportFromStmt):
+                    exports = dict(path.exports)
+                    missing = [name for name in stmt.names if name not in exports]
+                    if missing:
+                        names = ", ".join(repr(name) for name in missing)
+                        raise OortImportError(f"Module {spec!r} does not export {names}.", position)
+                if path.name in self._standard_cache:
+                    continue
+            elif path in self._records:
+                continue
+            # Mark before descending. The import stack diagnoses cycles on initialization.
+            if path in self._prepared:
+                continue
+            compiled = self._compile_dependency(path, spec, position)
+            self._prepared[path] = compiled
+            if isinstance(path, Path) and compiled.dialect_name == "oort-object":
+                self._preflight(compiled.ast, path.parent)
+                continue
+            # The typed linker checks all core dependencies transitively.
+            if self._prepare_core_module is None:
+                raise OortImportError(f"No core boundary for {spec!r}.", position)
+            self._initializers[path] = self._prepare_core_module(compiled.ast, path)
+
+    def _run_core(self, ast: nodes.ModuleNode, path: Path | SourceModule, env: Environment) -> None:
+        assert self._prepare_core_module is not None
+        initialize = self._initializers.pop(path, None) or self._prepare_core_module(ast, path)
+        initialize(env)
 
     def import_module(self, spec: str, position: SourcePosition) -> OortModule:
         """An error escaping initialization is never recoverable by the importer."""
@@ -221,24 +298,18 @@ class ModuleLoader:
         importer_frame = self._frames[-1] if self._frames else None
         importer_dir = importer_frame.directory if importer_frame else self.entry_dir
         importer_dialect = importer_frame.dialect_name if importer_frame else DEFAULT_DIALECT_NAME
-        path = resolve_module(
-            spec,
-            importer_dir=importer_dir,
-            entry_dir=self.entry_dir,
-            search_paths=self.search_paths,
-            position=position,
-            dialect_name=importer_dialect,
-        )
+        path = self._resolve(spec, importer_dir, importer_dialect, position)
         if isinstance(path, SourceModule):
             if path.name not in self._standard_cache:
-                if self._compile_source is None:
-                    raise OortImportError(f"No source library loader for {spec!r}.", position)
-                ast = self._compile_source(path, position)
+                compiled = self._prepared.pop(path, None) or self._compile_dependency(
+                    path, spec, position
+                )
+                ast = compiled.ast
                 env = self._make_environment(path.name)
                 if importer_dialect == path.definition:
                     self._execute_module(ast, env)
-                elif importer_dialect == "oort-object" and self._execute_core_module is not None:
-                    self._execute_core_module(ast, env, path)
+                elif importer_dialect == "oort-object" and self._prepare_core_module is not None:
+                    self._run_core(ast, path, env)
                 else:
                     raise OortImportError(f"No core boundary for {spec!r}.", position)
                 self._standard_cache[path.name] = self._make_module(path.name, env)
@@ -296,20 +367,18 @@ class ModuleLoader:
         frame: ImportFrame,
     ) -> None:
         """Compile and execute a module body, or raise an import diagnostic."""
-        compiled = self._compile_module(record.path)
-        if compiled is None:
-            raise OortImportError(
-                f"Failed to import module {spec!r}: compilation failed.", position
-            )
+        compiled = self._prepared.pop(record.path, None) or self._compile_dependency(
+            record.path, spec, position
+        )
         if compiled.dialect_name != frame.dialect_name:
             if (
                 frame.dialect_name == "oort-object"
                 and compiled.dialect_name == "oort-core"
-                and self._execute_core_module is not None
+                and self._prepare_core_module is not None
             ):
                 # B1: object -> core is the supported boundary direction.
                 frame.dialect_name = compiled.dialect_name
-                self._execute_core_module(compiled.ast, record.env, record.path)
+                self._run_core(compiled.ast, record.path, record.env)
                 return
             raise OortImportError(
                 f"Cannot import a {compiled.dialect_name!r} module from an "

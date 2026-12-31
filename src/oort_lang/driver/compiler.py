@@ -47,6 +47,7 @@ from .arguments import resolve_cache_dir
 if TYPE_CHECKING:
     import argparse
     import os
+    from collections.abc import Callable
 
     from antlr4 import InputStream
 
@@ -487,14 +488,13 @@ class Compiler:
         result = self.compile_unit_details(input_info)
         return None if result is None else result.ast
 
-    def _execute_core_module(
+    def _prepare_core_module(
         self,
         interpreter: ASTInterpreter,
         ast: nodes.ModuleNode,
-        env: Environment,
         path: Path | SourceModule,
-    ) -> None:
-        from ..bytecode.typed_boundary import execute_core_module
+    ) -> Callable[[Environment], None]:
+        from ..bytecode.typed_boundary import prepare_core_module
         from ..hir.typed_link import load_typed_units
 
         units = load_typed_units(
@@ -506,7 +506,7 @@ class Compiler:
             allow_top_level=False,
             module_root=self._entry_dir,
         )
-        execute_core_module(env, interpreter, units, self._typed_cache())
+        return prepare_core_module(interpreter, units, self._typed_cache())
 
     def make_vm_module_loader(
         self,
@@ -535,7 +535,7 @@ class Compiler:
             compile_module=compile_module,
             execute_module=execute_module,
             compile_source=self._source_ast,
-            execute_core_module=partial(self._execute_core_module, interpreter),
+            prepare_core_module=partial(self._prepare_core_module, interpreter),
             make_environment=interpreter.create_module_env,
             make_module=interpreter.new_module,
             entry_dir=entry_dir,
@@ -556,7 +556,7 @@ class Compiler:
             compile_module=compile_module,
             execute_module=interpreter.run_module,
             compile_source=self._source_ast,
-            execute_core_module=partial(self._execute_core_module, interpreter),
+            prepare_core_module=partial(self._prepare_core_module, interpreter),
             make_environment=interpreter.create_module_env,
             make_module=interpreter.new_module,
             entry_dir=entry_dir,

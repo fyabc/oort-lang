@@ -377,7 +377,7 @@ def test_core_export_cannot_confer_capture_rights(compiler, tmp_path, monkeypatc
             return OortString("bad result")
         raise RuntimeError("lib.ort:2:18: error: integer division or modulo by zero")
 
-    monkeypatch.setattr(typed_boundary, "_rust_exports", lambda *args: {"f": export})
+    monkeypatch.setattr(typed_boundary, "_rust_loader", lambda: lambda *args: {"f": export})
     error = diagnostic(
         compiler, 'import "./lib"\nfrom "std/result" import attempt\nattempt do { lib.f() }'
     )

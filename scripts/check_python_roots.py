@@ -37,7 +37,7 @@ def advance(replace: Int, divisor: Int) -> Int {
 
 
 def exercise(extension, checkpoint, nested: bool) -> None:
-    from oort_lang.bytecode.typed_boundary import _rust_exports
+    from oort_lang.bytecode.typed_boundary import _boundary_types, _rust_exports
     from oort_lang.diagnostics.error_handler import CompilerErrorHandler
     from oort_lang.runtime.interpreter import ASTInterpreter
     from oort_lang.runtime.objects import OortDict, OortInt, OortList, OortSet, OortTuple
@@ -45,9 +45,10 @@ def exercise(extension, checkpoint, nested: bool) -> None:
     globals_source = NESTED_GLOBALS if nested else "val base = [7]\ndef ping() -> Int { base[0] }\n"
     program = build_linked_program(SOURCE + globals_source)
     runtime = ASTInterpreter(CompilerErrorHandler()).runtime
-    with runtime.activate(), patch.dict(sys.modules, _oort_boundary=extension):
-        exports = _rust_exports(program)
-        other = _rust_exports(program) if nested else None
+    with runtime.activate():
+        types = _boundary_types(program, {decl.origin: decl.origin for decl in program.adt_decls})
+        exports = _rust_exports(program, types, extension.load)
+        other = _rust_exports(program, types, extension.load) if nested else None
         box = exports["make"](())
         row = OortList([OortInt(2)])
         s = OortSet({OortInt(4)})

@@ -266,8 +266,11 @@ jobs:
       - name: Smoke test the installed standard library
         run: |
           cd "$RUNNER_TEMP"
-          output=$("$GITHUB_WORKSPACE/.smoke/bin/oort" -c $'import "math"\nimport "string"\nprint(math.floor(math.sqrt(10)))\nprint(string.upper("oort"))')
+          output=$("$GITHUB_WORKSPACE/.smoke/bin/oort" -c $'import "std/math"\nimport "std/string"\nprint(math.floor(math.sqrt(10)))\nprint(string.upper("oort"))')
           test "$output" = $'3\nOORT'
+
+      - name: Verify offline source library delivery
+        run: .smoke/bin/python scripts/check_source_package.py
 
       - name: Import the installed package
         run: .smoke/bin/python -c "import oort_lang; print(oort_lang.__version__)"

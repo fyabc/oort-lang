@@ -1,7 +1,10 @@
-"""S1a: use an ordinary core file, with no production stdlib registration."""
+"""Run the same contract through a core file and an isolated library registration."""
 
+import logging
 import shutil
+import subprocess
 import sys
+from dataclasses import replace
 from fractions import Fraction
 from importlib.util import find_spec
 from itertools import product
@@ -9,10 +12,14 @@ from typing import NamedTuple
 
 import pytest
 
+from oort_lang.bytecode import typed_boundary
 from oort_lang.driver.compiler import CompilerError
+from oort_lang.runtime.stdlib import STANDARD_MODULES
+from oort_lang.source.module_name import SourceModule
 from scripts.compile_obc import compile_file
-from scripts.rust_vm_check import DEFAULT_RUST_BIN, rust_stdout
+from scripts.rust_vm_check import DEFAULT_RUST_BIN
 from tests.helpers import TEST_ASSETS_DIR, get_compiler
+from tests.integration.source_sample import RATIO
 
 # Keep the seven Design 25 cases first. None is a deliberate test-only contract.
 EXAMPLES = [
@@ -44,12 +51,19 @@ def near_ties():
 
 
 CASES = [*EXAMPLES, *near_ties()]
-IMPORT = 'from "./ratio" import round_div_even\n'
+
+
+@pytest.fixture(params=["file", "resource"])
+def library(request, tmp_path, monkeypatch):
+    if request.param == "file":
+        shutil.copyfile(TEST_ASSETS_DIR / "ratio.ort", tmp_path / "ratio.ort")
+        return 'from "./ratio" import round_div_even\n'
+    monkeypatch.setitem(STANDARD_MODULES, RATIO.name, RATIO)
+    return 'from "std/integer" import round_div_even\n'
 
 
 @pytest.fixture
 def entry(tmp_path):
-    shutil.copyfile(TEST_ASSETS_DIR / "ratio.ort", tmp_path / "ratio.ort")
     return tmp_path / "main.ort"
 
 
@@ -77,9 +91,19 @@ def boundary(request, monkeypatch):
         # A native run must not pass by invoking the Python typed VM.
         monkeypatch.setitem(sys.modules, "oort_lang.bytecode.typed_vm", None)
     monkeypatch.setenv("OORT_CORE_VM", backend)
+    observed = set()
+    invoke = typed_boundary.TypedBoundaryFunction._invoke
+
+    def record(self, *args):
+        observed.add(type(self.callee).__name__)
+        return invoke(self, *args)
+
+    monkeypatch.setattr(typed_boundary.TypedBoundaryFunction, "_invoke", record)
+    yield
+    assert observed == {"_NativeExport" if backend == "rust" else "TypedCodeVM"}
 
 
-def write_program(entry, dialect):
+def write_program(entry, library, dialect):
     if dialect == "object":
         header = 'from "std/option" import Some, None\ndef show(n, d)'
     else:
@@ -93,7 +117,7 @@ def write_program(entry, dialect):
 """
     # A flat main with all calls exceeds the typed per-function register limit.
     result = " -> Unit" if dialect == "core" else ""
-    program = [f"#lang oort-{dialect}\n{IMPORT}{header}{body}"]
+    program = [f"#lang oort-{dialect}\n{library}{header}{body}"]
     calls = []
     for start in range(0, len(CASES), 16):
         name = f"batch_{start}"
@@ -113,22 +137,29 @@ def check_output(output):
 
 
 @pytest.mark.parametrize("target", ["eval", "vm"])
-def test_object_calls_core_file(entry, boundary, run_file, target):
-    write_program(entry, "object")
+def test_object_calls_core(entry, library, boundary, run_file, target):
+    write_program(entry, library, "object")
     check_output(run_file(entry, target).stdout)
 
 
-def test_python_typed_entry(entry, run_file):
-    write_program(entry, "core")
+def test_python_typed_entry(entry, library, run_file):
+    write_program(entry, library, "core")
     check_output(run_file(entry, "tvm").stdout)
 
 
 @pytest.mark.skipif(not DEFAULT_RUST_BIN.is_file(), reason="build release oort-vm first")
-def test_rust_typed_bundle(entry):
-    write_program(entry, "core")
+def test_rust_typed_bundle(entry, library):
+    write_program(entry, library, "core")
     bundle = entry.with_suffix(".obc")
     compile_file(entry, bundle, bundle=True)
-    check_output(rust_stdout(DEFAULT_RUST_BIN, bundle))
+    isolated = entry.parent / "standalone"
+    isolated.mkdir()
+    shutil.copyfile(bundle, isolated / bundle.name)
+    output = subprocess.check_output(
+        [DEFAULT_RUST_BIN.resolve(), bundle.name], cwd=isolated, text=True, timeout=120
+    )
+    assert list(isolated.iterdir()) == [isolated / bundle.name]
+    check_output(output)
 
 
 class BadCall(NamedTuple):
@@ -148,16 +179,16 @@ BAD_CALLS = [
 ]
 
 
-def bad_program(entry, dialect, args):
+def bad_program(entry, library, dialect, args):
     entry.write_text(
-        f'#lang oort-{dialect}\n{IMPORT}print("before")\nprint(round_div_even({args}))\n',
+        f'#lang oort-{dialect}\n{library}print("before")\nprint(round_div_even({args}))\n',
         encoding="utf-8",
     )
 
 
 @pytest.mark.parametrize("case", BAD_CALLS, ids=lambda c: c.args)
-def test_core_rejects_before_execution(entry, case, caplog, capsys):
-    bad_program(entry, "core", case.args)
+def test_core_rejects_before_execution(entry, library, case, caplog, capsys):
+    bad_program(entry, library, "core", case.args)
     with pytest.raises(SystemExit) as exc:
         get_compiler("NOT_EXIST -t tvm").run_file(entry)
     assert exc.value.code == 1
@@ -168,11 +199,28 @@ def test_core_rejects_before_execution(entry, case, caplog, capsys):
 
 @pytest.mark.parametrize("target", ["eval", "vm"])
 @pytest.mark.parametrize("case", BAD_CALLS, ids=lambda c: c.args)
-def test_object_rejects_at_call(entry, boundary, target, case, caplog, capsys):
-    bad_program(entry, "object", case.args)
+def test_object_rejects_at_call(entry, library, boundary, target, case, caplog, capsys):
+    bad_program(entry, library, "object", case.args)
     with pytest.raises(CompilerError):
         get_compiler(f"NOT_EXIST -t {target}").run_file(entry)
     assert capsys.readouterr().out == "before\n"
     assert "main.ort:4:7: error[OortTypeError]" in caplog.text
     assert "'round_div_even'" in caplog.text
     assert case.dynamic in caplog.text
+
+
+@pytest.mark.parametrize("target", ["eval", "vm"])
+def test_library_error_keeps_call_site(entry, boundary, target, caplog, monkeypatch):
+    broken = "#lang oort-core\ndef fail() -> Int { 1 // 0 }\n"
+    monkeypatch.setitem(
+        STANDARD_MODULES, RATIO.name, replace(RATIO, exports=(("fail", "() -> Int"),))
+    )
+    monkeypatch.setattr(SourceModule, "read_source", lambda self: broken)
+    entry.write_text(
+        '#lang oort-object\nfrom "std/integer" import fail\nprint(fail())\n', encoding="utf-8"
+    )
+    with caplog.at_level(logging.INFO), pytest.raises(CompilerError):
+        get_compiler(f"NOT_EXIST -t {target}").run_file(entry)
+    assert "std/integer:2:" in caplog.text
+    assert "main.ort:3:7" in caplog.text
+    assert "Called core function 'fail' here." in caplog.text

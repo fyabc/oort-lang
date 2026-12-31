@@ -13,6 +13,7 @@ import re
 import threading
 from collections import deque
 from collections.abc import Callable
+from functools import partial
 from importlib import import_module
 from typing import TYPE_CHECKING
 
@@ -258,9 +259,8 @@ def _core_error(program: TypedProgram, error: RuntimeError) -> OortRuntimeError:
     return OortRuntimeError(diagnostic, _BOUNDARY_POSITION)
 
 
-def _rust_exports(
-    program: TypedProgram, adt_types: dict[AdtType, OortType]
-) -> dict[str, _RustFunction] | None:
+def _rust_loader() -> Callable | None:
+    """Resolve the requested backend without running the module initializer."""
     backend = os.environ.get("OORT_CORE_VM", "auto")
     if backend == "python":
         return None
@@ -281,6 +281,15 @@ def _rust_exports(
             _BOUNDARY_POSITION,
         ) from exc
 
+    load = getattr(extension, "load", None)
+    if not callable(load):
+        raise OortHostError("Rust core VM has no load function.", _BOUNDARY_POSITION)
+    return load
+
+
+def _rust_exports(
+    program: TypedProgram, adt_types: dict[AdtType, OortType], load: Callable
+) -> dict[str, _RustFunction]:
     # Use the same nominal identity as B1, including module origin and type arguments.
     types: dict[AdtType, tuple[int, int, OortType]] = {}
     for i, proto in enumerate((*program.functions, program.main)):
@@ -289,7 +298,7 @@ def _rust_exports(
                 types[ty] = (i, slot, adt_types[ty])
     try:
         _native.drain()
-        functions = extension.load(encode_linked_bundle(program), list(types.values()))
+        functions = load(encode_linked_bundle(program), list(types.values()))
         return {name: _NativeExport(fn) for name, fn in functions.items()}
     except RuntimeError as exc:
         raise _core_error(program, exc) from exc
@@ -329,6 +338,8 @@ class TypedBoundaryFunction(OortNativeFunction):
             return self._invoke_core(arguments, position)
         except OortRuntimeError as error:
             error.catchable = None
+            if error.position is not None and error.position.filename != position.filename:
+                error.add_traceback(f"Called core function '{self.proto.name}' here.", position)
             raise
         except NativeTypeError as exc:
             raise OortTypeError(str(exc), position) from exc
@@ -355,30 +366,51 @@ class TypedBoundaryFunction(OortNativeFunction):
         return result if callable(self.callee) else copy_boundary_value(result, _BOUNDARY_POSITION)
 
 
-def execute_core_module(
-    env: Environment,
+def prepare_core_module(
     interpreter: ASTInterpreter,
     units: tuple[TypedUnit, ...],
     cache: TypedArtifactCache | None,
-) -> None:
-    """Initialize once, then publish only root functions after successful binding."""
-    with interpreter.runtime.activate():
-        program, exports = build_typed_program_exports(units, cache)
-        origins = {unit.module_id: str(unit.path) for unit in units}
-        origins[CORE_PRELUDE_ORIGIN] = CORE_PRELUDE_ORIGIN
-        adt_types = _boundary_types(program, origins)
-        native = _rust_exports(program, adt_types)
-        vm = None
-        if native is None:
+) -> Callable[[Environment], None]:
+    """Link now, but leave top-level effects in the original import order."""
+    program, exports = build_typed_program_exports(units, cache)
+    origins = {
+        unit.module_id: str(unit.path) if unit.path else unit.ast.position.filename
+        for unit in units
+    }
+    origins[CORE_PRELUDE_ORIGIN] = CORE_PRELUDE_ORIGIN
+    load = _rust_loader()
+    if load is None:
+        try:
             from .typed_vm import TypedCodeVM
+        except ImportError as exc:
+            raise OortHostError(f"Cannot load Python core VM ({exc}).", _BOUNDARY_POSITION) from exc
+        backend: TypedCodeVM | Callable = TypedCodeVM(interpreter)
+    else:
+        backend = load
+    return partial(_initialize_core, interpreter, program, exports, origins, backend)
 
-            vm = TypedCodeVM(interpreter)
-            vm.run(program, adt_types=adt_types)
+
+def _initialize_core(
+    interpreter: ASTInterpreter,
+    program: TypedProgram,
+    exports: tuple[str, ...],
+    origins: dict[str, str],
+    backend: TypedCodeVM | Callable,
+    env: Environment,
+) -> None:
+    """Publish only root functions after successful initialization."""
+    with interpreter.runtime.activate():
+        adt_types = _boundary_types(program, origins)
+        if callable(backend):
+            native = _rust_exports(program, adt_types, backend)
+        else:
+            backend.run(program, adt_types=adt_types)
+            native = None
         protos = {proto.name: proto for proto in program.functions}
         bindings = {}
         for name in exports:
             proto = protos.get(name)
-            callee = vm if native is None else native.get(name)
+            callee = backend if native is None else native.get(name)
             if proto is None or callee is None:
                 raise OortTypeError(
                     f"Core function export '{name}' is missing from the linked program.",
@@ -389,4 +421,4 @@ def execute_core_module(
             env.define(name, binding)
 
 
-__all__ = ["TypedBoundaryFunction", "execute_core_module"]
+__all__ = ["TypedBoundaryFunction", "prepare_core_module"]

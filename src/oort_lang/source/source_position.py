@@ -127,7 +127,8 @@ class SourcePosition(AbstractSourcePosition):
             if isinstance(token_stream, FileStream):
                 self._filename = token_stream.fileName
             else:
-                self._filename = "<string>"
+                name = getattr(token_stream, "name", None)
+                self._filename = name if name and name != "<empty>" else "<string>"
         return self._filename
 
     @property
