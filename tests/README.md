@@ -153,6 +153,7 @@ REPL 按层次测试，不依赖手动输入：
 | 迭代器协议/流式 for | `unit/runtime/test_iterators.py` |
 | 集合助手 | `unit/runtime/test_collection_builtins.py` |
 | `path` 模块 | `unit/runtime/test_path_module.py` |
+| `markdown` 与 `diff` 模块 | `unit/runtime/test_text_modules.py` |
 | `json` 模块 | `unit/runtime/test_json_module.py` |
 | `math` / `string` 模块 | `unit/runtime/test_math_string_modules.py` |
 | `std/` 导入、文件隔离与缓存 | `unit/runtime/test_native_modules.py`、`unit/runtime/test_module_resolution.py` |

@@ -55,6 +55,9 @@
   Windows 直接改名，POSIX 先用 `mkdir` 独占目标目录名，再以暂存目录替换本次预留的空目录。
   只把目标名冲突作为正常的 `false` 返回，源文件缺失或写入失败仍须上报。
 - `path_module.py` 通过 `pathlib` 分开处理字面路径和实际路径。目录边界按解析后的路径分量比较。
+- `markdown_module.py` 用 CONTEXT 模式延迟加载 `markdown_it`。只调用解析接口，递归复制标记和属性，
+  使调用方能用普通字典和列表处理正文。宿主解析器对象不会进入 Oort 程序。
+- `diff_module.py` 通过 HOST 模式调用 `difflib.unified_diff`，按保留换行符的行序列比较文本。
 - `json_module.py` 用 CONTEXT 模式保留调用位置。编码按当前祖先路径检查循环，逐层核对字典键。
   解码在构造字典前检查重复键，再验证层数、数值和字符串并包装到当前运行时。
 - `math_module.py`：常量与数学函数，HOST 模式，Bool/非数字被拒绝；

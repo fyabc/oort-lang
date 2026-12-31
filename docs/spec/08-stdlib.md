@@ -113,6 +113,39 @@ print(json.encode({: "items": data :}))  # {"items":[1,true,null]}
   `path` 为空字符串。可用 `try/catch` 或 `result.attempt` 处理。
   参数数量错误或传给 `decode` 的参数不是字符串会触发类型错误。
 
+## `markdown`
+
+`markdown.parse(text)` 接受一个字符串，按 CommonMark 加表格扩展解析，返回按原文排序的标记列表。
+原始 HTML 按普通文字处理。调用方输出 HTML 时仍需转义文字和属性值。
+
+```oort
+import "std/markdown"
+val 标记 = markdown.parse("# 例子")
+print(标记[0]["tag"], 标记[1]["children"][0]["content"])  # h1 例子
+```
+
+每个标记都是独立的字典。
+
+| 字段 | 含义 |
+| --- | --- |
+| `type`、`tag` | 解析器标记名和标签名，例如 `heading_open` 与 `h1` |
+| `nesting` | 开始为 1，结束为 -1，独立标记为 0 |
+| `block`、`hidden` | 是否块级、是否省略标签，例如紧凑列表中的段落 |
+| `attrs` | 字符串键值的属性字典 |
+| `content`、`info` | 文本内容和附加说明，缺省为空串 |
+| `children` | 子标记列表，例如行内文字和强调标记，缺省为空列表 |
+
+此接口首次调用时需要当前环境可导入 `markdown-it-py`，可用 `uv run --frozen --with markdown-it-py` 运行。
+仅导入模块不加载解析器。依赖缺失产生 `OperationError`，错误码为 `markdown.unavailable`。
+解析器报告值错误或超出递归深度时错误码为 `markdown.parse`。两者的 `operation` 均为 `markdown.parse`，`path` 为空串。
+
+## `diff`
+
+`diff.unified(old, new, source, target)` 按行比较两个字符串，后两个字符串指定旧版和新版的显示名称。
+相同返回空串，有差异时返回带三行上下文的统一差异文本。保留行尾空格和原有换行符，控制行以 LF 结尾。
+末行缺少换行符时不会补齐或插入提示。若要逐行显示，可在比较前自行补齐末行换行符。
+此函数不读写文件。`markdown.parse` 和 `diff.unified` 的参数类型或个数有误均触发类型错误。
+
 ## `io`
 
 ```oort
@@ -373,7 +406,7 @@ print(path.is_within(file, base))  # true
 
 ## 原生标准库模块
 
-- `import "std/errors"`、`import "std/io"`、`import "std/json"`、`import "std/math"`、`import "std/option"`、`import "std/os"`、`import "std/path"`、`import "std/result"`、`import "std/string"`、
+- `import "std/errors"`、`import "std/io"`、`import "std/json"`、`import "std/markdown"`、`import "std/diff"`、`import "std/math"`、`import "std/option"`、`import "std/os"`、`import "std/path"`、`import "std/result"`、`import "std/string"`、
   `from "std/math" import sqrt` 等工作方式与普通模块一致；模块对象只读，重复导入
   返回同一对象。
 - 标准库导入必须带 `std/`。裸名 `math` 仍能作为变量名，也可用于导入项目文件。

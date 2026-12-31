@@ -7,9 +7,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .diff_module import build_diff_module
 from .errors_module import build_errors_module
 from .io_module import build_io_module
 from .json_module import build_json_module
+from .markdown_module import build_markdown_module
 from .math_module import build_math_module
 from .os_module import build_os_module
 from .path_module import build_path_module
@@ -40,9 +42,11 @@ def _build_option_module(interpreter: ASTInterpreter, name: str) -> OortModule:
 STANDARD_MODULES = {
     module.name: module
     for module in (
+        StandardModule("std/diff", build_diff_module),
         StandardModule("std/errors", build_errors_module),
         StandardModule("std/io", build_io_module),
         StandardModule("std/json", build_json_module),
+        StandardModule("std/markdown", build_markdown_module),
         StandardModule("std/math", build_math_module),
         StandardModule("std/option", _build_option_module),
         StandardModule("std/os", build_os_module),
