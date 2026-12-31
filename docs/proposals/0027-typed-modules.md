@@ -69,6 +69,9 @@ artifact 至少记录：
 
 ### 5. ABI 与版本
 
+> [OP 0045](0045-overload-dispatch.md#模块标准库和兼容性)讨论未来如何区分公开函数组和具体分支。
+> 当前格式没有据此增加导出种类。同名条目不能由加载器临时拼成重载组。
+
 - kind=1 提升到 v13（artifact 带 module/export/import、构造器表与集合指令；
   v13 增加顶层绑定 `STORE_G`）；
 - 模块记录 ABI/version；loader 校验；

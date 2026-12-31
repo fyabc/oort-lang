@@ -132,6 +132,9 @@ ADT/match 与完整参数绑定）。`examples/08_core` 与 `examples/` 已全�
 再交付 `std/math` 的 `gcd`、`lcm`、`isqrt` 及示例。其他接口沿用[收录原则](proposals/0042-stdlib-scope.md)逐项评审。
 随后验证[字符串方法](proposals/0043-builtin-methods.md)的静态绑定和旧扩展兼容性，保留 object 的模块入口。
 
+[函数重载、泛型与多重分派](proposals/0045-overload-dispatch.md)已采纳逐函数标记与模块内封闭重载组的设计，暂不实现。
+先收集普通泛型、参数绑定和显式匹配无法妥善处理的用例，不影响首批整数函数和字符串方法的交付。
+
 [Rust 动态 VM](design/26-dynamic-vm.md)继续补齐基础语义。共享宿主原语另行验证，
 核对[实现分层](design/25-stdlib-layers.md)、[实例隔离与错误处理](design/21-shared-runtime.md)。
 

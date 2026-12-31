@@ -121,6 +121,7 @@ nav:
       - OP 0042 标准库范围、组织与演进原则: proposals/0042-stdlib-scope.md
       - OP 0043 内置类型成员与标准库扩展方法: proposals/0043-builtin-methods.md
       - OP 0044 混合实现的标准库模块与首批整数函数: proposals/0044-mixed-stdlib.md
+      - OP 0045 函数重载、泛型与多重分派: proposals/0045-overload-dispatch.md
   - 设计:
       - 设计索引: design/00-INDEX.md
       - 运行时值表示: design/01-runtime-value-representation.md
@@ -152,6 +153,7 @@ nav:
       - 标准库收录与方言边界的跨语言调研: design/27-stdlib-scope.md
       - 内置类型的方法从哪里来: design/28-builtin-methods.md
       - 一个标准库模块如何组合多种实现: design/29-mixed-stdlib.md
+      - 同一个函数名怎样选择实现: design/30-overload-dispatch.md
   - 实现:
       - 实现笔记: implementation/index.md
       - 从源码到 Rust VM: implementation/11-execution-map.md

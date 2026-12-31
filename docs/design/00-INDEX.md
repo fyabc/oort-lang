@@ -43,6 +43,7 @@
 | [27-stdlib-scope.md](27-stdlib-scope.md) | 标准库收录与方言边界的跨语言调研，七种语言的维护、导入与类型保证 |
 | [28-builtin-methods.md](28-builtin-methods.md) | 内置类型的方法从哪里来，九种语言的成员、扩展和模块函数，以及 Oort 同名冲突复核 |
 | [29-mixed-stdlib.md](29-mixed-stdlib.md) | 一个标准库模块如何组合多种实现，Python 双入口的演变、跨语言对照与三个整数函数的收录依据 |
+| [30-overload-dispatch.md](30-overload-dispatch.md) | 同一个函数名怎样选择实现，重载、泛型、分派与多分支声明的比较及 Oort 现状复核 |
 
 ## 使用注意
 

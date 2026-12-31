@@ -276,6 +276,10 @@ Oort 是模块级渐进类型：`oort-core` 静态、`oort-object` 动态。§2.
 
 ## 4. 方法重载
 
+> 本节保留早期设想。联合标注和 `Any -> Any` 边界没有按此方案实现。普通顶层函数的重载另见
+> [Design 30](30-overload-dispatch.md) 与 [OP 0045](../proposals/0045-overload-dispatch.md)。动态调用也可以按实际类型选择分支，
+> 下表所说的困难在于擦除后缺少静态决议所用的信息。成员和扩展的查找仍按 [OP 0043](../proposals/0043-builtin-methods.md) 单独处理。
+
 ### 4.1 设计决策：联合类型 + 模式匹配
 
 **不采用传统的签名重载（Overloading），而是采用联合类型 + 模式匹配**。

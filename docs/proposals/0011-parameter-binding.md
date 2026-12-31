@@ -344,7 +344,7 @@ connect("example.com", retries = 1, block = do { print("connected") })
 4. **`&block` 只接受尾随块**：更简单，但 Ruby/Kotlin/Swift 都允许显式/命名
    传递；调研后选择允许 `block = ...`，尾随块作为语法糖。
 5. **按关键字重载函数**：引入重载分辨率会与动态绑定、默认值和方言隔离冲突；
-   本提案只做绑定，不做重载。
+   本提案只做绑定，不做重载。[OP 0045](0045-overload-dispatch.md#两种方言怎样调用)也排除按关键字、默认值和试调用选择分支。
 
 ## 实现计划
 
