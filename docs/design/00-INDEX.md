@@ -38,6 +38,8 @@
 | [22-gc-roots-safepoints.md](22-gc-roots-safepoints.md) | GC 根与安全点、共享堆实验、回收暂停与真实执行路径的检查 |
 | [23-dialect-interop.md](23-dialect-interop.md) | 动静方言互操作与类型安全，列表共享、读写检查、别名冲突与枚举身份 |
 | [24-vm-execution.md](24-vm-execution.md) | VM 执行模型与数据表示，调用栈、闭包、函数查找与寄存器布局 |
+| [25-stdlib-layers.md](25-stdlib-layers.md) | 标准库的实现分层与静态试验，宿主原语、源码库与跨方言调用 |
+| [26-dynamic-vm.md](26-dynamic-vm.md) | Rust 动态 VM 的能力与接管条件，指令缺口、复现样例和副作用 |
 
 ## 使用注意
 

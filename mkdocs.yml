@@ -117,6 +117,7 @@ nav:
       - OP 0038 文件元数据与只读 FileInfo: proposals/0038-file-metadata.md
       - OP 0039 调用者源码位置与位置值: proposals/0039-caller-location.md
       - OP 0040 工程依赖、包管理与源码分发: proposals/0040-package-management.md
+      - OP 0041 用 Oort 源码提供标准库模块: proposals/0041-source-stdlib.md
   - 设计:
       - 设计索引: design/00-INDEX.md
       - 运行时值表示: design/01-runtime-value-representation.md
@@ -143,6 +144,8 @@ nav:
       - GC 根枚举与安全点: design/22-gc-roots-safepoints.md
       - 动静方言互操作与类型安全: design/23-dialect-interop.md
       - VM 执行模型与数据表示: design/24-vm-execution.md
+      - 标准库的实现分层与静态试验: design/25-stdlib-layers.md
+      - Rust 动态 VM 的能力与接管条件: design/26-dynamic-vm.md
   - 实现:
       - 实现笔记: implementation/index.md
       - 从源码到 Rust VM: implementation/11-execution-map.md

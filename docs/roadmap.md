@@ -125,10 +125,15 @@ ADT/match 与完整参数绑定）。`examples/08_core` 与 `examples/` 已全�
 共用的接收者绑定、声明式词表和受限入口展开。独立 DSL 方言按需评估。
 `oort-systems` 依赖内存模型与 ABI，`oort-meta` 依赖稳定的 AST、类型表示与模块边界。
 
-### 阶段 5：静态后端与 Rust 迁移（远期）
+### 阶段 5：标准库、共享运行时与 Rust 执行器
 
-typed IR、静态模块单态化、GC/ARC 选择，以及关键路径的 Rust 重写；分阶段目标
-与门禁见下文「性能路线图」。
+近期先验证两件事。用一个无状态的静态函数检查[源码标准库](proposals/0041-source-stdlib.md)能否由两种方言共同使用，
+同时盘点 [Rust 动态 VM](design/26-dynamic-vm.md) 对真实程序的支持范围。再让两个执行器试用同一项宿主原语，
+核对[实现分层](design/25-stdlib-layers.md)、[实例隔离与错误处理](design/21-shared-runtime.md)。
+
+两条路径可以并行开发，默认切换分开评审。先满足 [Rust typed 接管条件](design/20-typed-vm-retirement.md)，
+再验证动态执行器的模块、对象、混合调用、交互会话和分发。保留独立预期与可选对照，另行评估旧执行器退役。
+本阶段不改变默认入口。性能与内存目标单独验证。
 
 ## 性能路线图（2026-11）
 

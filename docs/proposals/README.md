@@ -62,6 +62,7 @@
 | [0038](0038-file-metadata.md) | 文件元数据与只读 FileInfo | Implemented |
 | [0039](0039-caller-location.md) | 调用者源码位置与位置值 | Draft（暂缓） |
 | [0040](0040-package-management.md) | 工程依赖、包管理与源码分发 | Draft（暂缓实现） |
+| [0041](0041-source-stdlib.md) | 用 Oort 源码提供标准库模块 | Draft |
 
 ## 流程
 
@@ -128,6 +129,7 @@
 | 2026-12-30 | 标准库统一使用 `std/`，旧裸名恢复文件查找。调整 [OP 0006](0006-modules-and-imports.md)、[OP 0012](0012-standard-library.md) 和 [OP 0015](0015-minimal-io-and-process.md) 的导入规则 | [OP 0037](0037-stdlib-namespace.md)（Implemented） |
 | 2026-12-30 | `std/io` 增加只读文件快照，查询失败复用保护调用。空路径与内嵌 NUL 统一报告 `io.invalid_path` | [OP 0038](0038-file-metadata.md)（Accepted） |
 | 2026-12-31 | Oort 管理代码依赖、模块身份和通用分发机制。应用库自行定义作品结构、数据格式和启用规则。清单与命令仍待评审 | [OP 0040](0040-package-management.md)（Draft） |
+| 2026-12-31 | 提议按标准库路径分发静态 Oort 源码，供两种方言导入。首个接口、模块身份和产物依赖仍待评审 | [OP 0041](0041-source-stdlib.md)（Draft） |
 
 ## 设计原则（所有提案必须满足）
 
