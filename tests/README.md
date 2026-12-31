@@ -152,6 +152,7 @@ REPL 按层次测试，不依赖手动输入：
 | 宿主投影/原生模式 | `unit/runtime/test_host_boundary.py` |
 | 迭代器协议/流式 for | `unit/runtime/test_iterators.py` |
 | 集合助手 | `unit/runtime/test_collection_builtins.py` |
+| `json` 模块 | `unit/runtime/test_json_module.py` |
 | `math` / `string` 模块 | `unit/runtime/test_math_string_modules.py` |
 | `std/` 导入、文件隔离与缓存 | `unit/runtime/test_native_modules.py`、`unit/runtime/test_module_resolution.py` |
 | `io` / `os` / `ord` / `chr` | `unit/runtime/test_io_os_modules.py` |

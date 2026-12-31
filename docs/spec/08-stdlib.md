@@ -94,6 +94,24 @@ print(string.join(["a", "b"], "-"))    # a-b
   `OortTypeError`，位置在调用点。
 - `join` 采用集合优先顺序，与 Go 的 `strings.Join(elems, sep)` 一致。
 
+## `json`
+
+```oort
+import "std/json"
+val data = json.decode("[1, true, null]")
+print(json.encode({: "items": data :}))  # {"items":[1,true,null]}
+```
+
+- `json.decode(text)` 解析一个完整的 JSON 值。数组生成 `List`，对象生成字符串键的 `Dict`。
+  整数生成 `Int`，带小数点或指数的数生成 `Float`。拒绝重复键、无效转义和尾随内容。
+- `json.encode(value)` 生成紧凑的 JSON 字符串，按键的 Unicode 码点顺序排列对象成员。
+  支持 `null`、`Bool`、`Int`、有限 `Float`、`String`、`List` 和字符串键的 `Dict`。
+  共享子容器在每个出现位置独立编码，拒绝循环引用、元组、集合和用户对象。
+- 两个方向都拒绝孤立代理码点、非有限数和超过 128 层的容器。数值需在运行时可转换的范围内。
+  数据转换失败产生 `OperationError`，`code` 与 `operation` 均为 `json.decode` 或 `json.encode`，
+  `path` 为空字符串。可用 `try/catch` 或 `result.attempt` 处理。
+  参数数量错误或传给 `decode` 的参数不是字符串会触发类型错误。
+
 ## `io`
 
 ```oort
@@ -158,7 +176,7 @@ for path in ["draft.txt", "notes.txt"] {
 - `result.attempt(f)` 同步调用 `f()` 一次。也可以写成 `result.attempt() do { ... }`。
   正常返回的值原样装入 `Ok`。上例读取空文件得到 `Ok("")`，成功写文件得到 `Ok(null)`。
   如果回调已经返回一个 `Err(e)`，外层得到 `Ok(Err(e))`。
-- 只有回调执行期间由 `io` 标记的操作失败才产生 `Err`。错误码为 `io.invalid_path`、`io.not_found`、
+- 回调执行期间标记的操作失败会产生 `Err`。[JSON 转换](#json)使用 `json.decode`、`json.encode`。文件操作使用 `io.invalid_path`、`io.not_found`、
   `io.permission_denied`、`io.decode`、`io.encode` 或 `io.other`。
   失败会中止本次回调，已发生的写入不会回滚。没有自动重试。
 - 实参求值先于保护。例如 `result.attempt(io.read_file(path))` 会先读文件。
@@ -307,7 +325,7 @@ if len(os.args) != 1 {
 
 ## 原生标准库模块
 
-- `import "std/errors"`、`import "std/io"`、`import "std/math"`、`import "std/option"`、`import "std/os"`、`import "std/result"`、`import "std/string"`、
+- `import "std/errors"`、`import "std/io"`、`import "std/json"`、`import "std/math"`、`import "std/option"`、`import "std/os"`、`import "std/result"`、`import "std/string"`、
   `from "std/math" import sqrt` 等工作方式与普通模块一致；模块对象只读，重复导入
   返回同一对象。
 - 标准库导入必须带 `std/`。裸名 `math` 仍能作为变量名，也可用于导入项目文件。
