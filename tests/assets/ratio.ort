@@ -1,0 +1,10 @@
+#lang oort-core
+def round_div_even(n: Int, d: Int) -> Option[Int] {
+    if d == 0 { return None }
+    val a = if d < 0 { -n } else { n }
+    val b = if d < 0 { -d } else { d }
+    val q = a // b
+    val r = (a % b) * 2
+    if r > b or (r == b and q % 2 != 0) { return Some(q + 1) }
+    Some(q)
+}

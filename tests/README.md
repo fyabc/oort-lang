@@ -40,6 +40,21 @@ uv run --frozen python -m pytest -v tests/unit/backend/test_source_stdlib_identi
 - [动态 VM 基线](../docs/design/26-dynamic-vm.md#自动回归怎样判定结果)将手写语义预期与 Rust 当前限制分开记录。
   新增支持时去掉对应的 `rejection`，保留原始输出预期。拒绝地点或失败前副作用改变时先确认原因，勿批量重录。
 
+## 源码库语义与方法查找
+
+从仓库根目录运行下列两组测试。只安装 Python 依赖时，依赖 Rust 的项会明确跳过。
+要验证全部六条执行路径，先构建上文的 release CLI，再按[进程内 Rust 边界](../docs/implementation/10-typed-backend.md#b3-进程内-rust-边界)构建 PyO3 扩展并设置 `PYTHONPATH`。
+
+```bash
+uv run --frozen python -m pytest -q tests/integration/test_source_library.py
+uv run --frozen python -m pytest -q tests/unit/runtime/test_builtin_method_lookup.py
+```
+
+- [S1a](../docs/design/25-stdlib-layers.md#s1a-普通文件回归)将 `tests/assets/ratio.ort` 作为普通文件导入。
+  每条路径核对 64 个结果。测试会分别指定跨方言后端，同时检查错误位置和失败前的输出。
+- [M0](../docs/design/28-builtin-methods.md#m0-方法查找回归)区分三个字符串方法的当前缺失行为和长期兼容要求。
+  新方法交付时只调整获准开放的缺失预期，保留同名用户扩展、导入歧义、绑定值和求值顺序的回归。
+
 ## VM 差分模糊测试
 
 从仓库根目录构建 Rust CLI。下面先复现 CI，再单独扩大切片和列表写入的样本量。

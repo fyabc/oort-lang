@@ -180,6 +180,24 @@ undefined
 动态调用方均在 Python 进程中执行，Rust 扩展只承担被调用的 typed 函数。
 本试验没有使用 Rust 动态 VM，也没有验证 `std/` 资源解析、安装包、跨方言共享容器或性能。
 
+### S1a 普通文件回归
+
+`tests/integration/test_source_library.py` 把 `tests/assets/ratio.ort` 复制到临时工程，两个方言都从 `"./ratio"` 导入。
+在 Windows x86-64、CPython 3.12 和 `8118949` 的运行时上，按上节构建 CLI 和扩展后运行下列命令。
+
+```sh
+uv run --frozen python -m pytest -q tests/integration/test_source_library.py
+```
+
+- 六条执行路径分别核对 16 组手写结果和 48 组精确分数参照。后者用 Python `round(Fraction(n, d))`，
+  分母取正负 10 和正负 2 的 127 次方，分别测试正负半整数及分子相差 1 的两侧。两端同时算错也不能通过。
+- 每个 object 入口都强制选择 Python 和 Rust typed 后端。强制 Rust 时还禁用 Python typed VM 模块。
+  两个静态入口分别用 Python tvm 和 Rust CLI 执行链接产物。缺少相应 Rust 构建时会跳过，不能算作验证通过。
+- 少传、多传和两个位置分别误传 Bool 或 Float，静态入口在执行前拒绝，动态入口在调用处拒绝并保留此前输出。
+  另测两个方言都拒绝未登记的 `std/integer`。这份测试不会给常规安装增加模块。
+- 将 64 个调用直接写在同一入口会触发 typed HIR 每函数 256 个寄存器的限制。
+  固定语料按每函数 16 个调用组织，保持输入和输出顺序。此次没有改变编译器。
+
 ## 同名文件与标准库怎样共存
 
 下文用未登记的 `std/integer` 模拟路径冲突。设项目有一个 `std/integer.ort`。用户写 `import "./std/integer" as file` 时需要本地文件，
