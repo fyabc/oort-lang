@@ -473,12 +473,12 @@ class ASTBuilder(ExpressionParsingMixin, ParameterParsingMixin, OortVisitor):
 
     # visitBaseClassDef: pass
 
-    def parseBaseClassDef(self, ctx: OortParser.BaseClassDefContext) -> list[Expression]:
+    def parseBaseClassDef(self, ctx: OortParser.BaseClassDefContext) -> list[ASTNode]:
         if ctx is None:
             return []
         return [self.visit(base_ctx) for base_ctx in ctx.expression()]
 
-    def visitMetaClassDef(self, ctx: OortParser.MetaClassDefContext) -> Expression | None:
+    def visitMetaClassDef(self, ctx: OortParser.MetaClassDefContext) -> ASTNode | None:
         if ctx is None:
             return None
         return self.visit(ctx.expression())

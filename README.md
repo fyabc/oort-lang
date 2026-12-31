@@ -142,6 +142,22 @@ oort -t vm --explain-registers test.ort
 解析进程不可用时会警告并回退。用 `-l DEBUG` 查看哪些模块实际用了 Rust。
 REPL 继续用 Python。此选项与执行目标 `-t` 和跨方言调用的 `OORT_CORE_VM` 相互独立。
 
+### 跨进程复用解析结果
+
+默认关闭。在同一个可信目录下，Python 和 Rust 解析器可复用彼此生成的语法树。
+第二次运行时，查看 stderr 里的 `AST cache` 命中次数。
+
+```bash
+oort --cache-dir .oort-cache test.ort
+oort --cache-dir .oort-cache --cache-stats test.ort
+oort --cache-dir .oort-cache --cache-clean
+```
+
+也可以设置环境变量 `OORT_CACHE_DIR`，让启动 Oort 的工具继承。用 `--no-cache` 临时关闭。
+入口和导入的文件分别缓存。每次仍重新检查名称、类型和 DSL 声明，并执行模块。
+缓存可能包含源码中的字符串和标识符，请勿提交或使用他人可写的目录。
+详见[解析缓存](docs/implementation/02-parser.md#跨进程解析缓存)。
+
 ### 从源码使用 pip
 
 ```bash

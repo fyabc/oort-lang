@@ -23,15 +23,25 @@ def main():
         if not cache_dir:
             parser.error("--cache-clean/--cache-stats require --cache-dir or OORT_CACHE_DIR")
         from ..bytecode.typed_cache import TypedArtifactCache
+        from ..parser.ast_cache import AstCache
 
+        syntax = AstCache(cache_dir)
         cache = TypedArtifactCache(cache_dir, max_size=args.cache_max_size)
         if args.cache_clean:
+            print(
+                f"AST cache: removed {syntax.clean()} file(s) from {syntax.directory}",
+                file=sys.stderr,
+            )
             removed = cache.clean()
-            print(f"cache: removed {removed} file(s) from {cache.directory}", file=sys.stderr)
+            print(f"typed cache: removed {removed} file(s) from {cache.directory}", file=sys.stderr)
         if args.cache_stats:
+            entries, size = syntax.stats()
+            print(
+                f"AST cache: {entries} entries, {size} bytes in {syntax.directory}", file=sys.stderr
+            )
             stats = cache.stats()
             print(
-                f"cache: {stats.entries} entries, {stats.size_bytes} bytes in {stats.directory}",
+                f"typed cache: {stats.entries} entries, {stats.size_bytes} bytes in {stats.directory}",
                 file=sys.stderr,
             )
         if args.input_file is None and args.cmd is None:
@@ -50,6 +60,13 @@ def main():
         sys.exit(1)
     else:
         sys.exit(0)
+    finally:
+        if args.cache_stats and compiler.ast_cache is not None:
+            ast = compiler.ast_cache
+            print(
+                f"AST cache: {ast.hits} hits, {ast.misses} misses, {ast.writes} writes",
+                file=sys.stderr,
+            )
 
 
 if __name__ == "__main__":

@@ -244,7 +244,12 @@ def test_import_errors_do_not_execute_libraries(tmp_path, second, imports, messa
     assert not capsys.readouterr().out
 
 
-def test_interface_change_rechecks_the_entire_group(tmp_path, capsys, caplog):
+@pytest.mark.parametrize("cached", [False, True])
+def test_interface_change_rechecks_the_entire_group(tmp_path, capsys, caplog, cached, monkeypatch):
+    if cached:
+        monkeypatch.setenv("OORT_CACHE_DIR", str(tmp_path / "cache"))
+    else:
+        monkeypatch.delenv("OORT_CACHE_DIR", raising=False)
     caplog.set_level("INFO")
     library = tmp_path / "pub.ort"
     library.write_text(OBJECT.replace("@[Member]\n    def text", "def text"), encoding="utf-8")
@@ -259,6 +264,9 @@ def test_interface_change_rechecks_the_entire_group(tmp_path, capsys, caplog):
     library.write_text(OBJECT, encoding="utf-8")
     with pytest.raises(SystemExit):
         compiler.run_file(main)
+    if cached:
+        assert compiler.ast_cache.hits == 1
+        assert compiler.ast_cache.writes == 3
     assert "main.ort:3:" in caplog.text and "belongs to Chapter" in caplog.text
     assert "pub.ort:" in caplog.text and "Declared on 'Chapter'" in caplog.text
     assert not capsys.readouterr().out

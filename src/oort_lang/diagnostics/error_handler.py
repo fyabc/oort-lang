@@ -15,6 +15,8 @@ logger = logging.getLogger(__name__)
 class CompilerErrorHandler:
     def __init__(self, color: bool = False):
         self._entries: list[tuple[OortException, InputInfo]] = []
+        # Monotonic even when report() clears warnings before the parser returns.
+        self.diagnostic_count = 0
         self._inputs_by_filename: dict[str, InputInfo] = {}
         self._last_input_info: InputInfo | None = None
         # ANSI color is decided once per process (CLI flags/env/tty); records
@@ -64,6 +66,7 @@ class CompilerErrorHandler:
             input_info = self.input_info_for(error.position)
         if input_info is None:
             raise RuntimeError("Cannot add a diagnostic without source information")
+        self.diagnostic_count += 1
         self._entries.append((error, input_info))
 
     def clear(self):

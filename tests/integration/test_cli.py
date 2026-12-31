@@ -791,3 +791,22 @@ def test_type_explanation_requires_core(monkeypatch, caplog, capsys):
 def test_type_explanation_arg_errors(monkeypatch, capsys, args):
     assert _run_cli(monkeypatch, ["--explain-types", *args]) == 2
     assert capsys.readouterr().out == ""
+
+
+def test_ast_cache_cli(monkeypatch, capsys, tmp_path):
+    main = tmp_path / "main.ort"
+    main.write_text("print(42)", encoding="utf-8")
+    root = tmp_path / "cache"
+    monkeypatch.setenv("OORT_CACHE_DIR", str(root))
+    assert _run_cli(monkeypatch, ["--no-cache", str(main)]) == 0
+    assert not root.exists()
+    capsys.readouterr()
+    for expected in ("0 hits, 1 misses, 1 writes", "1 hits, 0 misses, 0 writes"):
+        assert _run_cli(monkeypatch, ["--cache-stats", str(main)]) == 0
+        out, err = capsys.readouterr()
+        assert out == "42\n" and f"AST cache: {expected}" in err
+    assert _run_cli(monkeypatch, ["--cache-clean", "--cache-stats"]) == 0
+    assert "AST cache: 0 entries" in capsys.readouterr().err
+    assert not list(root.rglob("*.ast"))
+    assert _run_cli(monkeypatch, ["--cache-max-size", "1", str(main)]) == 0
+    assert not list(root.rglob("*.ast"))

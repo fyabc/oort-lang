@@ -9,7 +9,9 @@ from pathlib import Path
 import pytest
 from antlr4.tree.Tree import TerminalNodeImpl
 
+from oort_lang.parser import ast_codec
 from oort_lang.parser import rust_backend as backend
+from oort_lang.parser.ast_builder import ASTBuilder
 from oort_lang.parser.grammar.OortParser import OortParser
 from oort_lang.source.input_info import FileInputInfo, StringInputInfo
 from tests.helpers import get_compiler
@@ -121,6 +123,14 @@ def test_all_examples_have_the_same_tree():
             actual = worker.parse(parser)
             assert actual is not None, path
             assert snapshot(actual) == snapshot(expected), path
+            dialect = compiler._resolve_dialect(info)
+
+            actual_ast = ASTBuilder(compiler.error_handler, info, dialect).parse(actual)
+            expected_ast = ASTBuilder(compiler.error_handler, info, dialect).parse(expected)
+            raw = ast_codec.encode(actual_ast)
+            assert raw == ast_codec.encode(expected_ast), path
+            restored = ast_codec.decode(info.get_input_stream(), raw)
+            assert raw == ast_codec.encode(restored), path
             assert parser.getTokenStream().LA(1) == -1
     finally:
         worker.close()
@@ -155,11 +165,16 @@ def test_success_cannot_silently_fall_back(monkeypatch, tmp_path, capsys):
     main = tmp_path / "main.ort"
     main.write_text('from "./lib" import twice\nprint(twice(21))', encoding="utf-8")
     monkeypatch.setattr(OortParser, "startRule", lambda self: pytest.fail("unexpected fallback"))
-    compiler = get_compiler("--parser rust unused")
+    directory = str(tmp_path / "cache")
+    compiler = get_compiler(["unused", "--parser", "rust", "--cache-dir", directory])
     compiler.run_file(main)
+    assert compiler.ast_cache.writes == 2
+    python = get_compiler(["unused", "--parser", "python", "--cache-dir", directory])
+    python.run_file(main)
+    assert python.ast_cache.hits == 2
     compiler.run_string("print(1 + 2 * 3)")
     assert compiler._rust_parser is None
-    assert capsys.readouterr().out == "42\n7\n"
+    assert capsys.readouterr().out == "42\n42\n7\n"
 
 
 @requires_worker

@@ -120,15 +120,14 @@ def get_main_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="DIR",
         help=(
-            "Enable the typed artifact cache in DIR.\n"
-            "Entries are keyed by source, module id, compiler, ABI versions\n"
-            "and direct dependency interface hashes."
+            "Cache unchecked ASTs and typed artifacts in trusted DIR.\n"
+            "Defaults to OORT_CACHE_DIR when set, otherwise disabled."
         ),
     )
     parser.add_argument(
         "--no-cache",
         action="store_true",
-        help="Disable the typed artifact cache, overriding --cache-dir and OORT_CACHE_DIR.",
+        help="Disable both caches, overriding --cache-dir and OORT_CACHE_DIR.",
     )
     parser.add_argument(
         "--cache-max-size",
@@ -136,19 +135,19 @@ def get_main_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="SIZE",
         help=(
-            "Evict least-recently-used cache entries above SIZE bytes.\n"
+            "Evict least-recently-used cache entries above SIZE bytes per cache.\n"
             "Accepts K/M/G suffixes (e.g. 128M)."
         ),
     )
     parser.add_argument(
         "--cache-clean",
         action="store_true",
-        help="Remove cached typed artifacts for the current schema version (requires --cache-dir).",
+        help="Remove ASTs and typed artifacts for the current schema versions.",
     )
     parser.add_argument(
         "--cache-stats",
         action="store_true",
-        help="Print typed artifact cache entries and size to stderr (requires --cache-dir).",
+        help="Print both cache sizes and (with a program) AST reuse counts to stderr.",
     )
     parser.add_argument(
         "-I",

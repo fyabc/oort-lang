@@ -6,7 +6,7 @@ from ...source.source_position import SourcePosition
 from ..ast_visitor import ASTVisitor
 from .base import ASTNode, NodeContext
 from .declarations import Parameter, TypeParameter
-from .expressions import Expression, StmtExpr
+from .expressions import StmtExpr
 
 
 class InterfaceDef(StmtExpr):
@@ -17,7 +17,7 @@ class InterfaceDef(StmtExpr):
         context: NodeContext,
         name: str,
         type_params: Iterable[TypeParameter],
-        bases: Iterable[Expression],
+        bases: Iterable[ASTNode],
         methods: Iterable["InterfaceMethod"],
         name_position: SourcePosition,
     ):

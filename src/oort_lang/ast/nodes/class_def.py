@@ -17,8 +17,8 @@ class ClassDef(StmtExpr):
         context: ParserRuleContext,
         names: Iterable[str],
         type_params: Iterable[TypeParameter],
-        bases: Iterable[Expression],
-        meta: Expression | None,
+        bases: Iterable[ASTNode],
+        meta: ASTNode | None,
         body: BlockExpr,
         name_position: SourcePosition,
     ):

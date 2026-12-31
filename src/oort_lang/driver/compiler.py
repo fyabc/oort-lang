@@ -47,10 +47,13 @@ if TYPE_CHECKING:
     import argparse
     import os
 
+    from antlr4 import InputStream
+
     from ..bytecode import TypedProgram
     from ..bytecode.registers import RegisterUsage
     from ..bytecode.typed_cache import TypedArtifactCache
     from ..hir.typed_link import TypedUnit
+    from ..parser.ast_cache import AstCache
     from ..runtime.bytecode_vm import BytecodeVM
     from ..runtime.environment import Environment
     from ..runtime.objects import OortObject
@@ -113,6 +116,11 @@ class Compiler:
         self._unit_cache: dict[Path, CompiledUnit] = {}
         self._compile_stack: list[Path] = []
         self._rust_parser: RustParser | None = None
+        self.ast_cache: AstCache | None = None
+        if directory := resolve_cache_dir(args):
+            from ..parser.ast_cache import AstCache
+
+            self.ast_cache = AstCache(directory, max_size=getattr(args, "cache_max_size", None))
         self._on_registers = (
             self._report_registers
             if args.target == "registers" or getattr(args, "explain_registers", False)
@@ -125,14 +133,16 @@ class Compiler:
 
     def _run_input(self, input_info: InputInfo) -> Any:
         """Share the optional worker with imports, never across program runs."""
-        if getattr(self.args, "parser", "python") != "rust":
-            return self._run_program(input_info)
-        self._rust_parser = RustParser()
+        if getattr(self.args, "parser", "python") == "rust":
+            self._rust_parser = RustParser()
         try:
             return self._run_program(input_info)
         finally:
-            self._rust_parser.close()
-            self._rust_parser = None
+            if self._rust_parser is not None:
+                self._rust_parser.close()
+                self._rust_parser = None
+            if self.ast_cache is not None:
+                self.ast_cache.prune()
 
     def _run_program(self, input_info: InputInfo) -> Any:
         # An entry's vocabulary depends on the declarations in all its layers.
@@ -141,17 +151,14 @@ class Compiler:
         self.error_handler.register_input(input_info)
         self._entry_dir = input_info.module_dir
         self._entry_path = input_info.module_path
-        dialect = self._resolve_dialect(input_info)
-        assert dialect is not None
-
-        parser, tokenized = self.prepare_parser(input_info)
-        ast = self.build_ast(parser, input_info, dialect=dialect, tokenized=tokenized)
-        if not ast:
+        parsed = self._parse_module(input_info, entry=True)
+        if parsed is None:
             raise CompilerError()
+        dialect, syntax = parsed
 
         if self.explanation and not dialect.features.type_checking:
             self.error_handler.add(
-                TypeCheckError("Type explanations require #lang oort-core.", ast.position),
+                TypeCheckError("Type explanations require #lang oort-core.", syntax.position),
                 input_info,
             )
             self.error_handler.report(exit_on_error=True)
@@ -159,16 +166,15 @@ class Compiler:
         # Print AST (no semantic analysis).
         if self.args.target == "ast":
             ast_printer = ASTPrinter(show_metadata=False)
-            print(ast_printer.parse(ast))
+            print(ast_printer.parse(syntax))
             return None
 
         if dialect.features.type_checking:
-            assert isinstance(ast, nodes.ModuleNode)
-            inject_core_prelude(ast)
+            inject_core_prelude(syntax)
 
         # Semantic analysis.
         analyzer = self.make_semantic_analyzer(input_info, dialect)
-        ast = self.semantic_analyze(ast, analyzer)
+        ast = self.semantic_analyze(syntax, analyzer)
         if not ast:
             raise CompilerError()
 
@@ -391,30 +397,17 @@ class Compiler:
 
         start = self.error_handler.error_count
 
-        dialect = self._resolve_dialect(input_info, exit_on_error=False)
-        if dialect is None:
+        parsed = self._parse_module(input_info, entry=False)
+        if parsed is None or self.error_handler.error_count > start:
             return None
-
-        parser, tokenized = self.prepare_parser(input_info)
-        ast = self.build_ast(
-            parser,
-            input_info,
-            dialect=dialect,
-            exit_on_error=False,
-            summary=False,
-            report_errors=False,
-            tokenized=tokenized,
-        )
-        if ast is None or self.error_handler.error_count > start:
-            return None
+        dialect, syntax = parsed
 
         if dialect.features.type_checking:
-            assert isinstance(ast, nodes.ModuleNode)
-            inject_core_prelude(ast)
+            inject_core_prelude(syntax)
 
         analyzer = self.make_semantic_analyzer(input_info, dialect)
         ast = self.semantic_analyze(
-            ast,
+            syntax,
             analyzer,
             exit_on_error=False,
             summary=False,
@@ -513,11 +506,45 @@ class Compiler:
     def run_string(self, input_string: str, name: str = "<string>") -> Any:
         return self._run_input(StringInputInfo(input_string, name=name))
 
+    def _parse_module(
+        self, info: InputInfo, *, entry: bool
+    ) -> tuple[DialectConfig, nodes.ModuleNode] | None:
+        # Dialect, cache key, lexer and restored tokens all see one snapshot,
+        # including original line endings. The REPL uses prepare_parser directly.
+        stream = info.get_input_stream()
+        dialect = self._resolve_dialect(info, exit_on_error=entry, source=stream.strdata)
+        if dialect is None:
+            return None
+        cache = self.ast_cache if isinstance(info, FileInputInfo) else None
+        path = cache.path_for(stream, dialect.name) if cache is not None else None
+        if cache is not None and path is not None:
+            restored = cache.load(path, stream)
+            if restored is not None:
+                return dialect, restored
+
+        before = self.error_handler.diagnostic_count
+        parser, tokens = self.prepare_parser(info, stream)
+        tree = self.build_ast(
+            parser,
+            info,
+            dialect=dialect,
+            exit_on_error=entry,
+            summary=entry,
+            report_errors=entry,
+            tokenized=tokens,
+        )
+        if tree is None:
+            return None
+        assert isinstance(tree, nodes.ModuleNode)
+        if cache is not None and path is not None and before == self.error_handler.diagnostic_count:
+            cache.store(path, tree)
+        return dialect, tree
+
     def _resolve_dialect(
-        self, input_info: InputInfo, exit_on_error: bool = True
+        self, input_info: InputInfo, exit_on_error: bool = True, *, source: str | None = None
     ) -> DialectConfig | None:
         """Select the module dialect from its `#lang` directive."""
-        directive = parse_lang_directive(input_info.get_source_text())
+        directive = parse_lang_directive(input_info.get_source_text() if source is None else source)
 
         if directive.error is not None:
             self._report_dialect_error(
@@ -568,13 +595,15 @@ class Compiler:
         if exit_on_error:
             self.error_handler.report(exit_on_error=True, clear=False)
 
-    def prepare_parser(self, input_info: InputInfo) -> tuple[OortParser, TokenizedInput]:
+    def prepare_parser(
+        self, input_info: InputInfo, stream: InputStream | None = None
+    ) -> tuple[OortParser, TokenizedInput]:
         """Lex and post-process one input, then build its parser.
 
         The tokenized result carries bracket depth and completeness, which the
         REPL uses to decide whether to keep reading.
         """
-        lexer = OortLexer(input_info.get_input_stream())
+        lexer = OortLexer(input_info.get_input_stream() if stream is None else stream)
         lexer.removeErrorListeners()
         lexer.addErrorListener(OortErrorListener(self.error_handler, input_info))
         tokenized = tokenize(lexer)

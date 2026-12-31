@@ -71,7 +71,6 @@ class TypedArtifactCache:
     def __init__(self, directory: str | Path, max_size: int | None = None):
         self.directory = Path(directory)
         self.max_size = max_size
-        self.directory.mkdir(parents=True, exist_ok=True)
         self._version_dir = self.directory / f"v{ARTIFACT_VERSION}" / f"abi{ABI_VERSION}"
         self._tmp_dir = self.directory / "tmp"
         self._lock_dir = self.directory / "locks"
@@ -126,23 +125,24 @@ class TypedArtifactCache:
         path = self.path_for(unit, dependencies)
         if path is None:
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._tmp_dir.mkdir(parents=True, exist_ok=True)
-        temporary = self._tmp_dir / f"{path.name}.{os.getpid()}.tmp"
-        write_typed_artifact(artifact, temporary)
-        try:
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
-        self._write_manifest(unit, path, dependencies)
-        self._enforce_limit()
+        with contextlib.suppress(OSError):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._tmp_dir.mkdir(parents=True, exist_ok=True)
+            temporary = self._tmp_dir / f"{path.name}.{os.getpid()}.tmp"
+            try:
+                write_typed_artifact(artifact, temporary)
+                temporary.replace(path)
+            finally:
+                temporary.unlink(missing_ok=True)
+            self._write_manifest(unit, path, dependencies)
+            self._enforce_limit()
 
     @contextlib.contextmanager
     def entry_lock(self, unit: TypedUnit, dependencies: Mapping[str, int]) -> Iterator[str]:
         """Serialise compilation of one key.
 
         Yields ``"owned"`` (lock acquired), ``"ready"`` (another process
-        produced the entry) or ``"timeout"`` (proceed without a lock).
+        produced the entry), ``"timeout"`` or ``"unavailable"`` (proceed without a lock).
         """
 
         key = self.key(unit, dependencies)
@@ -151,14 +151,21 @@ class TypedArtifactCache:
             return
         entry = self.path_for(unit, dependencies)
         assert entry is not None
-        self._lock_dir.mkdir(parents=True, exist_ok=True)
         lock_path = self._lock_dir / f"{key}.lock"
-        status = self._acquire(lock_path, entry)
+        try:
+            self._lock_dir.mkdir(parents=True, exist_ok=True)
+            status = self._acquire(lock_path, entry)
+        except OSError:
+            # Both cache layers share the CLI directory. Read-only storage
+            # must not prevent a valid core module from compiling.
+            yield "unavailable"
+            return
         try:
             yield status
         finally:
             if status == "owned":
-                lock_path.unlink(missing_ok=True)
+                with contextlib.suppress(OSError):
+                    lock_path.unlink(missing_ok=True)
 
     def _acquire(self, lock_path: Path, entry: Path) -> str:
         deadline = time.monotonic() + _LOCK_WAIT_SECONDS
