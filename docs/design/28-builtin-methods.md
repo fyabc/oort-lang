@@ -159,7 +159,56 @@ eval 和 vm 共用 `get_attribute`，仅在成员与用户扩展查找均未命�
 | 缺参、多参、关键字、非 String 参数 | 方法和模块形式均在调用处报告 `OortTypeError`，保留之前的输出 |
 | 用户声明同名类、类级访问、其他类型、裸名或未登记方法 | 保留缺失行为。core 仍拒绝这三个方法和 `std/string` 导入 |
 
-此结果只覆盖 object 试验。静态绑定、其他候选方法和发布兼容性按 [OP 0043](../proposals/0043-builtin-methods.md#实现与测试计划)继续验证。
+### M2 验证 core 静态绑定
+
+如果调用方自己定义了 `String.find`，它能改变被调函数里的选择吗？以下两个文件在测试登记三个候选方法后一起运行。
+
+```oort
+#lang oort-core
+def search(s: String) -> Int {
+    val f = s.find
+    f("甲")
+}
+```
+
+```oort
+#lang oort-object
+import "./search" as lib
+def String.find(p) { 99 }
+val s = "A😀甲"
+print(s.find("甲"), lib.search(s))
+```
+
+第一个结果是 `99`，第二个是 `2`。object 在属性读取处查找扩展。core 在检查 `s.find` 时就选定了函数，
+先把 `s` 的值交给它，得到 `(String) -> Int` 的闭包。运行时无须按名字再查找。将闭包交给另一个 core 函数时也保留这次绑定。
+
+#### 如何保留选择
+
+- 只有内建 `String` 静态类型和登记名同时匹配时，检查器才请求标准实现。它记录操作名、接收者的类型、绑定后的签名和所选函数。
+  普通调用检查负责实参、结果和函数值类型。未约束的类型参数不会根据某次实例化获得这些方法。
+- `string_methods.ort` 是私有的 core 源码资源。编译器在执行前检查整份资源的导出和签名，所选函数只能使用局部绑定。
+  例如 `len` 可以被用户重新定义，所以这组函数用迭代计算码点数。资源没有公开导入名，也不会把名字带进用户作用域。
+- eval 直接执行选中的匿名函数。擦除 HIR 和 typed HIR 共用闭包构造与调用，先求接收者，再生成绑定值，最后计算实参。
+  产物内含函数体，沿用现有格式。object 继续与 `std/string` 共用宿主函数。两种实现用同一组独立预期核对。
+
+#### 验证范围
+
+```sh
+uv run --frozen python -m pytest -q tests/unit/runtime/test_builtin_method_lookup.py tests/integration/test_string_methods.py
+```
+
+| 路径 | 验证结果 |
+| --- | --- |
+| object 的 eval、vm | 直接调用、提取方法和模块函数在 11 组输入上相符。遮蔽、歧义和错参保留原有处理 |
+| core 的 eval、vm、Python tvm | 空串、未命中、重叠、大小写、非 BMP 与组合字符符合预期。接收者先于实参且各求值一次。变量改写、返回闭包和跨模块传递保留原值 |
+| 检查失败 | 缺资源、导出不符、引用全局名、错误签名与不支持的接收者在用户输出前拒绝。core 仍拒绝导入 `std/string` 和声明用户扩展 |
+| 擦除字节码 | 检查后清空默认表，编译、写盘、读回并在 Python VM 调用，仍能得到码点位置 |
+| typed 独立模块和 bundle | 主模块和依赖都使用这些方法。Python 和 Rust CLI 分别运行链接产物与 bundle，无需默认表和新的宿主符号 |
+| object 调 core | eval、vm 分别经过 Python typed VM 与 Rust PyO3。确认实际执行器并验证同名扩展隔离。object 不能把方法值作为回调传入 core |
+
+M2 只验证语义和现有产物的表达能力。每个使用点都会携带实现，字符串查找逐次比较切片，本轮未评估成本。
+测试登记期间绕过 typed 产物缓存，常规编译不变。默认开放、旧版本、安装、缓存和会话留给 M3。
+本轮没有验证 Rust 的 object 执行器或两个执行器共用 Rust 字符串原语。
 
 ## 哪个方案最适合现有程序
 

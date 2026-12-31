@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import logging
 import sys
@@ -34,7 +35,7 @@ from ..parser.rust_backend import RustParser
 from ..parser.token_processor import _CLOSER_TEXT, _OPEN_TO_CLOSE, TokenizedInput, tokenize
 from ..runtime.interpreter import ASTInterpreter
 from ..runtime.modules import CompiledModule, ModuleLoader, resolve_module
-from ..runtime.stdlib import MixedModule, StandardModule
+from ..runtime.stdlib import MixedModule, StandardModule, string_module
 from ..semantics.analyzer import SemanticAnalyzer, create_semantic_analyzer
 from ..semantics.core.explain import TypeExplanation
 from ..semantics.core.prelude import inject_core_prelude
@@ -384,6 +385,9 @@ class Compiler:
         return build_typed_program(units, self._typed_cache())
 
     def _typed_cache(self) -> TypedArtifactCache | None:
+        # Experimental inline bodies are not part of the published cache key.
+        if string_module.DEFAULT_METHODS:
+            return None
         directory = resolve_cache_dir(self.args)
         if not directory:
             return None
@@ -465,7 +469,9 @@ class Compiler:
         if dialect.features.type_checking:
             inject_core_prelude(syntax)
 
-        analyzer = self.make_semantic_analyzer(input_info, dialect)
+        analyzer = self.make_semantic_analyzer(
+            input_info, dialect, method_library=library is string_module.CORE_METHODS
+        )
         ast = self.semantic_analyze(
             syntax,
             analyzer,
@@ -939,6 +945,8 @@ class Compiler:
         self,
         input_info: InputInfo,
         dialect: DialectConfig = DEFAULT_DIALECT,
+        *,
+        method_library: bool = False,
     ) -> SemanticAnalyzer:
         resolver = self._resolve_core_module if dialect.features.type_checking else None
         return create_semantic_analyzer(
@@ -947,8 +955,44 @@ class Compiler:
             dialect,
             module_resolver=resolver,
             dsl_resolver=lambda spec, pos: self._resolve_dsl_module(spec, input_info, pos),
-            explanation=self.explanation,
+            explanation=None if method_library else self.explanation,
+            string_method=(
+                self._resolve_string_method
+                if string_module.DEFAULT_METHODS and not method_library
+                else None
+            ),
         )
+
+    def _resolve_string_method(
+        self, name: str, position: SourcePosition
+    ) -> nodes.FunctionDef | None:
+        """Bind a checked factory without capturing globals from the caller."""
+        if name not in string_module.DEFAULT_METHODS:
+            return None
+        try:
+            ast = self._source_ast(string_module.CORE_METHODS, position)
+        except OortImportError as error:
+            self._add_import_diagnostic(error.msg, position)
+            return None
+        for stmt in ast.body.statements:
+            if not isinstance(stmt, nodes.FunctionDef) or stmt.name != name:
+                continue
+            # The factory becomes a lambda in a different lexical scope.
+            # Even a global builtin could refer to a user declaration there.
+            pending: list[ASTNode] = [stmt]
+            while pending:
+                child = pending.pop()
+                if child.binding is not None and child.binding.is_global:
+                    self._add_import_diagnostic(
+                        f"String.{name} requires a closed factory.", position
+                    )
+                    return None
+                pending.extend(child.children())
+            factory = copy.copy(stmt)
+            factory.names = []
+            return factory
+        self._add_import_diagnostic(f"Missing implementation of String.{name}.", position)
+        return None
 
     def _resolve_core_module(
         self,

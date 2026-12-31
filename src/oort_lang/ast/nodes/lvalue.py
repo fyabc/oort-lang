@@ -2,12 +2,16 @@
 
 from collections.abc import Iterable
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from antlr4 import ParserRuleContext, Token
 
 from ...source.source_position import SourcePosition
 from ..ast_visitor import ASTVisitor
 from .base import ASTNode
+
+if TYPE_CHECKING:
+    from .function_def import FunctionDef
 
 
 class LValueContext(Enum):
@@ -57,6 +61,8 @@ class Attribute(LValue):
         super().__init__(context, ctx)
         self.value = value
         self.attribute = attribute
+        # Checked, closed factory for a static standard method (OP 0043).
+        self.core_method: FunctionDef | None = None
 
     def named_children(self) -> Iterable[tuple[str, ASTNode | None]]:
         yield "value", self.value

@@ -977,7 +977,11 @@ class HirLowerer:
         if isinstance(node, nodes.Attribute):
             receiver = self._require_value(node.value)
             dst = self._alloc(node.position)
-            self._emit(GetAttr(node.position, dst, receiver, node.attribute))
+            if node.core_method is not None:
+                factory = self._require_value(node.core_method)
+                self._emit(Call(node.position, dst, factory, (receiver,)))
+            else:
+                self._emit(GetAttr(node.position, dst, receiver, node.attribute))
             return dst
         if isinstance(node, nodes.FunctionDef):
             if node.is_lambda:

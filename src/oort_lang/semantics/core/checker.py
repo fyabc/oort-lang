@@ -62,6 +62,7 @@ from .types import (
     unify,
 )
 
+StringMethodResolver = Callable[[str, SourcePosition], nodes.FunctionDef | None]
 ModuleResolver = Callable[[str, Path, SourcePosition], CoreModuleInfo | None]
 
 _ARITHMETIC = frozenset({"+", "-", "*", "//", "%"})
@@ -371,11 +372,13 @@ class CoreTypeChecker(ASTVisitor[Type]):
         dialect: DialectConfig,
         module_resolver: ModuleResolver | None = None,
         explanation: TypeExplanation | None = None,
+        string_method: StringMethodResolver | None = None,
     ):
         self.error_handler = error_handler
         self.input_info = input_info
         self.dialect = dialect
         self.module_resolver = module_resolver
+        self.string_method = string_method
         self.explanation = explanation
         self.scopes: list[dict[str, NameInfo]] = [{}]
         self.current_function: FunctionType | None = None
@@ -3322,6 +3325,17 @@ class CoreTypeChecker(ASTVisitor[Type]):
                 node.position,
             )
             return self._record(node, UNKNOWN)
+        if value_type == STRING and self.string_method is not None:
+            before = self.error_handler.error_count
+            factory = self.string_method(node.attribute, node.position)
+            if self.error_handler.error_count > before:
+                return self._record(node, UNKNOWN)
+            if factory is not None:
+                signature = factory.metadata["type_obj"]
+                assert isinstance(signature, FunctionType)
+                node.core_method = factory
+                node.metadata["standard_method"] = f"String.{node.attribute}"
+                return self._record(node, signature.ret)
         return self._unsupported(
             node,
             "Attribute access is only supported on imported modules and "

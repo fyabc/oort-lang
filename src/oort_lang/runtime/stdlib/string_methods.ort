@@ -1,0 +1,32 @@
+#lang oort-core
+# Closed factories for OP 0043. Even len can be shadowed at the use site.
+def startswith(text: String) -> (String) -> Bool {
+    do(prefix: String) -> Bool {
+        var size = 0
+        for ch in prefix { size = size + 1 }
+        text[:size] == prefix
+    }
+}
+
+def endswith(text: String) -> (String) -> Bool {
+    do(suffix: String) -> Bool {
+        if suffix == "" { return true }
+        var size = 0
+        for ch in suffix { size = size + 1 }
+        text[-size:] == suffix
+    }
+}
+
+def find(text: String) -> (String) -> Int {
+    do(needle: String) -> Int {
+        if needle == "" { return 0 }
+        var size = 0
+        for ch in needle { size = size + 1 }
+        var offset = 0
+        for ch in text {
+            if text[offset:offset + size] == needle { return offset }
+            offset = offset + 1
+        }
+        -1
+    }
+}

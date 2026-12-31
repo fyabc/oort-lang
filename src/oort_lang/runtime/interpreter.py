@@ -677,6 +677,8 @@ class ASTInterpreter(ASTVisitor[OortObject]):
 
     def visit_attribute(self, node: nodes.Attribute) -> OortObject:
         value = node.value.accept(self)
+        if node.core_method is not None:
+            return self.call_value(node.core_method.accept(self), [value], node.position)
         return self.get_attribute(value, node.attribute, node.position)
 
     @staticmethod

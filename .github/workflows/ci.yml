@@ -136,7 +136,7 @@ jobs:
           OORT_CORE_VM=rust uv run --frozen python -m pytest tests/integration/test_boundary.py -q
           OORT_CORE_VM=rust uv run --frozen python -m pytest tests/integration/test_examples.py -q -k "05_11_option or integer_math or 09_boundary"
           uv run --frozen python -c "import _oort_boundary"
-          uv run --frozen python -m pytest tests/integration/test_source_library.py tests/integration/test_source_registry.py tests/integration/test_mixed_stdlib.py tests/integration/test_integer_math.py -q
+          uv run --frozen python -m pytest tests/integration/test_source_library.py tests/integration/test_source_registry.py tests/integration/test_mixed_stdlib.py tests/integration/test_integer_math.py tests/integration/test_string_methods.py -q
 
       - name: Verify Rust semantics without the Python typed VM
         env:

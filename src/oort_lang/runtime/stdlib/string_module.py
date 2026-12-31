@@ -5,6 +5,7 @@
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
+from ...source.module_name import SourceModule
 from ..functions import OortNativeFunction
 from ..native import NativeTypeError, NativeValueError
 from ..objects import OortModule
@@ -114,9 +115,24 @@ def _default_methods(*names: str) -> Mapping[str, Callable]:
     for name in names:
         if name in methods:
             raise ValueError(f"Duplicate default String method {name!r}")
+        if name not in dict(CORE_METHODS.exports):
+            raise ValueError(f"Unknown default String method {name!r}")
         methods[name] = _FUNCTIONS[name]
     return MappingProxyType(methods)
 
+
+# Private implementation, never added to the import registry.
+CORE_METHODS = SourceModule(
+    "<String methods>",
+    __package__,
+    "string_methods.ort",
+    ("oort-core",),
+    (
+        ("startswith", "(String) -> (String) -> Bool"),
+        ("endswith", "(String) -> (String) -> Bool"),
+        ("find", "(String) -> (String) -> Int"),
+    ),
+)
 
 # OP 0043 is enabled only by isolated tests.
 DEFAULT_METHODS = _default_methods()

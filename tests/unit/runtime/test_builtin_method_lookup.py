@@ -1,4 +1,4 @@
-"""M0/M1: preserve dispatch with and without a default method (Design 28 / OP 0043)."""
+"""M0-M2: preserve dispatch with and without default methods (Design 28 / OP 0043)."""
 
 import pytest
 
@@ -19,9 +19,9 @@ def defaults(monkeypatch):
 
 @pytest.fixture(params=[False, True], ids=["baseline", "with-default"])
 def lookup_mode(request):
-    """Run compatibility checks with and without the M1 candidate."""
+    """Run compatibility checks with and without all three candidates."""
     if request.param:
-        request.getfixturevalue("defaults")
+        request.getfixturevalue("all_defaults")
 
 
 # Only these missing attributes are expected to change if OP 0043 ships.
@@ -41,12 +41,22 @@ print("Oort".{name}(argument()))
 
 @CORE
 @METHODS
-def test_core_missing_string_method(lookup_mode, name, target, run_source, caplog):
+def test_core_missing_string_method(name, target, run_source, caplog):
     with pytest.raises(SystemExit) as exc:
         run_source(f'#lang oort-core\nval s = "Oort"\nprint(s.{name}("Oo"))\n', target)
     assert exc.value.code == 1
     assert ":3:7: error[UnsupportedSyntax]" in caplog.text
     assert "Attribute access is only supported" in caplog.text
+
+
+@CORE
+@pytest.mark.parametrize("name", ["endswith", "find"])
+def test_partial_registration_keeps_other_core_names_unavailable(
+    defaults, name, target, run_source, caplog
+):
+    with pytest.raises(SystemExit):
+        run_source(f'#lang oort-core\nval f = "Oort".{name}\n', target)
+    assert "Attribute access" in caplog.text
 
 
 # The following rules and existing call targets must survive adding defaults.
@@ -279,11 +289,14 @@ use(test)
 @OBJECT
 @pytest.mark.parametrize("args", ["", "1", '"O", "o"', 'prefix = "O"'])
 @pytest.mark.parametrize("method", [False, True])
-def test_default_and_module_errors(defaults, target, run_source, caplog, capsys, args, method):
+@METHODS
+def test_default_and_module_errors(
+    all_defaults, name, target, run_source, caplog, capsys, args, method
+):
     call = (
-        f'"Oort".startswith({args})'
+        f'"Oort".{name}({args})'
         if method
-        else ('text.startswith("Oort"' + (", " + args if args else "") + ")")
+        else (f'text.{name}("Oort"' + (", " + args if args else "") + ")")
     )
     with pytest.raises(CompilerError):
         run_source(f'import "std/string" as text\nprint("before")\n{call}\n', target)
@@ -324,6 +337,11 @@ print("a".startswith("a"))
         run_source(source, target)
     assert capsys.readouterr().out == "chosen\n"
     assert "error[OortRuntimeError]" in caplog.text
+
+
+def test_unreviewed_default_registration_is_invalid():
+    with pytest.raises(ValueError, match="Unknown default String method"):
+        string_module._default_methods("upper")
 
 
 def test_duplicate_default_registration_is_invalid():
