@@ -83,7 +83,7 @@ Oort 的[普通除零属于程序错误](../spec/03-statements.md)，试验函�
 例如最大公约数在 [Python `math`](https://docs.python.org/3/library/math.html#math.gcd)、
 [Java `BigInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigInteger.html) 和
 [Julia `Base`](https://docs.julialang.org/en/v1/base/math/#Base.gcd) 中都有先例。它的数学定义比选择舍入策略更稳定，
-但这些先例没有给出唯一的模块组织方式。若有需求，先评估现有 `std/math` 的方言和实现限制，本轮不增加导出。
+但这些先例没有给出唯一的模块组织方式。[Design 29](29-mixed-stdlib.md)进一步评估现有 `std/math` 的方言限制与混合实现方案，首批导出已按 [OP 0044](../proposals/0044-mixed-stdlib.md) 采纳，尚未交付。
 
 ## 哪些模块值得先试
 

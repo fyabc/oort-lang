@@ -65,6 +65,7 @@
 | [0041](0041-source-stdlib.md) | 用 Oort 源码提供标准库模块 | Accepted |
 | [0042](0042-stdlib-scope.md) | 标准库范围、组织与演进原则 | Draft |
 | [0043](0043-builtin-methods.md) | 内置类型成员与标准库扩展方法 | Accepted |
+| [0044](0044-mixed-stdlib.md) | 混合实现的标准库模块与首批整数函数 | Accepted |
 
 ## 流程
 
@@ -137,6 +138,8 @@
 | 2026-12-31 | 提议两种方言共用标准库目录，按导出评审可用性。保留现有模块，先评估静态字符串搜索和前后缀判断 | [OP 0042](0042-stdlib-scope.md)（Draft） |
 | 2026-12-31 | 收录和调用形式分开评审。提议三个 String 方法默认可见，保留 object 用户扩展优先级和模块入口，暂不开放 core 模块导入 | [OP 0042](0042-stdlib-scope.md)、[OP 0043](0043-builtin-methods.md)（Draft） |
 | 2026-12-31 | 采纳源码模块机制和默认扩展的查找顺序，先以测试登记项验证。实际 API 与交付另行验收 | [OP 0041](0041-source-stdlib.md)、[OP 0043](0043-builtin-methods.md)（Accepted） |
+| 2026-12-31 | 提议同一标准库路径按导出组合宿主和源码，分别评审 `std/math` 的 `gcd`、`lcm` 与 `isqrt` | [OP 0044](0044-mixed-stdlib.md)（Draft） |
+| 2026-12-31 | 采纳按当前方言完整预检混合模块，首批交付二元 `gcd`、`lcm` 和返回 `Option[Int]` 的 `isqrt` | [OP 0044](0044-mixed-stdlib.md)（Accepted） |
 
 ## 设计原则（所有提案必须满足）
 

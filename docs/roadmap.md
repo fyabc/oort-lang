@@ -127,11 +127,13 @@ ADT/match 与完整参数绑定）。`examples/08_core` 与 `examples/` 已全�
 
 ### 阶段 5：标准库、共享运行时与 Rust 执行器
 
-近期先验证两件事。用一个无状态的静态函数检查[源码标准库](proposals/0041-source-stdlib.md)能否由两种方言共同使用，
-同时盘点 [Rust 动态 VM](design/26-dynamic-vm.md) 对真实程序的支持范围。再让两个执行器试用同一项宿主原语，
+[源码标准库试验](design/25-stdlib-layers.md#s1c-检查与交付)已验证两种方言共享同一份源码。
+下一步按[混合模块设计](proposals/0044-mixed-stdlib.md)验证宿主与源码导出组合和完整模块预检，
+再交付 `std/math` 的 `gcd`、`lcm`、`isqrt` 及示例。其他接口沿用[收录原则](proposals/0042-stdlib-scope.md)逐项评审。
+随后验证[字符串方法](proposals/0043-builtin-methods.md)的静态绑定和旧扩展兼容性，保留 object 的模块入口。
+
+[Rust 动态 VM](design/26-dynamic-vm.md)继续补齐基础语义。共享宿主原语另行验证，
 核对[实现分层](design/25-stdlib-layers.md)、[实例隔离与错误处理](design/21-shared-runtime.md)。
-[标准库收录](proposals/0042-stdlib-scope.md)和[调用形式](proposals/0043-builtin-methods.md)分别评审。
-优先验证字符串方法在两种方言下的调用、绑定和旧扩展兼容性，保留 object 的模块函数。
 
 两条路径可以并行开发，默认切换分开评审。先满足 [Rust typed 接管条件](design/20-typed-vm-retirement.md)，
 再验证动态执行器的模块、对象、混合调用、交互会话和分发。保留独立预期与可选对照，另行评估旧执行器退役。
