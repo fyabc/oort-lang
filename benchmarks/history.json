@@ -70,5 +70,14 @@
     "loop_ms": 93.89,
     "loop_speedup": 2.25,
     "note": "原发布快照的工作树含未提交修改。[同机交替复验](README.md#070-动态-vm-复验)未复现大幅回退"
+  },
+  {
+    "date": "2026-12-31",
+    "status": "0.8.0",
+    "fib_ms": 26.32,
+    "fib_speedup": 3.40,
+    "loop_ms": 71.34,
+    "loop_speedup": 2.05,
+    "note": "动态 VM 临时寄存器复用、标准库与 String 方法。[同机交替复验](README.md#080-动态-vm-复验)中 loop 耗时比 0.7.0 增加约 3.5%"
   }
 ]

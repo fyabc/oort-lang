@@ -111,8 +111,8 @@
 本文只保留测量方法、预算与结论，不复制整张结果表，避免多处数字漂移。
 
 2026-11-22 切换默认后端时，fib 和 loop 两项都达到 2× 目标。
-0.7.0 的干净快照中，fib 达标，loop 略低于目标，方法分派仍是弱项。
-[同机交替复验](https://github.com/fyabc/oort-lang/blob/main/benchmarks/README.md#070-动态-vm-复验)
+0.8.0 的干净快照中，fib 和 loop 达标，方法分派仍低于目标。
+[同机交替复验](https://github.com/fyabc/oort-lang/blob/main/benchmarks/README.md#080-动态-vm-复验)
 比较的是两个版本的动态 VM 耗时。是否比上一版本慢，与是否达到相对解释器的目标是两个问题。
 
 ### 6.2 目标

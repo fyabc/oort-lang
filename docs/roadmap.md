@@ -144,8 +144,8 @@ ADT/match 与完整参数绑定）。`examples/08_core` 与 `examples/` 已全�
 
 ## 性能路线图（2026-11）
 
-0.7.0 的[干净快照](https://github.com/fyabc/oort-lang/blob/main/benchmarks/RESULTS.md)
-中，Python VM 相对树遍历解释器的 fib 加速达标，loop 略低于 2×，方法分派仍是弱项。
+0.8.0 的[干净快照](https://github.com/fyabc/oort-lang/blob/main/benchmarks/RESULTS.md)
+中，Python VM 相对树遍历解释器的 fib 和 loop 加速均达到 2×，方法分派仍低于目标。
 Python 宿主的指令分发是结构性天花板，微优化已冻结；Rust spike 已验证消费同一份
 `.obc` 的可行性（fib(20) 5.23 ms，比 Python VM 快约 63×、仅慢 CPython 约 4×）。
 性能路径分三段，逐段验收：

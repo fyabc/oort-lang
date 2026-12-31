@@ -2,10 +2,10 @@
 
 > 本文件由 `benchmarks/report.py` 从机器可读结果生成，请勿手改数字。
 > 手工维护的只有 `benchmarks/history.json` 的历史里程碑元数据。
-> 快照日期（UTC）：2026-12-29<br>
-> 提交：`7bad2c8`<br>
+> 快照日期（UTC）：2026-12-31<br>
+> 提交：`3c671ef`<br>
 > 环境：AMD Ryzen 7 5800H with Radeon Graphics / Windows 11 / Python 3.12.12<br>
-> 版本：Oort 0.7.0
+> 版本：Oort 0.8.0
 
 本文件是 Oort **当前结果的唯一人工入口**。运行方式、统计规则与 profiling
 见 [README.md](README.md)；跨语言套件的 caveat 见
@@ -29,65 +29,65 @@ uv run --frozen python benchmarks/report.py --benchmark benchmark.json --referen
 
 | 基准 | 中位数 |
 |---|---:|
-| arithmetic | 0.051 ms |
-| variable lookup | 0.052 ms |
-| function call | 0.038 ms |
-| attribute | 0.072 ms |
-| index | 0.029 ms |
-| dict | 0.022 ms |
-| closure | 0.051 ms |
-| class instantiation | 0.060 ms |
+| arithmetic | 0.047 ms |
+| variable lookup | 0.045 ms |
+| function call | 0.033 ms |
+| attribute | 0.047 ms |
+| index | 0.018 ms |
+| dict | 0.020 ms |
+| closure | 0.048 ms |
+| class instantiation | 0.055 ms |
 
 ### 宏基准
 
 | 基准 | 中位数 |
 |---|---:|
-| recursion fib(10) | 79.56 ms |
-| recursion fib(20) | 1443.0 ms |
-| fibonacci (fib 10) | 14.58 ms |
-| loop (1000) | 17.60 ms |
-| method dispatch (1000) | 35.58 ms |
+| recursion fib(10) | 52.27 ms |
+| recursion fib(20) | 913.5 ms |
+| fibonacci (fib 10) | 11.24 ms |
+| loop (1000) | 14.79 ms |
+| method dispatch (1000) | 34.42 ms |
 
 ### 标准库与宿主边界
 
 | 基准 | 中位数 |
 |---|---:|
-| map | 26.95 ms |
-| filter | 34.63 ms |
-| sorted | 2.92 ms |
-| zip + enumerate | 6.18 ms |
-| string join | 19.57 ms |
-| host list equality projection | 2.65 ms |
-| host `len` without projection | 0.035 ms |
+| map | 19.29 ms |
+| filter | 27.96 ms |
+| sorted | 2.45 ms |
+| zip + enumerate | 5.12 ms |
+| string join | 17.39 ms |
+| host list equality projection | 2.23 ms |
+| host `len` without projection | 0.031 ms |
 
 ### 迭代器
 
 | 基准 | 中位数 |
 |---|---:|
-| builtin loop | 23.29 ms |
-| user closure | 78.53 ms |
-| infinite + break | 45.33 ms |
+| builtin loop | 14.53 ms |
+| user closure | 57.02 ms |
+| infinite + break | 38.00 ms |
 
 ### 扩展方法/运算符
 
 | 基准 | 中位数 |
 |---|---:|
-| member call | 78.04 ms |
-| method call | 83.98 ms |
-| operator call | 79.94 ms |
+| member call | 57.30 ms |
+| method call | 63.81 ms |
+| operator call | 67.19 ms |
 
 ### 启动与编译
 
 | 基准 | 中位数 |
 |---|---:|
-| compiler construction | 0.731 ms |
-| empty program | 2.42 ms |
-| empty program (vm) | 3.53 ms |
-| runtime construction | 0.275 ms |
+| compiler construction | 0.590 ms |
+| empty program | 1.54 ms |
+| empty program (vm) | 1.79 ms |
+| runtime construction | 0.145 ms |
 | HIR lowering (empty) | 0.018 ms |
-| HIR lowering (fib) | 0.183 ms |
-| bytecode compile (empty) | 0.018 ms |
-| bytecode compile (fib) | 0.187 ms |
+| HIR lowering (fib) | 0.138 ms |
+| bytecode compile (empty) | 0.025 ms |
+| bytecode compile (fib) | 0.196 ms |
 
 ### 内存上限
 
@@ -100,9 +100,9 @@ uv run --frozen python benchmarks/report.py --benchmark benchmark.json --referen
 
 | 基准 | 树遍历解释器 | 字节码 VM | 加速 |
 |---|---:|---:|---:|
-| fib(15) | 123.6 ms | 36.18 ms | **3.41×** |
-| loop 10000 | 166.6 ms | 85.83 ms | **1.94×** |
-| method dispatch (5000) | 232.7 ms | 156.3 ms | **1.49×** |
+| fib(15) | 89.49 ms | 26.32 ms | **3.40×** |
+| loop 10000 | 146.5 ms | 71.34 ms | **2.05×** |
+| method dispatch (5000) | 172.9 ms | 102.4 ms | **1.69×** |
 
 完整子集进入 VM 后的当前结论见下方历史表；目标与预算见
 `docs/design/08-performance-benchmarking.md`。
@@ -113,15 +113,15 @@ uv run --frozen python benchmarks/report.py --benchmark benchmark.json --referen
 
 | 运行时 | fib(20) | loop 20000 | methods 5000 | 启动 |
 |---|---:|---:|---:|---:|
-| Oort 树遍历 0.7.0 | 1511.7 ms | 485.0 ms | 208.3 ms | 777.6 ms |
-| Oort VM 0.7.0 | 459.3 ms | 163.2 ms | 158.3 ms | 691.6 ms |
-| Oort Rust VM (spike, kind=0) | 13.57 ms | 2.68 ms | 3.26 ms | 98.31 ms |
-| Python 3.12.12 | 1.43 ms | 1.68 ms | 0.721 ms | 48.14 ms |
-| Node 24.15.0 | 0.089 ms | 0.010 ms | 0.002 ms | 109.5 ms |
-| Ruby 4.0.10 | 0.672 ms | 0.397 ms | 0.403 ms | 252.1 ms |
-| Lua 5.4.8 | 0.483 ms | 0.088 ms | 0.193 ms | 10.99 ms |
+| Oort 树遍历 0.8.0 | 956.8 ms | 322.4 ms | 169.9 ms | 479.9 ms |
+| Oort VM 0.8.0 | 317.2 ms | 138.3 ms | 111.7 ms | 552.1 ms |
+| Oort Rust VM (spike, kind=0) | 5.64 ms | 1.98 ms | 2.17 ms | 73.79 ms |
+| Python 3.12.12 | 1.30 ms | 1.32 ms | 0.571 ms | 41.10 ms |
+| Node 24.15.0 | 0.064 ms | 0.006 ms | 0.002 ms | 70.17 ms |
+| Ruby 4.0.10 | 0.569 ms | 0.344 ms | 0.274 ms | 170.1 ms |
+| Lua 5.4.8 | 0.366 ms | 0.075 ms | 0.161 ms | 7.45 ms |
 
-当前 Oort（解释器及 VM）约为 CPython 的 **97–1060 倍**耗时。Node 的优化 JIT 可能折叠简单循环/字段更新，其数字只作下限；Ruby/Lua 作语境参考。
+当前 Oort（解释器及 VM）约为 CPython 的 **105–734 倍**耗时。Node 的优化 JIT 可能折叠简单循环/字段更新，其数字只作下限；Ruby/Lua 作语境参考。
 本表测量动态 kind=0 路径。类型化基准的工作负载和执行路径见[基准说明](README.md#类型化-vm-吞吐与堆分配)。
 
 详细运行方式与 Node/JIT、Ruby/Lua 的 caveat 见
@@ -139,6 +139,7 @@ uv run --frozen python benchmarks/report.py --benchmark benchmark.json --referen
 | 2026-11-22 | 0.5.0 | 30.20 ms（3.08×） | 67.42 ms（2.16×） | 语义收口：泛型 ADT/模式匹配/相等/跨模块类型/单继承/静态接口；VM 未改动 |
 | 2026-11-25 | 0.6.0 | 29.43 ms（3.12×） | 67.59 ms（2.11×） | typed 后端与模块 artifact/缓存、集合表面、闭包、大整数、诊断输出；Python VM 未做微优化 |
 | 2026-12-30 | 0.7.0 | 54.07 ms（2.17×） | 93.89 ms（2.25×） | 原发布快照的工作树含未提交修改。[同机交替复验](README.md#070-动态-vm-复验)未复现大幅回退 |
+| 2026-12-31 | 0.8.0 | 26.32 ms（3.40×） | 71.34 ms（2.05×） | 动态 VM 临时寄存器复用、标准库与 String 方法。[同机交替复验](README.md#080-动态-vm-复验)中 loop 耗时比 0.7.0 增加约 3.5% |
 
 里程碑保留最初的测量结果。当前快照可来自同一版本的后续复测。
 
