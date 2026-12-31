@@ -1,5 +1,6 @@
 """Host filesystem paths. Lexical locality and resolved containment are distinct."""
 
+import os
 from pathlib import Path
 
 from ...diagnostics.runtime_errors import OortOperationError
@@ -54,6 +55,18 @@ def _resolve(ctx: NativeContext, *args):
     return str(_absolute(ctx, "path.resolve", name))
 
 
+def _relative(ctx: NativeContext, *args):
+    if len(args) != 2:
+        raise NativeTypeError("path.relative() expects 2 arguments")
+    name, base = (_check(ctx, "path.relative", value) for value in args)
+    try:
+        return Path(os.path.relpath(name, base)).as_posix()
+    except (OSError, ValueError) as exc:
+        raise OortOperationError.at(
+            str(exc), ctx.position, code="io.other", operation="path.relative", path=str(name)
+        ) from exc
+
+
 def _is_within(ctx: NativeContext, *args):
     if len(args) != 2:
         raise NativeTypeError("path.is_within() expects 2 arguments")
@@ -70,6 +83,7 @@ def build_path_module(interpreter, module_name: str) -> OortModule:
             ("parent", _parent),
             ("is_local", _is_local),
             ("resolve", _resolve),
+            ("relative", _relative),
             ("is_within", _is_within),
         ):
             env.define(name, OortNativeFunction(func, name=name, mode=NativeMode.CONTEXT))

@@ -34,6 +34,10 @@ def _split(text, sep=None):
     return value.split(_optional_text(sep))
 
 
+def _is_alnum(text):
+    return _text(text).isalnum()
+
+
 def _upper(text):
     return _text(text).upper()
 
@@ -88,6 +92,7 @@ def _chr(code):
 _FUNCTIONS: dict[str, Callable] = {
     "split": _split,
     "join": _join,
+    "is_alnum": _is_alnum,
     "upper": _upper,
     "lower": _lower,
     "strip": _strip,

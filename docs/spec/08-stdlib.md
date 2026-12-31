@@ -82,6 +82,7 @@ print(string.join(["a", "b"], "-"))    # a-b
 |------|------|
 | `split(text[, sep])` | 返回 List[String]；`sep` 为 `null`/省略时按空白切分 |
 | `join(parts[, sep])` | 用 `sep` 连接 List/Tuple 中的字符串；`sep` 默认为空串 |
+| `is_alnum(text)` | 非空且全部字符都是 Unicode 字母或数字时为真 |
 | `upper(text)`、`lower(text)` | Unicode 大小写转换 |
 | `strip(text[, chars])`、`lstrip`、`rstrip` | 去除首尾字符（默认空白） |
 | `startswith(text, prefix)`、`endswith(text, suffix)` | 返回 Bool |
@@ -124,17 +125,38 @@ io.write_file("copy.json", text)
 |------|------|
 | `read_file(path)` | 读取整个文件并按 UTF-8 解码，返回 String |
 | `write_file(path, text)` | 以 UTF-8 覆盖写入；父目录必须存在；返回 `null` |
+| `list_dir(path)` | 返回直接子项名称列表，按 Unicode 码点排序，包含隐藏项，不递归 |
+| `create_tree(path, texts, copies)` | 写入一个全新目录，成功返回 `true`，目标已占用返回 `false` |
 | `stat(path)` | 查询目标，返回只读的 `FileInfo` 快照。无需读取或解码文件内容 |
 
 - 路径按当前工作目录解析；相对路径与脚本所在目录无关。
 - 路径和写入内容必须为 String，参数不符在访问文件前报 `OortTypeError`。
-- 三个接口先校验实参数量和类型。路径为空字符串或含 NUL 时，在访问文件系统前报告
+- 各接口先校验实参数量和类型。路径为空字符串或含 NUL 时，在访问文件系统前报告
   `io.invalid_path`。要查询当前目录请显式传入 `"."`。
 - 文件不存在、权限不足、编解码失败仍在原调用点报 `OortRuntimeError`。即使在
   `map` 的回调中出错，诊断也指向实际查询或读写处。写入失败不保证原文件内容不变。
 - 可以用 [`result.attempt`](#result) 把文件操作失败转为值。未保护的调用仍会中止执行。
   错误分类见 [OP 0035](../proposals/0035-object-error-model.md#23-错误值需要带什么)。
-- 三个接口都同步执行。读写以整个文件为单位，暂不提供文件句柄、流式读写或目录遍历。
+- 各接口都同步执行。读写以整个文件为单位，暂不提供文件句柄或流式读写。
+
+### 创建完整目录
+
+```oort
+import "std/io"
+val 文稿 = {: "正文/第一页.md": "第一行\n第二行" :}
+val 素材 = {: "图片/封面.png": "cover.png" :}
+if io.create_tree("校样/第一版", 文稿, 素材) {
+    print(io.list_dir("校样/第一版"))
+}
+```
+
+- 两个字典的键都是相对于新目录的文件路径。禁止空路径、带根或驱动器的路径、独立的 `..` 分量及规范化后重复的文件名。
+  第一个字典的值是按 UTF-8 写入的文字，换行符原样保留。第二个字典的值是普通源文件路径，按字节复制，相对路径以当前工作目录为准。
+  不创建符号链接，不保留权限或文件时间。两个字典都可为空。
+- 在目标卷的临时目录中写完所有文件后才交付。目标已存在时不合并、不替换，空目录和失效符号链接也算占用。
+  父目录可以不存在。多个调用竞争同名目录时，只有一个成功。POSIX 系统在最后改名前可能短暂出现空的占位目录。
+- 非法路径产生 `io.invalid_path`。源文件缺失和写入失败等操作错误会中止本次创建并清理暂存文件。
+  这一保证针对正常返回和可处理的操作错误，不涵盖进程被强制终止、断电或同时恶意修改目录结构。
 
 ### 文件信息快照
 
@@ -340,6 +362,7 @@ print(path.is_within(file, base))  # true
 | `parent(name)` | 字面路径的父目录。单个相对文件名的父目录为 `"."` |
 | `is_local(name)` | 路径不含根、驱动器和独立的 `..` 分量时返回真。仅检查路径文字 |
 | `resolve(name[, base])` | 先按宿主规则将 name 拼到可选的 base 上，再解析绝对路径和已有的符号链接。绝对路径可替代 base。允许末端不存在 |
+| `relative(name, base)` | 用 `/` 分隔、从 base 到 name 的相对路径，按文字计算，不解析符号链接。跨驱动器无法计算时产生 `io.other` |
 | `is_within(name, root)` | 分别解析两个路径，按路径分量判断前者是否等于后者或位于其下 |
 
 `is_local` 无法检测指向目录外的链接。限制读取范围时，先检查相对文件名，再用 `resolve` 和 `is_within` 核对实际路径。

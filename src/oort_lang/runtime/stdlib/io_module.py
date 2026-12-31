@@ -6,13 +6,14 @@ import errno
 import stat
 from collections.abc import Callable
 from os import stat as _stat
-from pathlib import Path
+from pathlib import Path, WindowsPath
 
 from ...diagnostics.runtime_errors import OortHostError, OortOperationError, OortRuntimeError
 from ..functions import OortNativeFunction
 from ..native import NativeContext, NativeMode, NativeTypeError
-from ..objects import OortModule, OortNativeMixin, OortString, wrap_value
+from ..objects import OortDict, OortModule, OortNativeMixin, OortString, wrap_value
 from ..type_system import OortType
+from .directory import create_tree
 
 
 class _FileInfo(OortNativeMixin):
@@ -84,7 +85,60 @@ def _write_file(ctx: NativeContext, *args):
         raise _file_error(ctx, "io.write_file", name, exc) from exc
 
 
+def _list_dir(ctx: NativeContext, *args):
+    if len(args) != 1:
+        raise NativeTypeError(f"io.list_dir() expects 1 argument, got {len(args)}")
+    name = _path(ctx, "io.list_dir", args[0])
+    try:
+        return sorted(p.name for p in Path(name).iterdir())
+    except (OSError, UnicodeError) as exc:
+        raise _file_error(ctx, "io.list_dir", name, exc) from exc
+
+
+def _create_tree(ctx: NativeContext, *args):
+    op = "io.create_tree"
+    if len(args) != 3 or not all(isinstance(a, OortDict) for a in args[1:]):
+        raise NativeTypeError("io.create_tree() expects a String path and two Dicts")
+    name = _path(ctx, op, args[0])
+    texts: dict[Path, str] = {}
+    copies: dict[Path, Path] = {}
+    for index, entries in enumerate(args[1:]):
+        for key, value in entries.value.items():
+            raw = _path(ctx, op, key)
+            relative = Path(raw)
+            if (
+                relative.anchor
+                or not relative.name
+                or ".." in relative.parts
+                or relative in texts
+                or relative in copies
+                or (
+                    isinstance(relative, WindowsPath)
+                    and (":" in raw or any(part.endswith((" ", ".")) for part in relative.parts))
+                )
+            ):
+                raise OortOperationError.at(
+                    f"invalid or duplicate relative file path: {raw!r}",
+                    ctx.position,
+                    code="io.invalid_path",
+                    operation=op,
+                    path=raw,
+                )
+            if index:
+                copies[relative] = Path(_path(ctx, op, value))
+            else:
+                if not isinstance(value, OortString):
+                    raise NativeTypeError("io.create_tree() expects String file contents")
+                texts[relative] = value.value
+    try:
+        return create_tree(Path(name), texts, copies)
+    except (OSError, UnicodeError) as exc:
+        raise _file_error(ctx, op, name, exc) from exc
+
+
 _FUNCTIONS: dict[str, Callable] = {
+    "list_dir": _list_dir,
+    "create_tree": _create_tree,
     "read_file": _read_file,
     "write_file": _write_file,
 }
